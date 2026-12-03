@@ -13,4 +13,4 @@ websockets==17.4
 
 # PDF text extraction for Knowledge → Add document (knowledge._pdf_text). Pure Python, soft-imported:
 # without it a PDF upload is refused with a reason, everything else still works.
-pypdf==6.21.4
+pypdf==7.2.0
