@@ -13,7 +13,9 @@ The suite spends no tokens. Its one network call is the Temporal SDK fetching th
 test-server binary on first use; `OTTO_TEST_SERVER_DIR` points that download at a directory of
 your choice, which is how `.github/workflows/test.yml` caches it across jobs instead of having
 all six re-download it (that fetch was most of the "failed connecting to test server" flake
-`_time_skipping_env` retries around).
+`_time_skipping_env` retries around). That cache is keyed on the `temporalio` pin **alone** — the
+binary is named for the SDK version, so an unrelated pin bump in `requirements.txt` must not
+evict it.
 
 **That holds only while every model-calling step is stubbed.** A Temporal test registers real
 activities, and any it doesn't stub (`distil_memory` was one) calls the operator's live model —

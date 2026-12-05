@@ -1,7 +1,7 @@
 # The suite spends no tokens and deliberately does NOT install the `claude` CLI: if a test
 # starts needing it, that test has stopped being a unit test. It reaches the network in exactly
 # one place — the Temporal SDK fetching its ~84MB ephemeral test-server binary — which is why
-# that download is cached below rather than re-paid by all six jobs on every push.
+# that download is cached below rather than re-paid by every job on every push.
 name: tests
 
 on:
@@ -34,12 +34,33 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      # Keyed on the temporalio pin because the binary is named for the SDK version: a bump
-      # must miss the cache, and a python-version bump must not (the binary is the same one).
+      # Keyed on the temporalio pin ALONE, read out of requirements.txt, because the binary is
+      # named for the SDK version: an SDK bump must miss the cache, and nothing else may. Keying
+      # on hashFiles('requirements.txt') keyed it on every pin in that file, so a websockets or
+      # pypdf bump evicted a binary that had not changed and all six jobs re-fetched ~84MB from
+      # GitHub — download time paid for nothing, and paid worst on the macOS runners, where a job
+      # that cannot get through its steps in the window it holds gets cancelled for capacity. (For
+      # the record: the red push after #394 merged was those cancellations — jobs that never
+      # started, "not acquired by Runner" — not this cache missing.)
+      # Deliberately no `restore-keys`: on a real SDK bump all six jobs miss the exact key and
+      # download the new binary anyway, so a prefix restore would only make each of them also
+      # pull the previous SDK's ~25MB binary that none of them can run, then re-upload it on save
+      # — the entry grows every bump and the bump run is slower, not faster.
+      - name: Read the temporalio pin
+        id: sdk
+        run: |
+          # [A-Za-z0-9_.] is the ASCII subset of [\w.] in test_core.TemporalPinTests's guard, and
+          # the trailing-space tolerance matches it too, so a pin the suite accepts cannot fail
+          # here instead. Exactly one line: a duplicate would otherwise become a two-line
+          # "version" and a cache key with a newline in it.
+          n=$(grep -cE '^temporalio==[A-Za-z0-9_.]+[[:space:]]*$' requirements.txt)
+          [ "$n" -eq 1 ] || { echo "requirements.txt needs exactly one 'temporalio==<version>' pin (found $n)" >&2; exit 1; }
+          v=$(sed -nE 's/^temporalio==([A-Za-z0-9_.]+)[[:space:]]*$/\1/p' requirements.txt)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.temporal-test-server
-          key: temporal-test-server-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          key: temporal-test-server-${{ runner.os }}-${{ steps.sdk.outputs.version }}
       - run: pip install -r requirements.txt
       # Without `temporalio` the Temporal tests skip or error on import; fail here, in one
       # readable line, rather than in the middle of that output.
