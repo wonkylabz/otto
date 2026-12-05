@@ -38,21 +38,29 @@ jobs:
       # named for the SDK version: an SDK bump must miss the cache, and nothing else may. Keying
       # on hashFiles('requirements.txt') keyed it on every pin in that file, so a websockets or
       # pypdf bump evicted a binary that had not changed and all six jobs re-fetched ~84MB from
-      # GitHub — which is what the "failed connecting to test server" retries were papering over,
-      # and what red the push after #394 merged. `restore-keys` then keeps the previous SDK's
-      # binary reachable: a bump restores the old one, misses the exact key, and re-downloads
-      # once instead of six times.
+      # GitHub — download time paid for nothing, and paid worst on the macOS runners, where a job
+      # that cannot get through its steps in the window it holds gets cancelled for capacity. (For
+      # the record: the red push after #394 merged was those cancellations — jobs that never
+      # started, "not acquired by Runner" — not this cache missing.)
+      # Deliberately no `restore-keys`: on a real SDK bump all six jobs miss the exact key and
+      # download the new binary anyway, so a prefix restore would only make each of them also
+      # pull the previous SDK's ~25MB binary that none of them can run, then re-upload it on save
+      # — the entry grows every bump and the bump run is slower, not faster.
       - name: Read the temporalio pin
         id: sdk
         run: |
-          v=$(sed -nE 's/^temporalio==([A-Za-z0-9._]+)$/\1/p' requirements.txt)
-          [ -n "$v" ] || { echo "requirements.txt has no 'temporalio==<version>' pin" >&2; exit 1; }
+          # [A-Za-z0-9_.] is the ASCII subset of [\w.] in test_core.TemporalPinTests's guard, and
+          # the trailing-space tolerance matches it too, so a pin the suite accepts cannot fail
+          # here instead. Exactly one line: a duplicate would otherwise become a two-line
+          # "version" and a cache key with a newline in it.
+          n=$(grep -cE '^temporalio==[A-Za-z0-9_.]+[[:space:]]*$' requirements.txt)
+          [ "$n" -eq 1 ] || { echo "requirements.txt needs exactly one 'temporalio==<version>' pin (found $n)" >&2; exit 1; }
+          v=$(sed -nE 's/^temporalio==([A-Za-z0-9_.]+)[[:space:]]*$/\1/p' requirements.txt)
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.temporal-test-server
           key: temporal-test-server-${{ runner.os }}-${{ steps.sdk.outputs.version }}
-          restore-keys: temporal-test-server-${{ runner.os }}-
       - run: pip install -r requirements.txt
       # Without `temporalio` the Temporal tests skip or error on import; fail here, in one
       # readable line, rather than in the middle of that output.
