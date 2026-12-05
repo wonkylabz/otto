@@ -1,7 +1,7 @@
 # The suite spends no tokens and deliberately does NOT install the `claude` CLI: if a test
 # starts needing it, that test has stopped being a unit test. It reaches the network in exactly
 # one place — the Temporal SDK fetching its ~84MB ephemeral test-server binary — which is why
-# that download is cached below rather than re-paid by all six jobs on every push.
+# that download is cached below rather than re-paid by every job on every push.
 name: tests
 
 on:
@@ -34,12 +34,25 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      # Keyed on the temporalio pin because the binary is named for the SDK version: a bump
-      # must miss the cache, and a python-version bump must not (the binary is the same one).
+      # Keyed on the temporalio pin ALONE, read out of requirements.txt, because the binary is
+      # named for the SDK version: an SDK bump must miss the cache, and nothing else may. Keying
+      # on hashFiles('requirements.txt') keyed it on every pin in that file, so a websockets or
+      # pypdf bump evicted a binary that had not changed and all six jobs re-fetched ~84MB from
+      # GitHub — which is what the "failed connecting to test server" retries were papering over,
+      # and what red the push after #394 merged. `restore-keys` then keeps the previous SDK's
+      # binary reachable: a bump restores the old one, misses the exact key, and re-downloads
+      # once instead of six times.
+      - name: Read the temporalio pin
+        id: sdk
+        run: |
+          v=$(sed -nE 's/^temporalio==([A-Za-z0-9._]+)$/\1/p' requirements.txt)
+          [ -n "$v" ] || { echo "requirements.txt has no 'temporalio==<version>' pin" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
         with:
           path: ${{ github.workspace }}/.temporal-test-server
-          key: temporal-test-server-${{ runner.os }}-${{ hashFiles('requirements.txt') }}
+          key: temporal-test-server-${{ runner.os }}-${{ steps.sdk.outputs.version }}
+          restore-keys: temporal-test-server-${{ runner.os }}-
       - run: pip install -r requirements.txt
       # Without `temporalio` the Temporal tests skip or error on import; fail here, in one
       # readable line, rather than in the middle of that output.
