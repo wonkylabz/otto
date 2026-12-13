@@ -28,10 +28,21 @@ function setAdminBadge(mcp, models){
     document.querySelectorAll(`[data-sect="${k}"] .sectcount, [data-sub="${k}"] .sectcount`).forEach(c=>c.classList.toggle("bad",!!v));
   b.title=n?`${parts.join(" and ")} ${n>1?"need":"needs"} attention`:"";
 }
+/* The badge reads fresh health every tick but the Admin table was painted once at load, so a run
+   failing a model afterwards lit the badge beside a green pill and no reason. When the broken set
+   changes under an open Admin panel, reload it. */
+let _brokenKey=null;
+function syncModelHealth(broken){
+  const key=broken.map(b=>`${b.name}|${b.detail}`).sort().join("\n");
+  const was=_brokenKey; _brokenKey=key;
+  const v=document.getElementById("adminview");
+  if(was!==null&&was!==key&&v&&!v.hidden&&typeof loadAdmin==="function") loadAdmin();
+}
 async function pollAdminBadge(){
   try{
     const d=await (await fetch("/api/health")).json();
     setAdminBadge((d.mcp||{}).unhealthy||0, (d.models||{}).unhealthy||0);
+    syncModelHealth((d.models||{}).broken||[]);
     // Same tick keeps the pause current, so a pause engaged from the CLI, another tab, or a
     // `touch data/ESTOP` shows up here within 15s without this page owning a poller.
     applyEstop(d.estop);
