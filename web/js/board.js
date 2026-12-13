@@ -33,10 +33,14 @@ function setAdminBadge(mcp, models){
    changes under an open Admin panel, reload it. */
 let _brokenKey=null;
 function syncModelHealth(broken){
-  const key=broken.map(b=>`${b.name}|${b.detail}`).sort().join("\n");
+  const key=broken.map(b=>b.name).sort().join("\n");
   const was=_brokenKey; _brokenKey=key;
   const v=document.getElementById("adminview");
-  if(was!==null&&was!==key&&v&&!v.hidden&&typeof loadAdmin==="function") loadAdmin();
+  if(was===null||was===key||!v||v.hidden||typeof loadAdmin!=="function") return;
+  // Not under a form being typed in or a drag in flight — a reload would eat either.
+  if(v.contains(document.activeElement)&&/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) { _brokenKey=was; return; }
+  if(typeof dragHoldsRender==="function"&&dragHoldsRender()) { _brokenKey=was; return; }
+  loadAdmin();
 }
 async function pollAdminBadge(){
   try{
