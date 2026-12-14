@@ -91,12 +91,10 @@
    header block, an inset result panel and a ruled footer. Colours are untouched. */
 .bcard { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin-bottom: 10px; }
 .bcard > * { margin-top: 0; }
-.bhead { display: flex; flex-direction: column; gap: 3px; }
 .bcap { font-weight: 600; letter-spacing: .01em; }
 .bhead .bstatus { margin-top: 0; font-size: calc(11.5px*var(--fs)); gap: 7px; }
 .bcard .badge { font-size: calc(10px*var(--fs)); letter-spacing: .06em; padding: 2px 8px; flex: none; }
 .bcard .bchips { gap: 6px; margin-top: 0; }
-.bcard .bchip { padding: 2px 8px; line-height: 1.5; border-radius: 6px; }
 .bcard > .bout { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm, 6px);
   padding: 8px 10px; max-height: 64px; line-height: 1.5; }
 .bcard > .bout.clip { -webkit-mask-image: none; mask-image: none; position: relative; }
@@ -104,9 +102,8 @@
   background: linear-gradient(180deg, transparent, var(--surface-2)); pointer-events: none; }
 .bcard > .bmore { margin-top: -4px; font-weight: 500; }
 .bcard > .boutlabel { margin-top: 2px; }
-.bcard .bfoot { margin-top: 2px; padding-top: 9px; border-top: 1px solid var(--line); gap: 4px 2px; }
+.bcard .bfoot { margin-top: 2px; padding-top: 9px; border-top: 1px solid var(--line); gap: 6px; }
 .bcard .bfoot .bwhen { font-variant-numeric: tabular-nums; padding-right: 8px; }
-.bcard .bfoot { gap: 6px; }
 .bcard .bfoot a { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 6px;
   border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-weight: 500;
   font-size: calc(11.5px*var(--fs)); line-height: 1.3; text-decoration: none; transition: background .12s, border-color .12s, color .12s; }
@@ -125,7 +122,7 @@
 .bcard .bp { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 100%; }
 .bcard .bp .bv { min-height: 20px; align-items: center; }
 /* Name, status and badge share ONE line; the badge keeps the right edge. */
-.bcard .bhead { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.bcard .bhead { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .bcard .bhead .btop { display: contents; }
 .bcard .bhead .badge { margin-left: auto; order: 3; }
 .bcard .bhead .bstatus { order: 2; }
@@ -147,3 +144,4 @@
   font-family: var(--mono); font-size: calc(11.5px*var(--fs)); font-weight: 400; overflow: visible; }
 .bcard .bv .bchip.model.local, .bcard .bv .bchip.model.hosted { color: var(--accent); }
 .bcard .bv .bchip.model.bfell { color: var(--warn); }
+.bcard .bv .bchip.wssug { border-style: dashed; border-color: var(--accent-line); }
