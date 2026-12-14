@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.17.5] - 2026-12-15
+
 ### Fixed
 
 - Admin: the warning badge no longer lights up beside a green model pill with no reason shown. An open Admin panel now reloads when a model starts or stops failing.
@@ -807,7 +809,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.17.4...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.17.5...HEAD
+[0.17.5]: https://github.com/wonkylabz/otto/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/wonkylabz/otto/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/wonkylabz/otto/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/wonkylabz/otto/compare/v0.17.1...v0.17.2
