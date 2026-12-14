@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- Board cards are restructured: name, status and risk badge on one header line; alerts (needs a look, unverified, in-place edit) as chips; tickets, workstream, run, model and repo as labelled fields; an inset result panel; and a ruled footer with Debug/Chat/Temporal as buttons. Tag corners are square with a mild tinted background, and delegation/stage colours are kept.
+
 ## [0.17.5] - 2026-12-15
 
 ### Fixed

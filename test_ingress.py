@@ -6939,8 +6939,8 @@ class BoardRetentionTests(unittest.TestCase):
                       "an archived card still renders a Temporal history link that 404s")
         self.assertIn("const archived=it.archived?", ui,
                       "nothing on the card explains why it has no Temporal link")
-        chips = ui[ui.index("const chips=["):ui.index("const chips=[") + 260]
-        self.assertIn("archived]", chips, "the archived chip is built but never rendered")
+        chips = ui[ui.index("const chips=["):ui.index("const chips=[") + 700]
+        self.assertIn("archived)", chips, "the archived chip is built but never rendered")
         # The board skips its DOM rebuild on an unchanged signature, so a card that ages out of
         # Temporal between two polls would keep its now-dead link until something else changed.
         self.assertIn("it.kind,it.archived]", ui,

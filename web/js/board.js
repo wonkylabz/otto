@@ -195,10 +195,10 @@ async function loadBoard(silent){
   // The ticket/issue a card belongs to: `owner/repo#N` links to GitHub (an issue URL redirects
   // to a PR of the same number), `jira:KEY` has no host on record so it is a plain label.
   const ticketChips=(refs=[])=>refs.slice(0,2).map(r=>{
-    if(r.startsWith("jira:")) return `<span class="bchip ticket" title="Jira ticket this run belongs to">&#127915; ${esc(r.slice(5))}</span>`;
+    if(r.startsWith("jira:")) return `<span class="bchip ticket" title="Jira ticket this run belongs to">${esc(r.slice(5))}</span>`;
     const m=/^(.+)\/([^/#]+)#(\d+)$/.exec(r);
-    if(!m) return `<span class="bchip ticket">&#127915; ${esc(r)}</span>`;
-    return `<a class="bchip ticket" href="https://github.com/${esc(m[1])}/${esc(m[2])}/issues/${m[3]}" target="_blank" rel="noopener" title="${esc(r)} — the issue/PR this run belongs to">&#127915; ${esc(m[2])}#${m[3]}</a>`;
+    if(!m) return `<span class="bchip ticket">${esc(r)}</span>`;
+    return `<a class="bchip ticket" href="https://github.com/${esc(m[1])}/${esc(m[2])}/issues/${m[3]}" target="_blank" rel="noopener" title="${esc(r)} — the issue/PR this run belongs to">${esc(m[2])}#${m[3]}</a>`;
   }).join('')+(refs.length>2?`<span class="bchip" title="${esc(refs.slice(2).join(', '))}">+${refs.length-2}</span>`:'');
   // A fan-out child is "<parent>-sN" (swarm) or "<parent>-dN" (Slack delegate): the id IS the link.
   const famOf=id=>{ const m=/^(.+)-([sd])(\d+)$/.exec(id||""); return m?{parent:m[1],kind:m[2],n:+m[3]}:null; };
@@ -236,7 +236,7 @@ async function loadBoard(silent){
     const live=it.status==="RUNNING" && !it._needs && !/awaiting/.test(it.phase||"");
     const askApprove=/awaiting approval/.test(it.phase||"");
     const askClarify=/awaiting clarification/.test(it.phase||"");
-    const repo=it.repo?`<span class="bchip" title="ran in an isolated clone of this repo">&#9095; ${esc(it.repo)}</span>`:'';
+    const repo=it.repo?`<span class="bchip repo" title="ran in an isolated clone of this repo">&#9095; ${esc(it.repo)}</span>`:'';
     // Execution model of the newest attempt (from the transcript meta). Long served ids like
     // "google/gemma-4-26B-A4B-it" keep only their basename; a "local ·" / "hosted ·" prefix
     // says WHICH CLASS of model served it — Otto's own runtime drives both a model on this box
@@ -248,7 +248,7 @@ async function loadBoard(silent){
     const mtitle=it.fallback_from
       ?`chosen model '${it.fallback_from}' couldn't run this attempt — ${it.fallback_reason||'no reason recorded'}. Ran on ${it.model} instead (details in the Audit tab).`
       :`execution model of the newest attempt${it.kind==='local'?" — running on Otto's local agent runtime (no claude -p)":(it.kind==='hosted'?" — running on a hosted frontier model via Otto's agent runtime (no claude -p)":' — via claude -p')}`;
-    const model=it.model?`<span class="bchip ${it.kind==='local'?'local':(it.kind==='hosted'?'hosted':'')} ${it.fallback_from?'bfell':''}" title="${esc(mtitle)}">${it.fallback_from?esc(fbshort)+' → ':''}${it.kind==='local'?'local · ':(it.kind==='hosted'?'hosted · ':'')}${esc(mshort)}</span>`:'';
+    const model=it.model?`<span class="bchip model ${it.kind==='local'?'local':(it.kind==='hosted'?'hosted':'')} ${it.fallback_from?'bfell':''}" title="${esc(mtitle)}">${it.fallback_from?esc(fbshort)+' → ':''}${it.kind==='local'?'local · ':(it.kind==='hosted'?'hosted · ':'')}${esc(mshort)}</span>`:'';
     const inplace=it.in_place?`<span class="bchip warn" title="edited a live checkout outside a workspace">&#9888; in-place edit</span>`:'';
     // WHICH stage of the pipeline this run is in. `phase` collapses everything before the first
     // attempt to a bare "running", so a card sat unchanged through routing, a 15-minute plan
@@ -283,16 +283,23 @@ async function loadBoard(silent){
     const truncated=(it.outcome||"").endsWith("…");
     const statusCls=it.verified===true?'ok':(failed?'bad':(it._needs?'warn':''));
     const wsc=it.workstream?wsChip(it.workstream):wsSuggestChip(it.chat_key, it.ws_suggest, true);
-    const chips=[needs,advisory,stage,ticketChips(it.tickets),wsc,model,repo,it.scheduled?'<span class="bchip">scheduled</span>':'',famChip(it),inplace,archived].filter(Boolean).join('');
+    // Alerts (needs/advisory/in-place) sit above; everything else is a LABELLED row so each fact says
+    // what it is — a bare row of chips never did.
+    const chips=[needs,advisory,inplace].filter(Boolean).join('');
+    const prow=(k,v)=>v?`<div class="bp"><div class="bk">${k}</div><div class="bv">${v}</div></div>`:'';
+    const tk=ticketChips(it.tickets);
+    const props=[prow('Tickets',tk),prow('Workstream',wsc),prow('Run',[stage,famChip(it),it.scheduled?'<span class="bchip">scheduled</span>':''].filter(Boolean).join('')),
+      prow('Model',model),prow('Repo',repo),prow('Source',archived)].join('');
     // A tone per column for the card's left rail, and `fresh` only on a card this tab has not
     // painted before: the board REBUILDS on every change, so an entrance on every card would
     // replay the whole board each time one run moved.
     const tone=it._needs?'t-needs':askApprove||askClarify?'t-wait':live?'t-live':it.verified===true?'t-ok':'t-done';
     const fresh=BOARD_SEEN.size&&!BOARD_SEEN.has(it.id)?' fresh':'';
     return `<div class="bcard ${tone}${fresh} ${failed?'failed':''}" data-run="${esc(it.id)}"${famRoot(it)?` data-fam="${esc(famRoot(it))}"`:''}>
-      <div class="btop"><span class="bcap">${esc(it.cap||'—')}</span>${risk}</div>
-      <div class="bstatus${live?' live':''}"><span class="bdot ${statusCls}"></span>${esc(sub)}${live?'<span class="bell"><i>.</i><i>.</i><i>.</i></span>':''}</div>
+      <div class="bhead"><div class="btop"><span class="bcap">${esc(it.cap||'—')}</span>${risk}</div>
+      <div class="bstatus${live?' live':''}"><span class="bdot ${statusCls}"></span>${esc(sub)}${live?'<span class="bell"><i>.</i><i>.</i><i>.</i></span>':''}</div></div>
       <div class="bchips">${chips}</div>
+      ${props?`<div class="bprops">${props}</div>`:''}
       ${sug?`<div class="bhint">Suggested: <b>${esc(sug.act[0].toUpperCase()+sug.act.slice(1))}</b>${sug.why?` &mdash; ${esc(sug.why)}`:''}</div>`:''}
       ${hint?`<div class="bhint">${esc(hint)}</div>`:''}
       ${askApprove&&it.risk_reason?`<div class="bhint">why: ${esc(it.risk_reason)}</div>`:''}

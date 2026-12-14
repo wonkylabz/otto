@@ -86,3 +86,64 @@
 .viewswitch button + button::before{content:"";position:absolute;left:-9px;top:18%;height:64%;border-left:1px solid var(--line-strong)}
 .viewswitch button:hover{opacity:1;border-bottom-color:var(--line-strong)}
 .viewswitch button.on{color:var(--text);opacity:1;border-bottom-color:var(--accent);cursor:default}
+
+/* Card structure: one vertical rhythm (flex column, one gap) instead of per-child margins, a
+   header block, an inset result panel and a ruled footer. Colours are untouched. */
+.bcard { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin-bottom: 10px; }
+.bcard > * { margin-top: 0; }
+.bhead { display: flex; flex-direction: column; gap: 3px; }
+.bcap { font-weight: 600; letter-spacing: .01em; }
+.bhead .bstatus { margin-top: 0; font-size: calc(11.5px*var(--fs)); gap: 7px; }
+.bcard .badge { font-size: calc(10px*var(--fs)); letter-spacing: .06em; padding: 2px 8px; flex: none; }
+.bcard .bchips { gap: 6px; margin-top: 0; }
+.bcard .bchip { padding: 2px 8px; line-height: 1.5; border-radius: 6px; }
+.bcard > .bout { background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm, 6px);
+  padding: 8px 10px; max-height: 64px; line-height: 1.5; }
+.bcard > .bout.clip { -webkit-mask-image: none; mask-image: none; position: relative; }
+.bcard > .bout.clip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 22px;
+  background: linear-gradient(180deg, transparent, var(--surface-2)); pointer-events: none; }
+.bcard > .bmore { margin-top: -4px; font-weight: 500; }
+.bcard > .boutlabel { margin-top: 2px; }
+.bcard .bfoot { margin-top: 2px; padding-top: 9px; border-top: 1px solid var(--line); gap: 4px 2px; }
+.bcard .bfoot .bwhen { font-variant-numeric: tabular-nums; padding-right: 8px; }
+.bcard .bfoot { gap: 6px; }
+.bcard .bfoot a { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-weight: 500;
+  font-size: calc(11.5px*var(--fs)); line-height: 1.3; text-decoration: none; transition: background .12s, border-color .12s, color .12s; }
+.bcard .bfoot a:hover { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent); text-decoration: none; }
+.bcard .bfoot a:active { transform: translateY(1px); }
+.bcard .bapprove { margin-top: 0; }
+
+/* Tags as a LABELLED property list. Alerts (needs / unverified / in-place) are the only chips
+   above; every other fact sits on a row whose label says what it is (Tickets, Workstream, Run,
+   Model, Repo), so nothing has to be decoded from colour or shape alone. */
+.bcard .bchips:empty { display: none; }
+.bcard .bchips { gap: 6px; }
+.bcard .bprops { display: flex; flex-wrap: wrap; gap: 10px 32px; padding: 10px 0;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+/* Label ABOVE its value: no label column to overflow ("WORKSTREAM"), and fields wrap by content. */
+.bcard .bp { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-width: 100%; }
+.bcard .bp .bv { min-height: 20px; align-items: center; }
+/* Name, status and badge share ONE line; the badge keeps the right edge. */
+.bcard .bhead { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.bcard .bhead .btop { display: contents; }
+.bcard .bhead .badge { margin-left: auto; order: 3; }
+.bcard .bhead .bstatus { order: 2; }
+.bcard .bk { font-size: calc(10px*var(--fs)); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.bcard .bv { display: flex; flex-wrap: wrap; gap: 5px; min-width: 0; font-size: calc(12px*var(--fs)); color: var(--text); }
+.bcard .bchips .bchip, .bcard .bv .bchip { --tc: var(--dim); height: 20px; box-sizing: border-box; padding: 0 8px; border-radius: 3px;
+  display: inline-flex; align-items: center; gap: 5px; font-size: calc(11.5px*var(--fs)); font-weight: 600;
+  color: var(--tc); background: color-mix(in srgb, var(--tc) 22%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--tc) 38%, transparent); max-width: 100%; }
+.bcard .bv .bchip.ticket { --tc: var(--text); font-family: var(--mono); font-size: calc(11px*var(--fs)); font-weight: 500;
+  background: color-mix(in srgb, var(--text) 10%, var(--surface)); border-color: var(--line-strong); }
+.bcard .bv a.bchip.ticket:hover { border-color: var(--accent-line); color: var(--accent); }
+.bcard .bv .bchip.ws { --tc: var(--accent); }
+.bcard .bchips .bchip.warn { --tc: var(--warn); }
+.bcard .bv .bchip.fam, .bcard .bv .bchip.stage { --tc: var(--sc); }
+.bcard .bv .bchip.stage { font-size: calc(10px*var(--fs)); letter-spacing: .07em; }
+/* Model and repo are values, not tags: plain mono text. */
+.bcard .bv .bchip.model, .bcard .bv .bchip.repo { background: none; border: 0; padding: 0; height: auto; color: var(--text);
+  font-family: var(--mono); font-size: calc(11.5px*var(--fs)); font-weight: 400; overflow: visible; }
+.bcard .bv .bchip.model.local, .bcard .bv .bchip.model.hosted { color: var(--accent); }
+.bcard .bv .bchip.model.bfell { color: var(--warn); }
