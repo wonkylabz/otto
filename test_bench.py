@@ -136,6 +136,10 @@ class NodeCostTests(unittest.TestCase):
         m = {x["key"]: x for x in bench_report.metrics(paid, local)}
         self.assertIn("unknown", m["cost"]["text"])
 
+    def test_the_cli_report_prices_the_node_like_the_page(self):
+        rows = {"qwen": [_row("a", 1, cost=0, node_ms=3_600_000)]}
+        self.assertIn("2.000", bench.render(rows, None, {"qwen": 2.0}))
+
     def test_the_price_is_applied_at_report_time_so_editing_it_reprices_old_runs(self):
         rows = {"qwen": [_row("a", 1, cost=0, node_ms=3_600_000)]}
         self.assertEqual(bench_report.build(rows, None, {"qwen": 1.5})["models"][0]["cost_usd"], 1.5)

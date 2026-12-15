@@ -119,9 +119,9 @@ def _bar(frac):
     return "█" * full + "░" * (BAR - full)
 
 
-def render(rows_by_label, base=None):
+def render(rows_by_label, base=None, prices=None):
     """The report as text, from `bench_report.build` — the same dict the UI draws."""
-    rep = bench_report.build(rows_by_label, base)
+    rep = bench_report.build(rows_by_label, base, prices)
     lines = [f"{'model':28} {'pass':>6}  {'':{BAR}}  {'flaky':>5} {'p50':>6} {'p95':>6} {'$':>7}"]
     for s in rep["models"]:
         warn = f"  ⚠ {s['fell_back']} case(s) fell back to Claude" if s["fell_back"] else ""
@@ -155,7 +155,7 @@ def report(run_id, vs):
     for r in rows:
         by.setdefault(r["label"], []).append(r)
     print(f"run {run_id}\n")
-    print(render(by, vs or (next(iter(by)) if len(by) > 1 else None)))
+    print(render(by, vs or (next(iter(by)) if len(by) > 1 else None), bench_store.prices()))
     return 0
 
 

@@ -73,23 +73,24 @@ class BenchRoutes:
 
     def _post_bench_delete(self, body):
         """POST /api/bench/delete {run} | {all: true} — drop old results. Never one still running."""
-        cur = bench_store.status()
-        running = cur if cur and cur["state"] == "running" else None
-        run_id = (body.get("run") or "").strip()
-        if body.get("all"):
-            if running:
-                self._send(409, json.dumps({"error": "a bench is running; wait for it to finish"})); return
-            n = bench_store.clear()
-        elif re.match(r"^[\w-]{1,40}$", run_id):
-            if running and running["run_id"] == run_id:
-                self._send(409, json.dumps({"error": "that run is still going"})); return
-            n = bench_store.delete_run(run_id)
-            try:
-                os.remove(os.path.join(config.DATA_DIR, "logs", f"bench-{run_id}.log"))
-            except OSError:
-                pass
-        else:
-            self._send(400, json.dumps({"error": "give a run id, or all: true"})); return
+        with _START:   # a run cannot claim the slot between the running-check and the delete
+            cur = bench_store.status()
+            running = cur if cur and cur["state"] == "running" else None
+            run_id = (body.get("run") or "").strip()
+            if body.get("all"):
+                if running:
+                    self._send(409, json.dumps({"error": "a bench is running; wait for it to finish"})); return
+                n = bench_store.clear()
+            elif re.match(r"^[\w-]{1,40}$", run_id):
+                if running and running["run_id"] == run_id:
+                    self._send(409, json.dumps({"error": "that run is still going"})); return
+                n = bench_store.delete_run(run_id)
+                try:
+                    os.remove(os.path.join(config.DATA_DIR, "logs", f"bench-{run_id}.log"))
+                except OSError:
+                    pass
+            else:
+                self._send(400, json.dumps({"error": "give a run id, or all: true"})); return
         self._send(200, json.dumps({"ok": True, "deleted": n}))
 
     def _post_bench_run(self, body):
