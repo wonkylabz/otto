@@ -393,7 +393,7 @@ function modelsSection(m){
     else if(nonClaude && phase==="preview")
       title=' title="writes the approval plan on Otto&#39;s own read-only tool loop instead of claude -p --permission-mode plan (same Read/Grep/Glob + scoped gh reads, enforced by Otto). This phase has NO retry ladder above it and its output is what you approve — a weak model here is signed, not caught."';
     else if(nonClaude && phase==="memory_gc")
-      title=' title="the batch classifier runs on this model; the live tool-verification turn cannot (it needs claude -p with read-only tools) and falls back to sonnet."';
+      title=' title="the batch classifier runs on this model; the live tool-verification turn cannot (it needs claude -p with read-only tools) and falls back to the Fall model."';
     return `<span class="rc"><input type="radio" name="as-${phase}" value="${esc(p.name)}" ${m.assign[phase]===p.name?'checked':''}${title}></span>`;
   };
   const PHASE_HELP=[
@@ -404,7 +404,7 @@ function modelsSection(m){
     ["Mem","Memory — distils durable facts & solutions from a finished run to inject into later ones"],
     ["Ver","Verify — judges whether an attempt actually satisfied the request; a fail drives retry/escalate"],
     ["Sup","Supervise — watches a run live mid-attempt and can kill & steer one going off-course"],
-    ["GC","Memory GC — the on-demand memory scan (Memory tab): classifies every stored fact/solution/rule KEEP/STALE/VERIFY, then re-checks the VERIFY ones live with read-only tools. This is the model that decides which memories are proposed for deletion; the live check needs Claude, so a local pick there falls back to sonnet"],
+    ["GC","Memory GC — the on-demand memory scan (Memory tab): classifies every stored fact/solution/rule KEEP/STALE/VERIFY, then re-checks the VERIFY ones live with read-only tools. This is the model that decides which memories are proposed for deletion; the live check needs Claude, so a local pick there falls back to the Fall model"],
     ["Exec","Execution — runs the capability itself. Claude runs claude -p (full skills/agents/MCP); a local model runs Otto's own runtime instead — no Claude, no MCP, no escalation"],
     ["Fall","Fallback — the Claude model a run lands on when its own pick can't serve it: a local model that fails or has no tool calls, or a resumed Claude session. Claude models only"],
   ];

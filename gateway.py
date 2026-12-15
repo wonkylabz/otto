@@ -615,7 +615,8 @@ def _model_for(task, cfg=None):
 
 
 def _default_claude(cfg=None):
-    """The Claude model a FALLBACK lands on: SONNET, then opus, then haiku only if neither is in
+    """The Claude model a FALLBACK lands on: the operator's `assign["fallback"]` pick (Admin →
+    Fall) if it is a Claude pool entry, else SONNET, then opus, then haiku only if neither is in
     the pool. Volume paths — local-model failures on the cheap tiers, the execution re-dispatch
     when a local server can't do tool calls, and the approval preview.
 
