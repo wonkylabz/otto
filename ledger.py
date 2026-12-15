@@ -139,3 +139,34 @@ def _maybe_gc():
     if now - _last_gc[0] >= _GC_EVERY_S:
         _last_gc[0] = now
         gc()
+
+
+def last_id():
+    """Newest row id (0 when empty) — a bookmark for `spent_since`."""
+    try:
+        with _conn() as conn:
+            return conn.execute("SELECT COALESCE(MAX(id), 0) FROM tier_calls").fetchone()[0]
+    except sqlite3.Error:
+        return 0
+
+
+def spent_since(row_id):
+    """(calls, usd) booked after the bookmark — how `bench.py` prices one case."""
+    try:
+        with _conn() as conn:
+            n, usd = conn.execute("SELECT COUNT(*), COALESCE(SUM(cost_usd), 0) FROM tier_calls "
+                                  "WHERE id > ?", (row_id,)).fetchone()
+        return n, usd
+    except sqlite3.Error:
+        return 0, 0.0
+
+
+def since(row_id):
+    """Rows booked after the bookmark (oldest first): how `bench.py` splits a case's calls into the
+    ones the candidate served and the ones a Claude fallback answered."""
+    try:
+        with _conn() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM tier_calls WHERE id > ? ORDER BY id", (row_id,)).fetchall()]
+    except sqlite3.Error:
+        return []

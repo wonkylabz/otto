@@ -1,0 +1,58 @@
+/* Admin -> Model benchmark (web/js/bench.js). It reuses the Admin tables, the Audit health report's
+   tiles/cards/tables (insights.css) and the palette tokens; only what none of them has is here.
+   Muted text is `.bnote`, never `.sub`: `.adminview .sub` forces 13px and a 16px bottom margin, which
+   is right for a section's intro paragraph and wrong for a caption beside a control. Type sizes
+   used here: 11px labels, 12px captions, 13px rows and controls, 14px for the one sentence. */
+.bnote { font-size: calc(12px*var(--fs)); color: var(--dim); line-height: 1.5; margin: 0; }
+.brunbox { padding: 18px 4px 10px; }
+.brun { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 18px 26px; }
+.bfield { display: flex; flex-direction: column; gap: 8px; min-width: 230px; flex: 1 1 230px; }
+.bfield.narrow { min-width: 120px; flex: 0 1 130px; }
+.bfield > span { font-size: calc(11px*var(--fs)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+.bfield select { width: 100%; padding: 9px 11px; }
+.brungo { flex: none; min-width: 180px; padding: 10px 22px; }
+.bhint { margin: 16px 0 0; }
+.bprog { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; font-size: calc(13px*var(--fs)); }
+.bmeter { display: inline-block; vertical-align: middle; width: 70px; height: 8px; margin-right: 6px;
+  background: var(--surface-2); border-radius: 4px; overflow: hidden; }
+.bmeter b { display: block; height: 100%; border-radius: 4px; }
+.bmeter.wide { flex: 1 1 200px; width: auto; margin: 0; }
+.hhead { gap: 14px 26px; margin: 6px 0 16px; }
+.hhead select { padding: 6px 10px; }
+.hhead .bnote { display: inline-flex; align-items: center; gap: 8px; font-size: calc(13px*var(--fs)); }
+.hcard { padding: 14px 16px; margin-bottom: 14px; }
+.hcard h4 { font-size: calc(13px*var(--fs)); margin: 0 0 12px; }
+.hcard h4 .bnote { display: block; font-weight: 400; margin: 3px 0 0; }
+.bcmphead { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; font-size: calc(13px*var(--fs)); }
+.bsay { margin: 10px 0 14px; font-size: calc(14px*var(--fs)); line-height: 1.5; }
+.bcmp .kpis { margin-bottom: 0; gap: 12px; }
+.bminis { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.bminih { font-size: calc(12px*var(--fs)); font-weight: 600; color: var(--text-2); margin-bottom: 8px; }
+.bminih .bnote { display: inline; margin-left: 4px; font-weight: 400; }
+.bminir { display: grid; grid-template-columns: minmax(90px, 170px) 1fr auto; gap: 10px; align-items: center; margin: 9px 0;
+  font-size: calc(13px*var(--fs)); }
+.bminir .bname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bminir .bmeter { width: auto; height: 12px; margin: 0; }
+.bminir .bval { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 46px; text-align: right; }
+.bcell { white-space: nowrap; }
+.bheat { table-layout: fixed; }
+.bheat th:first-child, .bheat td:first-child { width: 110px; }
+.blost { margin: 6px 0; font-size: calc(13px*var(--fs)); }
+.blost summary { cursor: pointer; }
+.blost code { color: var(--dim); font-size: calc(11px*var(--fs)); margin-left: 4px; }
+/* 1:1 with the viewBox up to 600px, so the chart's text is the same size as the page's */
+.bsvg { width: 100%; max-width: 640px; height: auto; display: block; }
+.bsvg text { font-size: calc(11px*var(--fs)); fill: var(--dim); }
+.bsvg .blab { fill: var(--text-2); font-size: calc(12px*var(--fs)); }
+.bsvg .bgrid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; }
+.bsvg .baxis { stroke: var(--text-2); stroke-width: 1.5; }
+.bsvg .btitle { fill: var(--text-2); font-weight: 600; }
+.bsvg .bring { fill: none; stroke: var(--warn); stroke-width: 2; }
+.bprice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+.bpin { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13px*var(--fs)); color: var(--text-2); }
+.bpin input { width: 90px; padding: 6px 9px; }
+/* Side by side and the scatter share one row: the chart is the wide one, the bars stack beside it */
+.brow2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 14px; margin-bottom: 14px; }
+.brow2 .hcard { margin: 0; }
+@media (max-width: 960px) { .brow2 { grid-template-columns: minmax(0, 1fr); } }
+.bdel { margin-left: auto; display: inline-flex; gap: 8px; }
