@@ -7992,7 +7992,7 @@ class UserBubbleMarkdownTests(unittest.TestCase):
 
     def test_the_user_bubble_renders_through_renderMD(self):
         block = ui_src().split("function userMsg(", 1)[1].split("function enoMsg(", 1)[0]
-        self.assertIn("renderMD(text)", block)
+        self.assertIn("renderMD(slackMD(text))", block)
         self.assertNotIn(".textContent=text", block)
 
     def test_attachments_sit_beside_the_rendered_text_not_inside_it(self):
@@ -8022,8 +8022,8 @@ class RenderMdListTests(unittest.TestCase):
         harness = r"""
           const fs=require("fs");
           const src=fs.readFileSync(process.argv[1],"utf8");
-          const i=src.indexOf("function renderMD(src){");
-          const j=src.indexOf("\n}\n", i)+3;
+          const i=src.indexOf("function _mdInline(s){");
+          const j=src.indexOf("\n}\n", src.indexOf("function renderMD(src){"))+3;
           const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")
                                 .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
           eval(src.slice(i,j));
@@ -8034,6 +8034,39 @@ class RenderMdListTests(unittest.TestCase):
                            capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
+
+    def _js(self, expr):
+        harness = r"""
+          const fs=require("fs");
+          const src=fs.readFileSync(process.argv[1],"utf8");
+          const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")
+                                .replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+          eval(src.slice(src.indexOf("function _mdInline(s){"), src.indexOf("\n}\n", src.indexOf("function renderMD(src){"))+3));
+          process.stdout.write(String(eval(process.argv[2])));
+        """
+        page = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "js", "markdown.js")
+        r = subprocess.run([self.node, "-e", harness, "--", page, expr],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_slack_formatting_is_converted_but_pasted_code_is_not(self):
+        # A chat title / user bubble showed `:x:` and `<url|label>` raw; code a person pasted is
+        # not Slack syntax and a `<!DOCTYPE html>` must not be eaten as a mention.
+        if not self.node:
+            self.skipTest("node not available")
+        self.assertEqual(self._js('renderInlineMD(":white_check_mark: a <https://u.c/b|lbl>")'),
+                         "\u2705 a lbl")
+        self.assertEqual(self._js('slackMD("`:x: <u|v>` <!DOCTYPE html>")'),
+                         "`:x: <u|v>` <!DOCTYPE html>")
+
+    def test_underscore_italics_never_cut_a_url_open(self):
+        if not self.node:
+            self.skipTest("node not available")
+        out = self._js('renderMD("_hi_ snake_case [d](https://x.com/_b_)")')
+        self.assertIn("<em>hi</em>", out)
+        self.assertIn("snake_case", out)
+        self.assertIn('href="https://x.com/_b_"', out)
 
     def test_a_bare_url_never_ends_on_trailing_punctuation(self):
         # User-observed: "I opened the issue: https://…/issues/905. It's on board #6" linked
