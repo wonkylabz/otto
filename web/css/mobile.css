@@ -195,6 +195,7 @@
   .bcol:not(.empty) { padding: 8px 6px; }
   .bfoot { gap: 0 2px; font-size: calc(12px*var(--fs)); }
   .bfoot a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 8px; }
+  .bfoot .btn { min-height: 36px; }
 
   /* Modals become bottom sheets */
   .modalOverlay { padding: 0; align-items: flex-end; z-index: 300; }
