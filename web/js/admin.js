@@ -1286,8 +1286,10 @@ function renderAdmin(data, models, el, settings){
       </div>
       </div>
     </div>
+${benchSection()}
 ${sessionsSection()}`;
   wireSessions(el);
+  wireBench(el);
   el.querySelectorAll(".themecard").forEach(c=>c.addEventListener("click",()=>pickTheme(c.dataset.theme)));
   el.querySelectorAll(".fsopt").forEach(b=>b.addEventListener("click",()=>pickFontSize(b.dataset.fontsize)));
   el.querySelectorAll(".riskpill").forEach(p=>p.addEventListener("click",()=>{

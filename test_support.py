@@ -29,6 +29,7 @@ import storage
 # they read as dead to a linter. Drop one and the redirect KeyErrors, or worse, the store it
 # names stays pointed at the developer's real data/.
 import api_auth
+import bench_store  # noqa: F401
 import board  # noqa: F401
 import claude_cli  # noqa: F401
 import codex_cli  # noqa: F401
@@ -64,6 +65,7 @@ except Exception:  # noqa: BLE001
 # the source for module-level DATA_DIR joins and fails if one is missing from this table, which
 # is what makes the list self-maintaining: a store added tomorrow is covered or the suite is red.
 _DATA_STORES = (
+    ("bench_store", "_DB", "otto.db"),
     ("board", "_CFG", "board.json"),
     ("claude_cli", "TRANSCRIPTS", "transcripts"),
     ("codex_cli", "CODEX_HOME", "codex-home"),
@@ -182,7 +184,7 @@ def redirect_records():
     home = tempfile.mkdtemp(prefix="otto-records-")
     atexit.register(shutil.rmtree, home, ignore_errors=True)
     for mod, attr, rel in _DATA_STORES:
-        if rel in _RECORD_STORES:
+        if rel in _RECORD_STORES and mod != "bench_store":   # results must outlive the run
             setattr(sys.modules[mod], attr, os.path.join(home, rel))
     engine._DB = chats._DB = knowledge._DB = config.DB_PATH
     return home
@@ -331,7 +333,7 @@ def ui_src():
     return _UI_TAG.sub(inline, doc)
 
 
-_SRV_MODULES = ("srv_runs.py", "srv_ingress.py", "srv_memory.py", "srv_admin.py")
+_SRV_MODULES = ("srv_runs.py", "srv_ingress.py", "srv_memory.py", "srv_admin.py", "srv_bench.py")
 
 
 def server_src():

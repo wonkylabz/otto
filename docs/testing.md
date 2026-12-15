@@ -62,6 +62,21 @@ Corpus instability looks identical to a regression: before blaming an edit, hash
 prompt sent against a clean `git archive main` checkout. A case that flips is often served by
 a different model than you think — read the `[GATEWAY] tier -> model` line first.
 
+## Model benchmark
+
+`bench.py` (+ `bench_store.py`, `bench_report.py`) — "should this new model take over the cheap
+tiers?" answered from our own incidents. Cases are `regress_cases.CASES` (cheap) plus the
+known-answer `STABILITY` fixtures; every cheap tier is pinned to the candidate's pool label for
+the process only.
+
+- `bench.py run --model <label> [-n N] [--only prefix] [--run ID]` — run the incumbent and the
+  candidate under the SAME `--run`, then `bench.py report --run ID --vs <incumbent>`
+- Results land in `bench_runs` (`otto.db`); `bench_store._DB` is captured at import, because
+  `redirect_records()` would otherwise send them to a temp dir that dies with the process
+- Admin → Model benchmark (`web/js/bench.js`, `srv_bench.py`) is a view over the same `bench_report.build` dict: `POST /api/bench/run` spawns `bench.py` as its own process (single-flight via `bench_status`, refused under the global pause), the page polls `GET /api/bench`
+- A verdict needs a net of 2 cases (`bench_report.MIN_NET`); an area under 8 cases is flagged
+- A LOCAL candidate runs with `OTTO_LOCAL_FALLBACK=0`, and a case where Claude still answered (the exempt `verify` tier) scores 0 and prints `⚠ served by` — it measured nothing of the candidate. Local models run at temperature 0, so `-n` adds nothing there
+
 ## Planner harness
 
 `plan_eval.py` — plan-then-execute (`config.PLAN_MODE`) without the orchestration around it.

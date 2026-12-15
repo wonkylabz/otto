@@ -69,6 +69,7 @@ import workstreams
 sys.modules.setdefault("server", sys.modules[__name__])
 
 from srv_admin import AdminRoutes      # noqa: E402
+from srv_bench import BenchRoutes      # noqa: E402
 from srv_ingress import IngressRoutes  # noqa: E402
 from srv_memory import MemoryRoutes    # noqa: E402
 from srv_runs import RunRoutes         # noqa: E402
@@ -1336,7 +1337,8 @@ def rebuild():
     registry.apply_policy(CAPS, POLICY)
 
 
-class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BaseHTTPRequestHandler):
+class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
+              BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json"):
         data = body.encode() if isinstance(body, str) else body
         try:
@@ -1789,6 +1791,10 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BaseHTTPReque
         elif self.path == "/api/costs":
             # Spend observability, aggregated from the audit log (no Temporal needed).
             self._send(200, json.dumps(_costs()))
+        elif self.path == "/api/bench":
+            self._get_bench()
+        elif self.path.startswith("/api/bench/report"):
+            self._get_bench_report()
         elif self.path == "/api/stats":
             # Per-capability reliability scorecard (issue #102), aggregated from the audit log
             # (no Temporal needed) plus the gateway's per-tier fallback counters.
@@ -2229,6 +2235,9 @@ _POST_ROUTES = {
     "/api/login-link": Handler._post_login_link,
     "/api/logout": Handler._post_logout,
     "/api/sessions/revoke": Handler._post_sessions_revoke,
+    "/api/bench/delete": Handler._post_bench_delete,
+    "/api/bench/price": Handler._post_bench_price,
+    "/api/bench/run": Handler._post_bench_run,
     "/api/behaviors/add": Handler._post_behaviors_add,
     "/api/behaviors/delete": Handler._post_behaviors_delete,
     "/api/behaviors/suggest": Handler._post_behaviors_suggest,
