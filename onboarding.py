@@ -78,6 +78,7 @@ PHASES = {
     "supervise": "Watches a run mid-flight and can steer or kill it.",
     "memory_gc": "The on-demand memory cleaner — the one pass that deletes memory.",
     "execution": "Does the actual work, with tools. This is the phase where a model's turn budget matters.",
+    "fallback": "The Claude model any run lands on when its own pick can't serve it (a dead local endpoint, or a resumed Claude session). Claude only.",
 }
 
 

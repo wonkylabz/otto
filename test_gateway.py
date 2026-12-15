@@ -277,6 +277,23 @@ class GatewayTests(unittest.TestCase):
     def test_default_claude(self):
         self.assertEqual(gateway._default_claude(self.CFG), "claude-sonnet-4-6")
 
+    def test_default_claude_honours_the_fallback_pick(self):
+        cfg = {"pool": [*self.CFG["pool"],
+                        {"name": "claude-opus", "provider": "claude", "model": "claude-opus-5-5"}],
+               "assign": {"fallback": "claude-opus"}}
+        self.assertEqual(gateway._default_claude(cfg), "claude-opus-5-5")
+        cfg["assign"]["fallback"] = "local"          # a non-Claude pick is ignored
+        self.assertEqual(gateway._default_claude(cfg), "claude-sonnet-4-6")
+        cfg["assign"]["fallback"] = "deleted-label"
+        self.assertEqual(gateway._default_claude(cfg), "claude-sonnet-4-6")
+
+    def test_a_claude_resume_lands_on_the_fallback_pick_not_the_top_row(self):
+        cfg = {"pool": [{"name": "claude-fable", "provider": "claude", "model": "claude-fable-5-2"},
+                        *self.CFG["pool"]], "assign": {"fallback": "claude-sonnet"}}
+        with mock.patch.object(gateway, "load", lambda: cfg), \
+                mock.patch.object(local_runtime, "session_backend", lambda sid: "claude"):
+            self.assertEqual(local_runtime.resume_entry("a-uuid")["name"], "claude-sonnet")
+
     def test_default_claude_prefers_sonnet_never_haiku(self):
         # Fallbacks are volume paths: 'first pool entry' meant OPUS whenever a local model
         # failed (user-observed: execution set to gemma, runs silently billed as opus). The
@@ -9366,7 +9383,7 @@ class ModelPhaseColumnWidthTests(unittest.TestCase):
         width guard above exists to prevent. 11px uppercase + .03em tracking fits ~5 chars, which
         is why the swarm tier reads "Split" and not "Decompose"."""
         ui = self._css()
-        head = ui[ui.index("PHASE_HELP"):ui.index("PHASE_HELP") + 1400]
+        head = ui[ui.index("PHASE_HELP"):ui.index("PHASE_HELP") + 1800]
         labels = re.findall(r'\["(\w+)","', head)
         self.assertEqual(len(labels), len(gateway.TASKS), "PHASE_HELP regex has drifted")
         too_long = [l for l in labels if len(l) > 5]

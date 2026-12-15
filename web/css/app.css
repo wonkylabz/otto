@@ -874,7 +874,7 @@
   /* 8 phases x the .rc column width (46px) — the header labels and the radios are two flex
      rows that must land on the same grid, so a tier added to gateway.TASKS has to widen this
      too (ModelPhaseColumnWidthTests). */
-  .modtable .c-phases { width: 414px; }
+  .modtable .c-phases { width: 460px; }
   /* Must stay >= the input's width plus the cell padding (ModelColumnFitTests). */
   .modtable .c-turns { width: 78px; }
   .modtable .c-turns input { width: 56px; }

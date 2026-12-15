@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Added
+
+- Admin → LLM models has a **Fall** column: pick the Claude model a run lands on when its own pick can't serve it (a failing local model, or a resumed Claude session). It used to be the first sonnet, or the top Claude row on a resume.
+
 ### Changed
 
 - Board cards are restructured: name, status and risk badge on one header line; alerts (needs a look, unverified, in-place edit) as chips; tickets, workstream, run, model and repo as labelled fields; an inset result panel; and a ruled footer with Debug/Chat/Temporal as buttons. Tag corners are square with a mild tinted background, and delegation/stage colours are kept.
