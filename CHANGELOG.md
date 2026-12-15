@@ -24,6 +24,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- Chats list: titles now render inline markdown and Slack formatting (`:emoji:`, `<url|label>`) instead of showing it raw.
 - Admin: the warning badge no longer lights up beside a green model pill with no reason shown. An open Admin panel now reloads when a model starts or stops failing.
 
 ## [0.17.4] - 2026-11-23

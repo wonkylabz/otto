@@ -1,6 +1,46 @@
 "use strict";
 /* Markdown rendering for agent output. Its own file because both the chat surface and the
    board/audit run views render agent text, and neither owns the other. */
+/* Inline subset shared by renderMD and one-line surfaces; input must already be escaped. */
+function _mdInline(s){
+  // Code spans sit out the rest, or emphasis pairs the asterisks of `*.log` and `*.tmp`.
+  const spans = [];
+  return s
+    .replace(/`([^`]+)`/g, (_,c)=>{ spans.push(`<code>${c}</code>`); return `\uE001${spans.length-1}\uE001`; })
+    // Strong hugs its text outside ASCII words, so 2**3 + 4**5 and {**a, **b} stay literal.
+    // ASCII only: CJK has no spaces, and bold there runs straight into the next word.
+    .replace(/(^|[^A-Za-z0-9_])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*(?![A-Za-z0-9_])/g, "$1<strong>$2</strong>")
+    // Emphasis opens on a letter or digit at the start of a word, so 2*3 and 4*5, or
+    // rm src/*.log *.tmp, stay literal. A < can only be the <strong> of ***x***: src is escaped.
+    .replace(/(^|[^*\p{L}\p{N}_])\*([\p{L}\p{N}<\uE000\uE001](?:[^*]*[^*\s])?)\*(?![\p{L}\p{N}_*])/gu, "$1<em>$2</em>")
+    // _x_ is italic only at word edges, so snake_case_names and file_names stay literal.
+    .replace(/(^|[^\p{L}\p{N}_])_([^_\s](?:[^_]*[^_\s])?)_(?![\p{L}\p{N}_])/gu, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:[^)\s\uE000\uE001]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    // A bare URL never ENDS on punctuation: "see https://x/905." linked the period.
+    .replace(/(^|\s)(https?:\/\/[^\s<\uE000\uE001]*[^\s<\uE000\uE001.,;:!?)\]'"*_])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
+    .replace(/\uE001(\d+)\uE001/g, (_,n)=>spans[+n]);
+}
+const SLACK_EMOJI = {white_check_mark:"\u2705", x:"\u274C\uFE0F", large_red_square:"\uD83D\uDFE5", thinking_face:"\uD83E\uDD14",
+  warning:"\u26A0\uFE0F", rotating_light:"\uD83D\uDEA8", eyes:"\uD83D\uDC40", fire:"\uD83D\uDD25", tada:"\uD83C\uDF89",
+  large_green_circle:"\uD83D\uDFE2", large_yellow_circle:"\uD83D\uDFE1", red_circle:"\uD83D\uDD34"};
+/* One line for a list row: Slack mrkdwn (<url|label>, :emoji:, entities) flattened, then inline markdown;
+   links become plain text because the row is the click target. */
+function _slackText(src, mdLinks){
+  return String(src==null?"":src)
+    .replace(/<(?:https?:\/\/|mailto:)([^|>\s]*)\|([^>]+)>/g,(m,u,l)=>mdLinks?`[${l}](${m.slice(1,m.indexOf("|"))})`:l)
+    .replace(/<(https?:\/\/[^>\s]+)>/g,(_,u)=>mdLinks?u:u.replace(/^https?:\/\//,""))
+    .replace(/<https?:\/\/([^>\s|]*)[^>]*$/,mdLinks?"":"$1")
+    .replace(/<[#@!][^>|]*\|?([^>]*)>/g,"$1")
+    .replace(/:([a-z0-9_+-]+):/g,(m,n)=>SLACK_EMOJI[n]||m)
+    .replace(/&gt;/g,">").replace(/&lt;/g,"<").replace(/&amp;/g,"&");
+}
+/* A Slack-authored message as markdown: links, emoji and entities converted, the rest untouched. */
+function slackMD(src){ return _slackText(src, true); }
+function renderInlineMD(src){
+  const t = _slackText(src, false).replace(/\s*\n\s*/g," ");
+  return _mdInline(esc(t)).replace(/<a [^>]*>(.*?)<\/a>/g,"$1");
+}
+
 /* Minimal, safe markdown -> HTML for agent output. Escapes first (output is untrusted),
    then applies a small subset: fenced/inline code, headings, bold/italic, links, lists,
    blockquotes, hr. Code blocks are pulled out before escaping so their contents render
@@ -25,22 +65,7 @@ function renderMD(src){
     return `\uE000B${blocks.length-1}\uE000`+(block?"\n":"");
   });
   src = esc(src);
-  const inline = s => {
-    // Code spans sit out the rest, or emphasis pairs the asterisks of `*.log` and `*.tmp`.
-    const spans = [];
-    return s
-      .replace(/`([^`]+)`/g, (_,c)=>{ spans.push(`<code>${c}</code>`); return `\uE001${spans.length-1}\uE001`; })
-      // Strong hugs its text outside ASCII words, so 2**3 + 4**5 and {**a, **b} stay literal.
-      // ASCII only: CJK has no spaces, and bold there runs straight into the next word.
-      .replace(/(^|[^A-Za-z0-9_])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*(?![A-Za-z0-9_])/g, "$1<strong>$2</strong>")
-      // Emphasis opens on a letter or digit at the start of a word, so 2*3 and 4*5, or
-      // rm src/*.log *.tmp, stay literal. A < can only be the <strong> of ***x***: src is escaped.
-      .replace(/(^|[^*\p{L}\p{N}_])\*([\p{L}\p{N}<\uE000\uE001](?:[^*]*[^*\s])?)\*(?![\p{L}\p{N}_*])/gu, "$1<em>$2</em>")
-      .replace(/\[([^\]]+)\]\((https?:[^)\s\uE000\uE001]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-      // A bare URL never ENDS on punctuation: "see https://x/905." linked the period.
-      .replace(/(^|\s)(https?:\/\/[^\s<\uE000\uE001]*[^\s<\uE000\uE001.,;:!?)\]'"*_])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
-      .replace(/\uE001(\d+)\uE001/g, (_,n)=>spans[+n]);
-  };
+  const inline = _mdInline;
   let html = "", list = null;
   const closeList = () => { if(list){ html += `</${list}>`; list = null; } };
   const splitRow = r => r.trim().replace(/^\|/,"").replace(/\|$/,"").split("|").map(c=>c.trim());
