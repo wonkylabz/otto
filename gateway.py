@@ -55,7 +55,7 @@ _STATS_PATH = os.path.join(config.DATA_DIR, "gateway-stats.json")
 # One tier covers both: the classifier is local-capable, the live check needs Claude for tools and
 # degrades to `_default_claude` (see `memory_gc_model_id`).
 TASKS = ["routing", "plan", "preview", "clarify", "memory", "verify",
-         "supervise", "memory_gc", "execution"]
+         "supervise", "memory_gc", "execution", "fallback"]
 
 # Last-resort list: used only when neither the API nor Claude Code's cached catalog answers.
 _KNOWN_CLAUDE = [
@@ -628,6 +628,11 @@ def _default_claude(cfg=None):
     explicitly per phase."""
     cfg = cfg or load()
     claude = [m for m in cfg.get("pool", []) if is_claude(m)]
+    # The operator's pick (Admin → Fall) wins; a dangling or non-Claude one is ignored.
+    picked = (cfg.get("assign") or {}).get("fallback")
+    m = next((m for m in claude if m["name"] == picked), None)
+    if m:
+        return m["model"]
     for tier in ("sonnet", "opus", "haiku"):
         m = next((m for m in claude if tier in m["model"]), None)
         if m:

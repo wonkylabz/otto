@@ -6646,7 +6646,7 @@ class BoardStageChipTests(unittest.TestCase):
         order — so adding a tier to one and not the other silently mislabels EVERY column to its
         right, which reads as working UI."""
         ui = ui_src()
-        head = ui[ui.index("PHASE_HELP"):ui.index("PHASE_HELP") + 1400]
+        head = ui[ui.index("PHASE_HELP"):ui.index("PHASE_HELP") + 1800]
         labels = re.findall(r'\["(\w+)","', head)
         radios = re.findall(r"radio\(p,'(\w+)'\)", ui)
         self.assertEqual(len(labels), len(radios),

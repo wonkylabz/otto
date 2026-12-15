@@ -1301,7 +1301,11 @@ def resume_entry(session_id):
     bound = gateway.resolve_model(session_model(session_id))
     if _on_this_backend(bound):
         return bound
-    return next((e for e in gateway.load().get("pool", []) if _on_this_backend(e)), None)
+    pool = gateway.load().get("pool", [])
+    if want == "claude":
+        fb = gateway._default_claude()      # the operator's Fall pick, not the top pool row
+        pool = sorted(pool, key=lambda e: e.get("model") != fb)
+    return next((e for e in pool if _on_this_backend(e)), None)
 
 
 def fork_session(sid):
