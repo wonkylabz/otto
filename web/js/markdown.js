@@ -13,8 +13,9 @@ function _mdInline(s){
     // Emphasis opens on a letter or digit at the start of a word, so 2*3 and 4*5, or
     // rm src/*.log *.tmp, stay literal. A < can only be the <strong> of ***x***: src is escaped.
     .replace(/(^|[^*\p{L}\p{N}_])\*([\p{L}\p{N}<\uE000\uE001](?:[^*]*[^*\s])?)\*(?![\p{L}\p{N}_*])/gu, "$1<em>$2</em>")
-    // _x_ is italic only at word edges, so snake_case_names and file_names stay literal.
-    .replace(/(^|[^\p{L}\p{N}_])_([^_\s](?:[^_]*[^_\s])?)_(?![\p{L}\p{N}_])/gu, "$1<em>$2</em>")
+    // _x_ is italic only after whitespace or an opener, so snake_case_names stay literal and a
+    // URL path like /_a_ is never cut open (it would corrupt the link before it is made).
+    .replace(/(^|[\s(\["'>])_([^_\s](?:[^_]*[^_\s])?)_(?![\p{L}\p{N}_])/gu, "$1<em>$2</em>")
     .replace(/\[([^\]]+)\]\((https?:[^)\s\uE000\uE001]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     // A bare URL never ENDS on punctuation: "see https://x/905." linked the period.
     .replace(/(^|\s)(https?:\/\/[^\s<\uE000\uE001]*[^\s<\uE000\uE001.,;:!?)\]'"*_])/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
@@ -23,19 +24,24 @@ function _mdInline(s){
 const SLACK_EMOJI = {white_check_mark:"\u2705", x:"\u274C\uFE0F", large_red_square:"\uD83D\uDFE5", thinking_face:"\uD83E\uDD14",
   warning:"\u26A0\uFE0F", rotating_light:"\uD83D\uDEA8", eyes:"\uD83D\uDC40", fire:"\uD83D\uDD25", tada:"\uD83C\uDF89",
   large_green_circle:"\uD83D\uDFE2", large_yellow_circle:"\uD83D\uDFE1", red_circle:"\uD83D\uDD34"};
-/* One line for a list row: Slack mrkdwn (<url|label>, :emoji:, entities) flattened, then inline markdown;
-   links become plain text because the row is the click target. */
+/* Slack mrkdwn (<url|label>, :emoji:, entities) to text, or to markdown links when mdLinks.
+   Code spans/fences are left verbatim: what a person pasted there is not Slack syntax. */
 function _slackText(src, mdLinks){
-  return String(src==null?"":src)
+  return String(src==null?"":src).split(/(```[\s\S]*?```|`[^`\n]+`)/).map((p,i)=>i%2 ? p : _slackPlain(p, mdLinks)).join("");
+}
+function _slackPlain(src, mdLinks){
+  return src
     .replace(/<(?:https?:\/\/|mailto:)([^|>\s]*)\|([^>]+)>/g,(m,u,l)=>mdLinks?`[${l}](${m.slice(1,m.indexOf("|"))})`:l)
     .replace(/<(https?:\/\/[^>\s]+)>/g,(_,u)=>mdLinks?u:u.replace(/^https?:\/\//,""))
     .replace(/<https?:\/\/([^>\s|]*)[^>]*$/,mdLinks?"":"$1")
-    .replace(/<[#@!][^>|]*\|?([^>]*)>/g,"$1")
+    .replace(/<(?:!([a-z]+)|[@#][UWCG][A-Z0-9]+)(?:\|([^>]*))?>/g,(m,k,l)=>l||(k?"@"+k:""))
     .replace(/:([a-z0-9_+-]+):/g,(m,n)=>SLACK_EMOJI[n]||m)
     .replace(/&gt;/g,">").replace(/&lt;/g,"<").replace(/&amp;/g,"&");
 }
 /* A Slack-authored message as markdown: links, emoji and entities converted, the rest untouched. */
 function slackMD(src){ return _slackText(src, true); }
+/* One line for a list row: Slack text flattened, then inline markdown; links become plain text
+   because the row is the click target. */
 function renderInlineMD(src){
   const t = _slackText(src, false).replace(/\s*\n\s*/g," ");
   return _mdInline(esc(t)).replace(/<a [^>]*>(.*?)<\/a>/g,"$1");
