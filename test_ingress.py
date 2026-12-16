@@ -7095,7 +7095,7 @@ class LayoutPolishTests(unittest.TestCase):
     def test_layout_css_loads_after_what_it_overrides_and_before_mobile(self):
         ui = ui_src()
         order = [ui.index(m) for m in (".chatview { --hist-w: clamp(190px", "Swarm board refresh",
-                                       ".hlegend .lk.att { background: var(--warn)",
+                                       ".hlegend .lk.att { background: var(--danger)",
                                        "Layout polish pass", self._MOBILE)]
         self.assertEqual(order, sorted(order))
 
@@ -8795,16 +8795,19 @@ class StageTimingUiTests(unittest.TestCase):
         self.assertIn("open", src[i:i + 1200])
         self.assertIn("t.dur==null", src[i:i + 1200])
 
-    def test_the_aggregates_live_in_audit_and_admin_no_longer_renders_them(self):
-        """Pipeline timings and the Claude fallback rate are readings, not configuration, so
-        they render in Audit — filled AFTER the trail paints, never awaited by it."""
+    def _stages(self):
         src = ui_src()
-        self.assertIn("function stagesSection(", src)
-        self.assertIn("function fallbackSection(", src)
-        i = src.index("async function loadAuditExtras(")
-        body = src[i:i + 900]
-        self.assertIn("stagesSection((stats&&stats.stages)", body)
-        self.assertIn("fallbackSection((health&&health.gateway)", body)
+        i = src.index("function renderInsights(")
+        return src[i:src.index("\nlet INSIGHT_TAB", i)]
+
+    def test_the_aggregate_is_the_health_reports_stages_tab_and_nowhere_else(self):
+        """Audit once rendered stage timings twice (a Stages tab AND a Pipeline timings section),
+        and the per-phase fallback rate twice (Tier calls AND its own section). One reading, one
+        place: the windowed report. Admin never renders them."""
+        src = ui_src()
+        for gone in ("function stagesSection(", "function fallbackSection(", "loadAuditExtras", "What changed"):
+            self.assertNotIn(gone, src[src.index("/* ---- audit tab"):src.index("/* ---- audit tab") + 40000])
+        self.assertIn('["stages","Stages"', self._stages())
         i = src.index("function renderAdmin(")
         admin = src[i:src.index("\nfunction ", i + 10)]
         for gone in ("stagesSection(", "Claude-fallback rate", "Base tool allowlists"):
@@ -8814,31 +8817,22 @@ class StageTimingUiTests(unittest.TestCase):
         """A clean run records RUN as open and the stages below it not at all, so a percentage
         across stages divides by a different stage set on every run — it read PLAN at 88% of a
         total that never contained RUN. The per-stage count is the honest column."""
-        i = ui_src().index("function stagesSection(")
-        body = ui_src()[i:i + 2600]
+        body = self._stages()
         self.assertNotIn("total_ms", body, "a cross-stage proportion is back")
-        self.assertIn(">Measured<", body)
+        self.assertIn('["Measured",1', body)
 
     def test_the_table_says_which_stages_are_measured_on_every_run(self):
         """Without it a reader joins RUN's median to the header's judged-run count and reads a
         number drawn from needs-human runs alone as the whole pipeline's."""
-        i = ui_src().index("function stagesSection(")
-        body = ui_src()[i:i + 2600]
-        self.assertIn("only measured on a run that ended needing a human", body)
+        self.assertIn("only measured on a run that ended needing a human", self._stages())
 
     def test_the_aggregate_states_its_denominator_on_screen(self):
-        """`runs` here is JUDGED runs, not all runs — the same denominator split that made
-        `/api/stats` report two different totals for the same noun. Unlabelled, a reader joins
-        it to the header's run count and concludes timings are missing for most runs."""
-        i = ui_src().index("function stagesSection(")
-        body = ui_src()[i:i + 2200]
-        self.assertIn("judged run", body)
+        """`runs` here is JUDGED runs, not all runs. Unlabelled, a reader joins it to the
+        header's run count and concludes timings are missing for most runs."""
+        self.assertIn("judged run", self._stages())
 
     def test_an_empty_aggregate_says_so_instead_of_rendering_an_empty_table(self):
-        """Every row already in the trail predates this, so the first load after the upgrade
-        has nothing — and a bare table with no rows reads as broken."""
-        i = ui_src().index("function stagesSection(")
-        self.assertIn("No stage timings recorded yet", ui_src()[i:i + 1200])
+        self.assertIn("No stage timings recorded yet", self._stages())
 
 
 class TraceLogWiringTests(unittest.TestCase):

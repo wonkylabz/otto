@@ -18,6 +18,10 @@ changelog that restates it is a second copy of `git log`.
 - **`bench.py` — benchmark a new model on Otto's own work.** `bench.py run --model <pool label>` serves every cheap tier (router, clarify, verify, supervise, memory, preview) from that model over the regression corpus and the judge fixtures, recording pass rate, time and cost; `bench.py report --vs <incumbent>` prints a BETTER/SAME/WORSE verdict per area. Admin → Model benchmark does the same from the page: tick the models, run, and read verdict cards, pass-rate bars, a cost-vs-accuracy plot and a per-area heatmap; local models (Qwen etc.) are benched too, and a case Claude answered in their place scores 0. A local model's cost is the time its node was busy at a $/hour you set per model (unset shows "no price", never "free"), and what a Claude fallback spent is never charged to it. Old runs can be deleted one at a time or all at once. Spends tokens on Claude models; changes no setting.
 - Admin → LLM models has a **Fall** column: pick the Claude model a run lands on when its own pick can't serve it (a failing local model, or a resumed Claude session). It used to be the first sonnet, or the top Claude row on a resume.
 
+### Changed
+
+- **Audit tab tidied.** The runs-per-day chart is full width, splits each day into routine runs and runs needing attention, and labels counts and gridlines. The separate Pipeline timings and Claude fallback rate sections are gone; their numbers live in the Stages and Tier calls tabs (Tier calls gains a Spend column). "What changed" is gone too: each cause shows its change against the previous window on its own row. Tiles say "no earlier data" instead of "▲ from 0" when the previous window is empty, and empty breakdown tabs are hidden.
+
 ### Fixed
 
 - A chat's **requests run / approvals / session cost** footer now counts every run in that chat, including scheduled, Slack and board runs and runs that finished with no tab open. Before, it counted only runs a browser tab watched finish. Older chats are back-filled once from the audit trail on first start.
