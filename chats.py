@@ -95,12 +95,14 @@ def _schema(conn):
     # on `chats` is wiped by any save that doesn't carry it.
     conn.execute("CREATE TABLE IF NOT EXISTS chat_order (chat_id TEXT PRIMARY KEY, pos INTEGER NOT NULL)")
     # Which runs a chat holds — the footer counters are DERIVED from these (`stats`). Counted
-    # in the browser they missed every run no tab watched: a daily job read 11 runs of 124.
-    fresh = not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chat_runs'").fetchone()
-    conn.execute("CREATE TABLE IF NOT EXISTS chat_runs (chat_id TEXT NOT NULL, wid TEXT NOT NULL, "
-                 "PRIMARY KEY (chat_id, wid))")
-    if fresh:
-        _backfill_runs(conn)
+    # in the browser they missed every run no tab watched: a daily job read 11 runs of 96.
+    # Created WITH its backfill in one tx: created alone, a backfill that raised once never reran.
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chat_runs'").fetchone():
+        with storage.tx(conn):
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chat_runs'").fetchone():
+                conn.execute("CREATE TABLE chat_runs (chat_id TEXT NOT NULL, wid TEXT NOT NULL, "
+                             "PRIMARY KEY (chat_id, wid))")
+                _backfill_runs(conn)
 
 
 @contextlib.contextmanager
@@ -244,8 +246,7 @@ def _backfill_runs(conn):
             links.append((cid, hit[1]))
     links += [(r["id"], w) for r in conn.execute("SELECT id, run_id, origin_run_id FROM chats")
               for w in (r["run_id"], r["origin_run_id"]) if w]
-    with storage.tx(conn):
-        conn.executemany("INSERT OR IGNORE INTO chat_runs (chat_id, wid) VALUES (?, ?)", links)
+    conn.executemany("INSERT OR IGNORE INTO chat_runs (chat_id, wid) VALUES (?, ?)", links)
 
 
 def _epoch(ts):

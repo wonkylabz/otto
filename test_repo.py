@@ -2210,7 +2210,7 @@ class ChatRunTalliesTests(unittest.TestCase):
         self._orig = (chats._DB, engine._DB)
         self._tmp = tempfile.mkdtemp(prefix="otto-tallies-")
         chats._DB = engine._DB = os.path.join(self._tmp, "otto.db")
-        engine.iter_audit_entries and list(engine.iter_audit_entries())   # create the audit tables
+        list(engine.iter_audit_entries())                                 # create the audit tables
 
     def tearDown(self):
         chats._DB, engine._DB = self._orig
@@ -2263,7 +2263,10 @@ class ChatRunTalliesTests(unittest.TestCase):
             self._row(wid, 1.0)
         conn = storage.sqlite_connect(chats._DB)
         conn.execute("DROP TABLE chat_runs"); conn.commit(); conn.close()
-        self.assertEqual(chats.get("H")["stats"]["runs"], 2)
+        with mock.patch.object(chats, "_backfill_runs", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                chats.get("H")
+        self.assertEqual(chats.get("H")["stats"]["runs"], 2, "a failed backfill reruns next time")
 
 
 class ChatHistoryTests(unittest.TestCase):
