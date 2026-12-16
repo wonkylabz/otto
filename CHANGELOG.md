@@ -18,6 +18,10 @@ changelog that restates it is a second copy of `git log`.
 - **`bench.py` — benchmark a new model on Otto's own work.** `bench.py run --model <pool label>` serves every cheap tier (router, clarify, verify, supervise, memory, preview) from that model over the regression corpus and the judge fixtures, recording pass rate, time and cost; `bench.py report --vs <incumbent>` prints a BETTER/SAME/WORSE verdict per area. Admin → Model benchmark does the same from the page: tick the models, run, and read verdict cards, pass-rate bars, a cost-vs-accuracy plot and a per-area heatmap; local models (Qwen etc.) are benched too, and a case Claude answered in their place scores 0. A local model's cost is the time its node was busy at a $/hour you set per model (unset shows "no price", never "free"), and what a Claude fallback spent is never charged to it. Old runs can be deleted one at a time or all at once. Spends tokens on Claude models; changes no setting.
 - Admin → LLM models has a **Fall** column: pick the Claude model a run lands on when its own pick can't serve it (a failing local model, or a resumed Claude session). It used to be the first sonnet, or the top Claude row on a resume.
 
+### Fixed
+
+- **A local model's shell can no longer modify Otto's protected files.** Its Bash could still delete `data/ESTOP` (releasing the global pause), append an MCP server to `~/.claude.json`, or edit a registered repo's live checkout in place; those paths are now read-only inside the shell. Creating `data/ESTOP` from a run is still possible, as that only pauses Otto.
+
 ### Changed
 
 - Board cards are restructured: name, status and risk badge on one header line; alerts (needs a look, unverified, in-place edit) as chips; tickets, workstream, run, model and repo as labelled fields; an inset result panel; and a ruled footer with Debug/Chat/Temporal as buttons. Tag corners are square with a mild tinted background, and delegation/stage colours are kept.
