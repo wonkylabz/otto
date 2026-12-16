@@ -4,9 +4,8 @@
    Colours are the palette tokens only, so all five themes and dark mode come for free. */
 .ahealth { margin: 4px 0 22px; }
 .hhead { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
-.hhead h2, .atrailhead { font-size: calc(15px*var(--fs)); font-weight: 600; margin: 0; letter-spacing: .01em; }
+.hhead h2 { font-size: calc(15px*var(--fs)); font-weight: 600; margin: 0; letter-spacing: .01em; }
 .hhead h2 { margin-right: auto; }
-.atrailhead { margin: 6px 0 8px; }
 .hseg { display: inline-flex; gap: 0; }
 .hseg .addbtn { border-radius: 0; }
 .hseg .addbtn:first-child { border-radius: var(--r-sm) 0 0 var(--r-sm); }
@@ -35,14 +34,6 @@
 
 .hcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 12px;
   min-width: 0; margin-bottom: 8px; }
-/* The chart and what changed share ONE card: two cards of equal height left the short list
-   floating in an empty box beside the chart. */
-.hsum { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 18px; }
-.hnotes { border-left: 1px solid var(--line); padding-left: 16px; display: flex; flex-direction: column; }
-.hmeta { margin: auto 0 0; padding-top: 8px; font-size: calc(12px*var(--fs)); color: var(--dim); font-variant-numeric: tabular-nums; }
-.hmeta b { color: var(--text-2); font-weight: 600; }
-@media (max-width: 720px) { .hsum { grid-template-columns: minmax(0, 1fr); }
-  .hnotes { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; } }
 .htabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); margin: -4px -4px 8px; }
 .htab { background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 6px 10px;
   font: inherit; font-size: calc(12.5px*var(--fs)); color: var(--dim); cursor: pointer; }
@@ -58,24 +49,48 @@
 .apager .addbtn[disabled] { opacity: .4; cursor: default; }
 .hcard h4 { margin: 0 0 6px; font-size: calc(12px*var(--fs)); font-weight: 600; color: var(--text-2); }
 .hchanges { margin: 0; padding-left: 18px; font-size: calc(13px*var(--fs)); line-height: 1.55; }
-.hquiet { margin: 0; }
 
-/* Runs per day: the bar is the run count against the busiest day, the inner fill is the SHARE
-   of that day's rows needing attention — both from zero, so no baseline overstates a ratio. */
-.hdays { display: flex; align-items: flex-end; gap: 3px; height: 96px; }
-.hday { flex: 1 1 0; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
-.hday i { display: flex; flex-direction: column; justify-content: flex-end; width: 100%; max-width: 22px;
-  background: var(--accent-soft); border: 1px solid var(--accent-line); border-bottom: 0;
-  border-radius: 3px 3px 0 0; overflow: hidden; transform-origin: bottom; animation: hgrow .45s ease-out both; }
-.hday i b { display: block; background: var(--warn); opacity: .55; }
-.hday span { font-size: calc(10px*var(--fs)); color: var(--dim); margin-top: 3px; font-variant-numeric: tabular-nums; }
-.hday:hover i { background: var(--accent-line); }
-.hday.quiet i { border: 0; }
+/* Runs per day, stacked: routine (accent) under needing-attention (danger), both absolute run
+   counts from a zero baseline against a round-number top, so no segment overstates a ratio. */
+.hchead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.hchead h4 { margin: 0; }
+.hchead h4 .dim { color: var(--dim); font-weight: 400; }
+.hplot { position: relative; padding-left: 30px; }
+.hgrid { position: absolute; top: 18px; bottom: 22px; left: 30px; right: 0; display: flex; flex-direction: column;
+  justify-content: space-between; pointer-events: none; }
+.hgrid span { position: relative; height: 0; border-top: 1px dashed var(--line); }
+.hgrid span:last-child { border-top-style: solid; }
+.hgrid span::before { content: attr(data-v); position: absolute; left: -30px; top: -7px; width: 24px; text-align: right;
+  font-size: calc(10.5px*var(--fs)); color: var(--dim); font-variant-numeric: tabular-nums; }
+.hdays { position: relative; display: flex; align-items: stretch; gap: 6px; height: 178px; }
+.hcol { padding-top: 18px; }
+.hday { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; }
+.hcol { flex: 1; width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.hcol em { font-style: normal; font-size: calc(11px*var(--fs)); font-weight: 600; color: var(--text-2);
+  font-variant-numeric: tabular-nums; margin-bottom: 3px; }
+.hday i { display: flex; flex-direction: column; justify-content: flex-start; width: 72%; max-width: 46px; min-height: 3px;
+  background: var(--accent); opacity: .78; border-radius: 4px 4px 0 0; overflow: hidden;
+  transform-origin: bottom; animation: hgrow .45s ease-out both; transition: opacity .15s; }
+.hday i b { display: block; background: var(--danger); }
+.hday:hover i { opacity: 1; }
+.hday.quiet i { min-height: 0; }
+.hx { height: 22px; padding-top: 5px; font-size: calc(11px*var(--fs)); color: var(--dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hx b { color: var(--text-2); font-weight: 600; }
 @keyframes hgrow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
-.hlegend { font-size: calc(11px*var(--fs)); color: var(--dim); margin-top: 6px; display: flex; align-items: center; gap: 5px; }
+.hlegend { font-size: calc(11.5px*var(--fs)); color: var(--dim); display: flex; align-items: center; gap: 5px; }
 .hlegend .lk { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
-.hlegend .lk.runs { background: var(--accent-soft); border: 1px solid var(--accent-line); }
-.hlegend .lk.att { background: var(--warn); opacity: .55; margin-left: 8px; }
+.hlegend .lk.runs { background: var(--accent); opacity: .78; }
+.hlegend .lk.att { background: var(--danger); margin-left: 10px; }
+.hnote { margin: 2px 0 8px; }
+.hmove { font-weight: 600; }
+.hmove.bad { color: var(--danger); }
+.hmove.good { color: var(--ok); }
+
+/* The trail's title row carries its own totals; filters sit on one row beneath it. */
+.atrailhead { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; margin: 10px 0 10px; padding-top: 14px;
+  border-top: 1px solid var(--line); }
+.atrailhead h2 { margin: 0 auto 0 0; font-size: calc(15px*var(--fs)); font-weight: 600; }
+.afilters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
 
 .htable { width: 100%; border-collapse: collapse; font-size: calc(13px*var(--fs)); table-layout: auto; }
 .htable th { text-align: left; font-weight: 600; font-size: calc(11px*var(--fs)); color: var(--dim); text-transform: uppercase;
