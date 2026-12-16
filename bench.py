@@ -26,6 +26,8 @@ import test_support
 # call, and stay on the operator's pick.
 PINNED = ("routing", "plan", "preview", "clarify", "memory", "verify", "supervise", "memory_gc")
 BAR = 20
+# Consecutive unreachable cases after which the endpoint is taken as dead: the rest are not asked.
+DEAD_AFTER = 3
 
 
 def area_of(case_id):
@@ -106,11 +108,20 @@ def run(labels, repeats, only, run_id):
 
 
 def _run_cases(cases, label, model, repeats, run_id, offset=0):
+    streak = 0
     for i, (cid, area, case) in enumerate(cases, 1):
+        if streak >= DEAD_AFTER:   # a dead endpoint costs 2 timeouts a case; stop asking it
+            bench_store.add(run_id, label, model, cid, area, n=repeats, passes=0, ms=0, cost_usd=0,
+                            fell_back=False, unmeasured=True, what=case.get("what", ""),
+                            detail=f"SKIP  not asked: unreachable for {streak} cases in a row")
+            print(f"  SKIP {cid:44}  ⚠ not asked, {label} unreachable")
+            bench_store.progress(offset + i)
+            continue
         passes, total, lines, ms, calls = _attempt(case, label, repeats)
         if _unreached():   # a transient outage gets one retry before the case is written off
             passes, total, lines, ms, calls = _attempt(case, label, repeats)
         down = _unreached()
+        streak = streak + 1 if down else 0
         # A row the candidate SERVED carries its own cost and node time; a fell-back row is what
         # Claude spent covering for it — kept, but never counted as the candidate's cost.
         mine = [c for c in calls if not c["fell_back"] and c["model"] == model]

@@ -350,6 +350,32 @@ class BenchRunTests(unittest.TestCase):
         self.assertEqual((a["passes"], a["unmeasured"], a["fell_back"]), (0, 1, 0))
         self.assertEqual((b["passes"], b["unmeasured"]), (1, 0))
 
+    def test_a_dead_endpoint_stops_being_asked_after_a_streak(self):
+        seen = []
+
+        def run_one(case, repeats):
+            seen.append(case["id"])
+            return self._down()
+
+        ids = [chr(97 + k) for k in range(bench.DEAD_AFTER + 2)]
+        rows = self._bench("t-dead", [(f"route-{x}", "route", {"id": x}) for x in ids], run_one)
+        self.assertEqual(len(seen), 2 * bench.DEAD_AFTER)       # the rest cost no timeouts
+        self.assertTrue(all(r["unmeasured"] and not r["passes"] for r in rows.values()))
+        self.assertEqual(len(rows), len(ids))
+
+    def test_a_reached_case_resets_the_dead_streak(self):
+        seen = []
+
+        def run_one(case, repeats):
+            seen.append(case["id"])
+            return (1, 1, ["PASS"]) if case["id"] == "ok" else self._down()
+
+        down = [f"d{k}" for k in range(bench.DEAD_AFTER - 1)]
+        ids = down + ["ok"] + down
+        self._bench("t-streak", [(f"route-{x}{k}", "route", {"id": x}) for k, x in enumerate(ids)],
+                    run_one)
+        self.assertEqual(len(seen), 4 * (bench.DEAD_AFTER - 1) + 1)   # nothing skipped
+
     def test_an_outage_that_clears_on_the_retry_is_measured(self):
         tries = []
 
