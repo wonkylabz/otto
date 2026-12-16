@@ -1256,6 +1256,7 @@ def _claude_complete(prompt, model):
     u = out.get("usage") or {}
     tokens = sum(u.get(k, 0) or 0 for k in ("input_tokens", "output_tokens",
                                             "cache_read_input_tokens", "cache_creation_input_tokens"))
+    _count_out(u.get("output_tokens"))
     return (out.get("result", "") or ""), (out.get("total_cost_usd", 0) or 0), tokens
 
 
@@ -1280,9 +1281,16 @@ _CALL = contextvars.ContextVar("otto_tier_call", default=None)
 _PENDING = contextvars.ContextVar("otto_tier_row", default=None)
 
 
+def _count_out(n):
+    """Book generated tokens on the tier call in flight (bench's tokens/s). No-op outside one."""
+    acc = _CALL.get()
+    if acc is not None and n:
+        acc["out_tokens"] += int(n)
+
+
 def _ledgered(task, fn):
     """Run one tier call and write its `ledger` row — ok or raised. Never the prompt or reply."""
-    acc = {"cost": 0, "tokens": 0, "model": None, "local": None}
+    acc = {"cost": 0, "tokens": 0, "model": None, "local": None, "out_tokens": 0}
     token = _CALL.set(acc)
     t0 = time.monotonic()
     ok, err = True, None
@@ -1300,7 +1308,7 @@ def _ledgered(task, fn):
             model = acc["model"] or acc["local"]
         row = ledger.record(wid=ui.current_run(), tier=task, model=model,
                             duration_ms=(time.monotonic() - t0) * 1000, cost_usd=acc["cost"],
-                            tokens=acc["tokens"], ok=ok, error=err,
+                            tokens=acc["tokens"], ok=ok, error=err, out_tokens=acc["out_tokens"],
                             fell_back=bool(acc["local"] and acc["model"]))
         _PENDING.set((task, row) if ok else None)
 
@@ -1407,6 +1415,7 @@ def _complete_tools(task, prompt, tools, cwd, acc):
             out = local_runtime.run_json(prompt, allowed_tools=tools, model_entry=m, cwd=cwd,
                                          timeout=timeout)
             text = "" if out.get("is_error") else (out.get("result") or "")
+            _count_out((out.get("usage") or {}).get("output_tokens"))
             if text.strip():
                 _LAST[task] = {"model": m["name"], "fell_back": False}
                 _bump(task, fell_back=False, health=(m["name"], True))
@@ -1441,6 +1450,7 @@ def _complete_tools(task, prompt, tools, cwd, acc):
     acc["tokens"] += sum(u.get(k, 0) or 0 for k in ("input_tokens", "output_tokens",
                                                     "cache_read_input_tokens",
                                                     "cache_creation_input_tokens"))
+    _count_out(u.get("output_tokens"))
     acc["model"] = model
     return out.get("result", "") or ""
 
@@ -1685,7 +1695,9 @@ def _chat(m, messages, max_tokens, timeout):
                                      data=json.dumps(body).encode())
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read())
+                data = json.loads(r.read())
+            _count_out((data.get("usage") or {}).get("completion_tokens"))
+            return data
         except urllib.error.HTTPError as e:
             detail = _http_detail(e)
             adapted = adapt_for(m, e.code, detail, body) or clamp_output(m, detail, body)

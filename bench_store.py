@@ -36,12 +36,13 @@ def schema(conn):
         what TEXT,
         fallback_usd REAL,
         node_ms INTEGER,
-        unmeasured INTEGER
+        unmeasured INTEGER,
+        out_tokens INTEGER
     )""")
     # a table made before `what` existed: add it rather than lose the history
     have = [r[1] for r in conn.execute("PRAGMA table_info(bench_runs)")]
     for col, kind in (("what", "TEXT"), ("fallback_usd", "REAL"), ("node_ms", "INTEGER"),
-                      ("unmeasured", "INTEGER")):
+                      ("unmeasured", "INTEGER"), ("out_tokens", "INTEGER")):
         if col not in have:
             conn.execute(f"ALTER TABLE bench_runs ADD COLUMN {col} {kind}")
     # What a model's node costs per hour. Kept apart from the pool entry: it is a bench input, and
@@ -71,17 +72,17 @@ def new_run_id():
 
 
 def add(run_id, label, model, case_id, area, *, n, passes, ms, cost_usd, fell_back, detail="",
-        what="", fallback_usd=0.0, node_ms=0, unmeasured=False):
+        what="", fallback_usd=0.0, node_ms=0, unmeasured=False, out_tokens=0):
     with _conn() as conn, storage.tx(conn):
         conn.execute(
             "INSERT INTO bench_runs (run_id, at, label, model, case_id, area, n, passes, ms,"
-            " cost_usd, fell_back, detail, what, fallback_usd, node_ms, unmeasured)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " cost_usd, fell_back, detail, what, fallback_usd, node_ms, unmeasured, out_tokens)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (run_id, datetime.datetime.now().isoformat(timespec="seconds"), label, model, case_id,
              area, n, passes, int(ms), float(cost_usd or 0), 1 if fell_back else 0,
              json.dumps(detail)[:500] if not isinstance(detail, str) else detail[:500],
              (what or "")[:240], float(fallback_usd or 0), int(node_ms or 0),
-             1 if unmeasured else 0))
+             1 if unmeasured else 0, int(out_tokens or 0)))
 
 
 def rows(run_id=None, label=None):

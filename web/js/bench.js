@@ -206,7 +206,8 @@ function benchColor(r, label){
   return `var(${BENCH_COLORS[(i<0?0:i)%BENCH_COLORS.length]})`;
 }
 
-const benchVal={accuracy:benchPct, cost:benchMoney, speed:benchSecs};
+const benchTps=v=>v==null?"&ndash;":v+" tok/s";
+const benchVal={accuracy:benchPct, cost:benchMoney, speed:benchSecs, throughput:benchTps};
 
 function benchReportHTML(r){
   if(!r.models.length) return `<p class="bnote">This run has no results yet.</p>`;
@@ -223,7 +224,7 @@ function benchReportHTML(r){
 
 function benchSolo(m){
   const tile=(k,v)=>`<div class="kpi"><div class="klabel">${k}</div><div class="kval">${v}</div></div>`;
-  return `<div class="kpis">${tile("Accuracy",benchPct(m.rate))}${tile("Cost of the run",benchCost(m))}${tile("Speed per call",benchSecs(m.ms_p50))}</div>`;
+  return `<div class="kpis">${tile("Accuracy",benchPct(m.rate))}${tile("Cost of the run",benchCost(m))}${tile("Speed per call",benchSecs(m.ms_p50))}${tile("Output tokens/s",benchTps(m.tok_s))}</div>`;
 }
 
 // One candidate vs the baseline: a verdict, one sentence a person would say, and three tiles.
@@ -253,7 +254,8 @@ function benchMinis(r){
   };
   return `<div class="bminis">${metric("Accuracy","higher is better",m=>m.rate,benchPct,1)}
     ${metric("Cost of the run","lower is better",m=>m.cost_usd,benchMoney)}
-    ${metric("Speed per call","lower is better",m=>m.ms_p50,benchSecs)}</div>`;
+    ${metric("Speed per call","lower is better",m=>m.ms_p50,benchSecs)}
+    ${metric("Output tokens/s","higher is better, prefill included",m=>m.tok_s||0,v=>v?benchTps(v):"&ndash;")}</div>`;
 }
 
 // Four equal steps of 1, 2, 2.5 or 5 x 10^k that cover the largest cost: ticks read $0.03, not $0.027

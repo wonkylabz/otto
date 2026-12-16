@@ -68,6 +68,29 @@ class UnmeasuredReportTests(unittest.TestCase):
         self.assertEqual((c["shared"], c["lost"]), (1, []))
 
 
+class ThroughputReportTests(unittest.TestCase):
+    def test_tokens_per_second_is_generated_tokens_over_busy_time(self):
+        rows = [dict(_row("a", 1, node_ms=2000), out_tokens=100),
+                dict(_row("b", 1, node_ms=3000), out_tokens=200)]
+        self.assertEqual(bench_report.summarize(rows)["tok_s"], 60)
+
+    def test_busy_time_with_no_usage_reported_is_left_out_not_counted_as_zero(self):
+        rows = [dict(_row("a", 1, node_ms=2000), out_tokens=100), _row("b", 1, node_ms=8000)]
+        self.assertEqual(bench_report.summarize(rows)["tok_s"], 50)
+
+    def test_an_old_run_without_token_counts_reads_not_measured(self):
+        s = bench_report.summarize([_row("a", 1, node_ms=2000)])
+        self.assertIsNone(s["tok_s"])
+        m = {x["key"]: x for x in bench_report.metrics(s, s)}["throughput"]
+        self.assertEqual((m["text"], m["tone"]), ("not measured", "flat"))
+
+    def test_higher_throughput_is_good_for_the_candidate(self):
+        base = bench_report.summarize([dict(_row("a", 1, node_ms=1000), out_tokens=20)])
+        cand = bench_report.summarize([dict(_row("a", 1, node_ms=1000), out_tokens=60)])
+        m = {x["key"]: x for x in bench_report.metrics(base, cand)}["throughput"]
+        self.assertEqual((m["text"], m["tone"]), ("3× faster output", "good"))
+
+
 class StoreTests(unittest.TestCase):
     def test_round_trip_and_run_summary(self):
         rid = "t-" + bench_store.new_run_id()
@@ -190,7 +213,13 @@ class MetricsTests(unittest.TestCase):
 
     def test_compare_carries_the_metrics_the_ui_draws(self):
         c = bench_report.compare([_row("a", 1, cost=.5)], [_row("a", 1, cost=.01)])
-        self.assertEqual([m["key"] for m in c["metrics"]], ["accuracy", "cost", "speed"])
+        keys = [m["key"] for m in c["metrics"]]
+        self.assertEqual(keys, ["accuracy", "cost", "speed", "throughput"])
+        # a metric with no formatter in benchVal throws while the page renders the card
+        import re
+        import test_support
+        fmt = re.search(r"const benchVal=\{([^}]*)\}", test_support.ui_src()).group(1)
+        self.assertEqual(sorted(re.findall(r"(\w+):", fmt)), sorted(keys))
 
 
 class StoreMigrationTests(unittest.TestCase):
@@ -298,6 +327,22 @@ class BenchRunTests(unittest.TestCase):
             bench.run(["qwen"], 1, "", "t-split")
         row = bench_store.rows(run_id="t-split")[0]
         self.assertEqual((row["node_ms"], row["cost_usd"], row["fallback_usd"]), (1000, 0, 0.03))
+
+    def test_only_the_tokens_the_candidate_generated_are_its_throughput(self):
+        pool = {"pool": [{"name": "qwen", "provider": "openai", "model": "qwen"}], "assign": {}}
+        calls = [{"model": "qwen", "fell_back": 0, "cost_usd": 0, "duration_ms": 2000, "out_tokens": 100},
+                 {"model": "claude-sonnet", "fell_back": 1, "cost_usd": 0.03, "duration_ms": 900,
+                  "out_tokens": 999}]
+        with mock.patch.object(bench, "_cases", return_value=[("route-a", "route", {})]), \
+                mock.patch("gateway.load", return_value=pool), \
+                mock.patch("gateway.model_id", return_value="qwen"), \
+                mock.patch("ledger.since", return_value=calls), \
+                mock.patch.object(bench.regress, "_pin_judge"), \
+                mock.patch.object(bench.regress, "_run_one", return_value=(1, 1, ["PASS"])):
+            bench.run(["qwen"], 1, "", "t-tps")
+        row = bench_store.rows(run_id="t-tps")[0]
+        self.assertEqual(row["out_tokens"], 100)
+        self.assertEqual(bench_report.summarize([row])["tok_s"], 50)
 
     def test_a_case_answered_by_claude_instead_of_the_candidate_scores_zero(self):
         import gateway

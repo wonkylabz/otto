@@ -35,6 +35,8 @@ def summarize(rows, usd_per_hour=0.0):
     n = sum(r["n"] for r in rows)
     passes = sum(r["passes"] for r in rows)
     per_call = sorted(r["ms"] / r["n"] for r in rows if r["n"] and r.get("ms") is not None)
+    out_tokens = sum(r.get("out_tokens") or 0 for r in rows)
+    busy_ms = sum(r.get("node_ms") or 0 for r in rows if r.get("out_tokens"))
     api = sum(r.get("cost_usd") or 0 for r in cost_rows)
     node_ms = sum(r.get("node_ms") or 0 for r in cost_rows)
     node_usd = node_ms / 3_600_000 * (usd_per_hour or 0)
@@ -57,6 +59,9 @@ def summarize(rows, usd_per_hour=0.0):
         "fallback_usd": sum(r.get("fallback_usd") or 0 for r in cost_rows),
         "cost_usd": api + node_usd,
         "ms_p50": round(_pct(per_call, 0.5)), "ms_p95": round(_pct(per_call, 0.95)),
+        # end to end: generated tokens over the time the model was busy answering, prefill included
+        "out_tokens": out_tokens,
+        "tok_s": round(out_tokens / (busy_ms / 1000)) if out_tokens and busy_ms else None,
         "areas": areas,
     }
 
@@ -100,6 +105,10 @@ def metrics(base, cand):
     if unpriced(base) or unpriced(cand):
         cost, ctone = "cost unknown: set the node price", "flat"
     speed, stone = _times(base["ms_p50"], cand["ms_p50"], True, ("faster", "slower"))
+    if base.get("tok_s") and cand.get("tok_s"):
+        tput, ttone = _times(base["tok_s"], cand["tok_s"], False, ("faster output", "slower output"))
+    else:   # an old run, or a model whose endpoint reports no usage
+        tput, ttone = "not measured", "flat"
     return [
         {"key": "accuracy", "label": "Accuracy", "cand": cand["rate"], "base": base["rate"],
          "text": acc, "tone": tone},
@@ -107,6 +116,8 @@ def metrics(base, cand):
          "text": cost, "tone": ctone},
         {"key": "speed", "label": "Speed per call", "cand": cand["ms_p50"], "base": base["ms_p50"],
          "text": speed, "tone": stone},
+        {"key": "throughput", "label": "Output tokens/s", "cand": cand.get("tok_s"), "base": base.get("tok_s"),
+         "text": tput, "tone": ttone},
     ]
 
 
