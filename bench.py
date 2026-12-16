@@ -26,6 +26,8 @@ import test_support
 # call, and stay on the operator's pick.
 PINNED = ("routing", "plan", "preview", "clarify", "memory", "verify", "supervise", "memory_gc")
 BAR = 20
+# Consecutive unreachable cases after which the endpoint is taken as dead: the rest are not asked.
+DEAD_AFTER = 3
 
 
 def area_of(case_id):
@@ -49,6 +51,22 @@ def _served(label):
     import gateway
     got = {(gateway._LAST.get(t) or {}).get("model") for t in PINNED if gateway._LAST.get(t)}
     return bool(got - {label}), sorted(x for x in got if x)
+
+
+def _unreached():
+    """What the candidate never ANSWERED (call failed, or marked down) — an outage, not a verdict."""
+    import gateway
+    return sorted(v["model"] for v in gateway._LAST.values() if v.get("unreached"))
+
+
+def _attempt(case, label, repeats):
+    import gateway
+    # a fresh shot per case: one blip's down-mark (LOCAL_SKIP_S) must not fail every case after it
+    gateway._local_down_until.pop(label, None)
+    gateway._LAST.clear()
+    mark, t0 = ledger.last_id(), time.time()
+    passes, total, lines = regress._run_one(case, repeats)
+    return passes, total, lines, (time.time() - t0) * 1000, ledger.since(mark)
 
 
 def run(labels, repeats, only, run_id):
@@ -90,27 +108,39 @@ def run(labels, repeats, only, run_id):
 
 
 def _run_cases(cases, label, model, repeats, run_id, offset=0):
-    import gateway
+    streak = 0
     for i, (cid, area, case) in enumerate(cases, 1):
-        gateway._LAST.clear()
-        mark, t0 = ledger.last_id(), time.time()
-        passes, total, lines = regress._run_one(case, repeats)
-        ms = (time.time() - t0) * 1000
-        calls = ledger.since(mark)
+        if streak >= DEAD_AFTER:   # a dead endpoint costs 2 timeouts a case; stop asking it
+            bench_store.add(run_id, label, model, cid, area, n=repeats, passes=0, ms=0, cost_usd=0,
+                            fell_back=False, unmeasured=True, what=case.get("what", ""),
+                            detail=f"SKIP  not asked: unreachable for {streak} cases in a row")
+            print(f"  SKIP {cid:44}  ⚠ not asked, {label} unreachable")
+            bench_store.progress(offset + i)
+            continue
+        passes, total, lines, ms, calls = _attempt(case, label, repeats)
+        if _unreached():   # a transient outage gets one retry before the case is written off
+            passes, total, lines, ms, calls = _attempt(case, label, repeats)
+        down = _unreached()
+        streak = streak + 1 if down else 0
         # A row the candidate SERVED carries its own cost and node time; a fell-back row is what
         # Claude spent covering for it — kept, but never counted as the candidate's cost.
         mine = [c for c in calls if not c["fell_back"] and c["model"] == model]
         usd = sum(c["cost_usd"] or 0 for c in mine)
         node_ms = sum(c["duration_ms"] or 0 for c in mine)
+        out_tokens = sum(c.get("out_tokens") or 0 for c in mine)
         fb_usd = sum(c["cost_usd"] or 0 for c in calls if c["fell_back"])
         fell, served = _served(label)
-        if fell:
-            passes = 0   # Claude answered, so nothing was measured of the candidate
+        if fell or down:
+            passes = 0   # Claude answered, or nobody did: nothing was measured of the candidate
         bench_store.add(run_id, label, model, cid, area, n=total, passes=passes, ms=ms,
-                        cost_usd=usd, fell_back=fell, detail=lines[-1].strip() if lines else "",
-                        what=case.get("what", ""), fallback_usd=fb_usd, node_ms=node_ms)
-        print(f"  {'ok  ' if passes == total else 'FAIL'} {cid:44} {passes}/{total} "
-              f"{ms / 1000:5.1f}s ${usd:.3f}" + (f"  ⚠ served by {served}, scored 0" if fell else ""))
+                        cost_usd=usd, fell_back=fell and not down, unmeasured=bool(down),
+                        detail=lines[-1].strip() if lines else "",
+                        what=case.get("what", ""), fallback_usd=fb_usd, node_ms=node_ms,
+                        out_tokens=out_tokens)
+        tag = "SKIP" if down else "ok  " if passes == total else "FAIL"
+        note = (f"  ⚠ unreachable ({', '.join(down)}), not scored" if down
+                else f"  ⚠ served by {served}, scored 0" if fell else "")
+        print(f"  {tag} {cid:44} {passes}/{total} {ms / 1000:5.1f}s ${usd:.3f}{note}")
         bench_store.progress(offset + i)
 
 
@@ -122,12 +152,15 @@ def _bar(frac):
 def render(rows_by_label, base=None, prices=None):
     """The report as text, from `bench_report.build` — the same dict the UI draws."""
     rep = bench_report.build(rows_by_label, base, prices)
-    lines = [f"{'model':28} {'pass':>6}  {'':{BAR}}  {'flaky':>5} {'p50':>6} {'p95':>6} {'$':>7}"]
+    lines = [f"{'model':28} {'pass':>6}  {'':{BAR}}  {'flaky':>5} {'p50':>6} {'p95':>6} {'tok/s':>6}"
+             f" {'$':>7}"]
     for s in rep["models"]:
-        warn = f"  ⚠ {s['fell_back']} case(s) fell back to Claude" if s["fell_back"] else ""
+        warn = (f"  ⚠ {s['fell_back']} case(s) fell back to Claude" if s["fell_back"] else "") + \
+            (f"  ⚠ {s['unmeasured']} case(s) unreachable, not scored" if s["unmeasured"] else "")
         star = " ★" if s["frontier"] else ""
         lines.append(f"{s['label']:28} {s['rate']:6.0%}  {_bar(s['rate'])}  {s['flaky']:>5} "
-                     f"{s['ms_p50'] / 1000:5.1f}s {s['ms_p95'] / 1000:5.1f}s {s['cost_usd']:7.3f}"
+                     f"{s['ms_p50'] / 1000:5.1f}s {s['ms_p95'] / 1000:5.1f}s "
+                     f"{s['tok_s'] if s['tok_s'] is not None else '-':>6} {s['cost_usd']:7.3f}"
                      f"{star}{warn}")
     lines.append("★ = no other model is both cheaper-or-equal and at least as accurate")
     for cand, c in rep["compare"].items():

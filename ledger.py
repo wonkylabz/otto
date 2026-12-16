@@ -38,8 +38,12 @@ def schema(conn):
         ok INTEGER NOT NULL,
         fell_back INTEGER,
         error TEXT,
-        decision TEXT
+        decision TEXT,
+        out_tokens INTEGER
     )""")
+    # a table made before `out_tokens` existed: add it rather than lose the history
+    if "out_tokens" not in [r[1] for r in conn.execute("PRAGMA table_info(tier_calls)")]:
+        conn.execute("ALTER TABLE tier_calls ADD COLUMN out_tokens INTEGER")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tier_calls_at ON tier_calls(at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_tier_calls_wid ON tier_calls(wid)")
 
@@ -63,16 +67,16 @@ def _clean(text, limit):
 
 
 def record(*, wid, tier, model, duration_ms, cost_usd=0, tokens=0, ok=True, fell_back=False,
-           error=None):
+           error=None, out_tokens=0):
     """Append one call; returns its row id, or None if the ledger couldn't be written."""
     at = datetime.datetime.now().isoformat(timespec="seconds")
     try:
         with _conn() as conn:
             cur = conn.execute(
                 "INSERT INTO tier_calls (at, wid, tier, model, duration_ms, cost_usd, tokens, ok,"
-                " fell_back, error) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                " fell_back, error, out_tokens) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (at, wid, tier, model, int(duration_ms), float(cost_usd or 0), int(tokens or 0),
-                 1 if ok else 0, 1 if fell_back else 0, _clean(error, 200)))
+                 1 if ok else 0, 1 if fell_back else 0, _clean(error, 200), int(out_tokens or 0)))
             row = cur.lastrowid
         _maybe_gc()
         return row

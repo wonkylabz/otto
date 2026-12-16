@@ -13,6 +13,8 @@ changelog that restates it is a second copy of `git log`.
 
 ### Added
 
+- **Model benchmark shows output tokens/s.** Each model gets a tokens-per-second figure: the tokens it generated over the time it was busy answering, prompt processing included. It appears in the comparison tiles, the side-by-side bars and `bench.py report`. Runs from before this show "not measured".
+
 - **`bench.py` — benchmark a new model on Otto's own work.** `bench.py run --model <pool label>` serves every cheap tier (router, clarify, verify, supervise, memory, preview) from that model over the regression corpus and the judge fixtures, recording pass rate, time and cost; `bench.py report --vs <incumbent>` prints a BETTER/SAME/WORSE verdict per area. Admin → Model benchmark does the same from the page: tick the models, run, and read verdict cards, pass-rate bars, a cost-vs-accuracy plot and a per-area heatmap; local models (Qwen etc.) are benched too, and a case Claude answered in their place scores 0. A local model's cost is the time its node was busy at a $/hour you set per model (unset shows "no price", never "free"), and what a Claude fallback spent is never charged to it. Old runs can be deleted one at a time or all at once. Spends tokens on Claude models; changes no setting.
 - Admin → LLM models has a **Fall** column: pick the Claude model a run lands on when its own pick can't serve it (a failing local model, or a resumed Claude session). It used to be the first sonnet, or the top Claude row on a resume.
 
@@ -24,6 +26,8 @@ changelog that restates it is a second copy of `git log`.
 ## [0.17.5] - 2026-12-15
 
 ### Fixed
+
+- **Model benchmark: one network blip no longer sinks a local model's score.** A single timeout marked the model down for 2 minutes, and every case after it failed instantly as if the model had answered wrong. Each case now gets a fresh shot, a case the model couldn't be reached on is retried once, and if it still can't be reached it is shown as "not scored" and left out of the pass rate and the comparison instead of counted as a fail.
 
 - Chats list: titles now render inline markdown and Slack formatting (`:emoji:`, `<url|label>`) instead of showing it raw.
 - Admin: the warning badge no longer lights up beside a green model pill with no reason shown. An open Admin panel now reloads when a model starts or stops failing.

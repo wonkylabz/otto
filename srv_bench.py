@@ -53,7 +53,8 @@ class BenchRoutes:
         rep = bench_report.build(by, vs, bench_store.prices())
         rep["run"] = run_id
         rep["what"] = {r["case_id"]: r["what"] for rows in by.values() for r in rows if r.get("what")}
-        rep["cases"] = {lbl: [{k: r[k] for k in ("case_id", "area", "n", "passes", "ms", "fell_back")}
+        rep["cases"] = {lbl: [{k: r.get(k) for k in ("case_id", "area", "n", "passes", "ms", "fell_back",
+                                                      "unmeasured")}
                               for r in rows] for lbl, rows in by.items()}
         self._send(200, json.dumps(rep))
 

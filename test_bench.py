@@ -54,6 +54,43 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((s["rate"], s["ms_p50"]), (0.0, 0))
 
 
+class UnmeasuredReportTests(unittest.TestCase):
+    def test_an_unmeasured_case_is_counted_apart_never_as_a_fail(self):
+        rows = [_row("a", 1), _row("b", 0), dict(_row("c", 0), unmeasured=1)]
+        s = bench_report.summarize(rows)
+        self.assertEqual((s["passes"], s["n"], s["unmeasured"]), (1, 2, 1))
+        self.assertEqual(s["rate"], 0.5)
+
+    def test_a_case_unmeasured_on_either_side_is_left_out_of_the_comparison(self):
+        base = [_row("a", 1), _row("b", 1), _row("c", 1)]
+        cand = [_row("a", 1), dict(_row("b", 0), unmeasured=1), dict(_row("c", 0), unmeasured=1)]
+        c = bench_report.compare(base, cand)
+        self.assertEqual((c["shared"], c["lost"]), (1, []))
+
+
+class ThroughputReportTests(unittest.TestCase):
+    def test_tokens_per_second_is_generated_tokens_over_busy_time(self):
+        rows = [dict(_row("a", 1, node_ms=2000), out_tokens=100),
+                dict(_row("b", 1, node_ms=3000), out_tokens=200)]
+        self.assertEqual(bench_report.summarize(rows)["tok_s"], 60)
+
+    def test_busy_time_with_no_usage_reported_is_left_out_not_counted_as_zero(self):
+        rows = [dict(_row("a", 1, node_ms=2000), out_tokens=100), _row("b", 1, node_ms=8000)]
+        self.assertEqual(bench_report.summarize(rows)["tok_s"], 50)
+
+    def test_an_old_run_without_token_counts_reads_not_measured(self):
+        s = bench_report.summarize([_row("a", 1, node_ms=2000)])
+        self.assertIsNone(s["tok_s"])
+        m = {x["key"]: x for x in bench_report.metrics(s, s)}["throughput"]
+        self.assertEqual((m["text"], m["tone"]), ("not measured", "flat"))
+
+    def test_higher_throughput_is_good_for_the_candidate(self):
+        base = bench_report.summarize([dict(_row("a", 1, node_ms=1000), out_tokens=20)])
+        cand = bench_report.summarize([dict(_row("a", 1, node_ms=1000), out_tokens=60)])
+        m = {x["key"]: x for x in bench_report.metrics(base, cand)}["throughput"]
+        self.assertEqual((m["text"], m["tone"]), ("3× faster output", "good"))
+
+
 class StoreTests(unittest.TestCase):
     def test_round_trip_and_run_summary(self):
         rid = "t-" + bench_store.new_run_id()
@@ -176,7 +213,13 @@ class MetricsTests(unittest.TestCase):
 
     def test_compare_carries_the_metrics_the_ui_draws(self):
         c = bench_report.compare([_row("a", 1, cost=.5)], [_row("a", 1, cost=.01)])
-        self.assertEqual([m["key"] for m in c["metrics"]], ["accuracy", "cost", "speed"])
+        keys = [m["key"] for m in c["metrics"]]
+        self.assertEqual(keys, ["accuracy", "cost", "speed", "throughput"])
+        # a metric with no formatter in benchVal throws while the page renders the card
+        import re
+        import test_support
+        fmt = re.search(r"const benchVal=\{([^}]*)\}", test_support.ui_src()).group(1)
+        self.assertEqual(sorted(re.findall(r"(\w+):", fmt)), sorted(keys))
 
 
 class StoreMigrationTests(unittest.TestCase):
@@ -285,6 +328,22 @@ class BenchRunTests(unittest.TestCase):
         row = bench_store.rows(run_id="t-split")[0]
         self.assertEqual((row["node_ms"], row["cost_usd"], row["fallback_usd"]), (1000, 0, 0.03))
 
+    def test_only_the_tokens_the_candidate_generated_are_its_throughput(self):
+        pool = {"pool": [{"name": "qwen", "provider": "openai", "model": "qwen"}], "assign": {}}
+        calls = [{"model": "qwen", "fell_back": 0, "cost_usd": 0, "duration_ms": 2000, "out_tokens": 100},
+                 {"model": "claude-sonnet", "fell_back": 1, "cost_usd": 0.03, "duration_ms": 900,
+                  "out_tokens": 999}]
+        with mock.patch.object(bench, "_cases", return_value=[("route-a", "route", {})]), \
+                mock.patch("gateway.load", return_value=pool), \
+                mock.patch("gateway.model_id", return_value="qwen"), \
+                mock.patch("ledger.since", return_value=calls), \
+                mock.patch.object(bench.regress, "_pin_judge"), \
+                mock.patch.object(bench.regress, "_run_one", return_value=(1, 1, ["PASS"])):
+            bench.run(["qwen"], 1, "", "t-tps")
+        row = bench_store.rows(run_id="t-tps")[0]
+        self.assertEqual(row["out_tokens"], 100)
+        self.assertEqual(bench_report.summarize([row])["tok_s"], 50)
+
     def test_a_case_answered_by_claude_instead_of_the_candidate_scores_zero(self):
         import gateway
         pool = {"pool": [{"name": "qwen", "provider": "openai", "model": "qwen"}], "assign": {}}
@@ -300,6 +359,77 @@ class BenchRunTests(unittest.TestCase):
             bench.run(["qwen"], 1, "", "t-fell")
         row = bench_store.rows(run_id="t-fell")[0]
         self.assertEqual((row["passes"], row["fell_back"]), (0, 1))
+
+    def _down(self):
+        import gateway
+        gateway._local_down_until["qwen"] = 9e9
+        gateway._LAST["routing"] = {"model": "qwen ⛔ (strict stop)", "fell_back": False,
+                                    "unreached": True}
+        return 0, 1, ["FAIL    0.0s  raised LocalFallbackDisabled"]
+
+    def _bench(self, run_id, cases, side_effect):
+        pool = {"pool": [{"name": "qwen", "provider": "openai", "model": "qwen"}], "assign": {}}
+        with mock.patch.object(bench, "_cases", return_value=cases), \
+                mock.patch("gateway.load", return_value=pool), \
+                mock.patch.object(bench.regress, "_pin_judge"), \
+                mock.patch.object(bench.regress, "_run_one", side_effect=side_effect):
+            bench.run(["qwen"], 1, "", run_id)
+        return {r["case_id"]: r for r in bench_store.rows(run_id=run_id)}
+
+    def test_one_outage_is_not_scored_and_does_not_fail_the_cases_after_it(self):
+        # one TLS timeout marked the model down 120s, and 38 later cases failed in 0.0s
+        import gateway
+        seen = []
+
+        def run_one(case, repeats):
+            seen.append(case["id"])
+            if case["id"] == "a":
+                return self._down()
+            self.assertNotIn("qwen", gateway._local_down_until)
+            return 1, 1, ["PASS"]
+
+        rows = self._bench("t-outage", [("route-a", "route", {"id": "a"}),
+                                        ("route-b", "route", {"id": "b"})], run_one)
+        self.assertEqual(seen, ["a", "a", "b"])                          # retried once
+        a, b = rows["route-a"], rows["route-b"]
+        self.assertEqual((a["passes"], a["unmeasured"], a["fell_back"]), (0, 1, 0))
+        self.assertEqual((b["passes"], b["unmeasured"]), (1, 0))
+
+    def test_a_dead_endpoint_stops_being_asked_after_a_streak(self):
+        seen = []
+
+        def run_one(case, repeats):
+            seen.append(case["id"])
+            return self._down()
+
+        ids = [chr(97 + k) for k in range(bench.DEAD_AFTER + 2)]
+        rows = self._bench("t-dead", [(f"route-{x}", "route", {"id": x}) for x in ids], run_one)
+        self.assertEqual(len(seen), 2 * bench.DEAD_AFTER)       # the rest cost no timeouts
+        self.assertTrue(all(r["unmeasured"] and not r["passes"] for r in rows.values()))
+        self.assertEqual(len(rows), len(ids))
+
+    def test_a_reached_case_resets_the_dead_streak(self):
+        seen = []
+
+        def run_one(case, repeats):
+            seen.append(case["id"])
+            return (1, 1, ["PASS"]) if case["id"] == "ok" else self._down()
+
+        down = [f"d{k}" for k in range(bench.DEAD_AFTER - 1)]
+        ids = down + ["ok"] + down
+        self._bench("t-streak", [(f"route-{x}{k}", "route", {"id": x}) for k, x in enumerate(ids)],
+                    run_one)
+        self.assertEqual(len(seen), 4 * (bench.DEAD_AFTER - 1) + 1)   # nothing skipped
+
+    def test_an_outage_that_clears_on_the_retry_is_measured(self):
+        tries = []
+
+        def run_one(case, repeats):
+            tries.append(1)
+            return self._down() if len(tries) == 1 else (1, 1, ["PASS"])
+
+        row = self._bench("t-flap", [("route-a", "route", {})], run_one)["route-a"]
+        self.assertEqual((row["passes"], row["unmeasured"]), (1, 0))
 
     def test_strict_fallback_is_scoped_to_the_run_not_leaked_to_the_process(self):
         pool = {"pool": [{"name": "m1", "provider": "claude", "model": "m1"}], "assign": {}}

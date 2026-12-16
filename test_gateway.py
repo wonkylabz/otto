@@ -472,6 +472,28 @@ class GatewayFallbackTests(unittest.TestCase):
         s = gateway.stats()
         self.assertEqual(s["tasks"]["clarify"], {"calls": 1, "fallbacks": 1})
 
+    def test_an_unanswered_call_is_tagged_unreached_and_a_bad_answer_is_not(self):
+        # bench.py must tell an outage from a wrong answer: only the first is not a verdict
+        gateway.complete("routing", "x")                            # call raised
+        self.assertTrue(gateway._LAST["routing"]["unreached"])
+        gateway.complete("routing", "y")                            # skipped while marked down
+        self.assertTrue(gateway._LAST["routing"]["unreached"])
+        gateway._local_down_until.clear()
+        gateway._openai_complete = lambda m, prompt, timeout=None: ""
+        gateway.complete("clarify", "z")                            # answered, but empty
+        self.assertFalse(gateway._LAST["clarify"].get("unreached"))
+
+    def test_a_strict_stop_records_whether_the_model_was_reached(self):
+        with mock.patch.dict(os.environ, {"OTTO_LOCAL_FALLBACK": "0"}):
+            with self.assertRaises(gateway.LocalFallbackDisabled):
+                gateway.complete("routing", "x")
+            self.assertTrue(gateway._LAST["routing"]["unreached"])
+            gateway._local_down_until.clear()
+            gateway._openai_complete = lambda m, prompt, timeout=None: ""
+            with self.assertRaises(gateway.LocalFallbackDisabled):
+                gateway.complete("routing", "y")
+            self.assertFalse(gateway._LAST["routing"]["unreached"])
+
     def test_claude_tier_error_result_raises_not_leaks(self):
         # A timed-out `claude -p` returns {"result": "(timed out)", "is_error": True} — that
         # string must never reach a tier's parser as if it were the model's answer.
@@ -6089,6 +6111,37 @@ class TierCallLedgerTests(unittest.TestCase):
         self.assertAlmostEqual(row["cost_usd"], 0.02)
         self.assertEqual(row["tokens"], 145)
         self.assertIsNone(row["decision"])
+
+    def test_a_claude_call_books_its_output_tokens_apart(self):
+        gateway.complete("routing", "x")
+        [row] = ledger.calls()
+        self.assertEqual(row["out_tokens"], 5)        # tokens/s needs output, not the 145 total
+
+    def test_a_local_call_books_the_tokens_it_generated(self):
+        class _Resp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        body = {"choices": [{"message": {"content": "LOCAL"}}], "usage": {"completion_tokens": 42}}
+        with mock.patch.object(gateway.urllib.request, "urlopen",
+                               return_value=_Resp(json.dumps(body).encode())):
+            self.assertEqual(gateway.complete("clarify", "x"), "LOCAL")
+        [row] = ledger.calls()
+        self.assertEqual((row["model"], row["out_tokens"]), ("q", 42))
+
+    def test_a_ledger_made_before_out_tokens_gains_the_column_and_keeps_its_rows(self):
+        import sqlite3
+        conn = sqlite3.connect(":memory:")
+        conn.execute("""CREATE TABLE tier_calls (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL,
+            wid TEXT, tier TEXT NOT NULL, model TEXT, duration_ms INTEGER, cost_usd REAL,
+            tokens INTEGER, ok INTEGER NOT NULL, fell_back INTEGER, error TEXT, decision TEXT)""")
+        conn.execute("INSERT INTO tier_calls (at, tier, ok) VALUES ('t', 'routing', 1)")
+        ledger.schema(conn)
+        self.assertIn("out_tokens", [r[1] for r in conn.execute("PRAGMA table_info(tier_calls)")])
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM tier_calls").fetchone()[0], 1)
 
     def test_calls_filter_on_time_in_sql_and_oldest_says_how_far_back_it_reaches(self):
         gateway.complete("routing", "x")

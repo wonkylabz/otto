@@ -69,7 +69,7 @@ CLI_CATALOG_DIR = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.ex
                                "cache", "model-catalog")
 _cli_cat_memo = {}
 
-_LAST = {}   # task -> {"model": name, "fell_back": bool}  (what actually ran)
+_LAST = {}   # task -> {"model": name, "fell_back": bool, "unreached"?: bool}  (what actually ran)
 # Local models marked down after a failure: name -> epoch until which they're skipped
 # (per-process; the persisted copy in gateway-stats.json feeds the UI, issue #90).
 _local_down_until = {}
@@ -95,15 +95,16 @@ class LocalFallbackDisabled(RuntimeError):
                          f"{model_kind(entry) if entry else 'local'} model '{model}' — {what}")
 
 
-def _strict_stop(task, m, what):
+def _strict_stop(task, m, what, *, unreached=False):
     """Record + raise a strict-mode stop. Traced under its own STRICT tag and counted separately
     from fallbacks (a stop is the opposite of a fallback — nothing continued on Claude).
-    `m` is the pool entry, so the operator copy can name the endpoint and its kind."""
+    `m` is the pool entry, so the operator copy can name the endpoint and its kind.
+    `unreached`: the model never answered (call failed / marked down), vs answered badly."""
     name = m["name"] if isinstance(m, dict) else m
     trace("STRICT", f"{task or 'execution'}: {name} failed ({what}) and OTTO_LOCAL_FALLBACK=0 "
                     f"— stopping instead of falling back to Claude")
     _LAST[task or "execution"] = {"model": name + " ⛔ (strict stop)", "fell_back": False,
-                                  "strict_stop": True}
+                                  "strict_stop": True, "unreached": unreached}
     _bump(task or "execution", fell_back=False, strict=True)
     raise LocalFallbackDisabled(m, what, task=task)
 
@@ -808,7 +809,7 @@ def local_exec_model(cap_name, cfg=None):
     if m and _local_down_until.get(m["name"], 0) > time.time():
         if not config.local_fallback_allowed():
             _strict_stop(None, m, "the model is marked down after an earlier failure "
-                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)")
+                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)", unreached=True)
         trace("GATEWAY", f"local exec: {m['name']} marked down; using Claude this attempt")
         return None
     return m
@@ -859,9 +860,11 @@ def local_execute(cap_name, prompt, system_context=None):
         if not config.local_fallback_allowed():
             _bump("execution", fell_back=False, down_model=m["name"], down_until=down_until,
                   health=bad)
-            _strict_stop(None, m, f"the tool-free local completion failed: {str(e)[:200]}")
+            _strict_stop(None, m, f"the tool-free local completion failed: {str(e)[:200]}",
+                         unreached=True)
         trace("GATEWAY", f"local exec {m['name']} failed ({e}); this attempt runs on Claude")
-        _LAST["execution"] = {"model": m["name"] + " → claude (fallback)", "fell_back": True}
+        _LAST["execution"] = {"model": m["name"] + " → claude (fallback)", "fell_back": True,
+                              "unreached": True}
         _bump("execution", fell_back=True, down_model=m["name"], down_until=down_until, health=bad)
         return None
 
@@ -1253,6 +1256,7 @@ def _claude_complete(prompt, model):
     u = out.get("usage") or {}
     tokens = sum(u.get(k, 0) or 0 for k in ("input_tokens", "output_tokens",
                                             "cache_read_input_tokens", "cache_creation_input_tokens"))
+    _count_out(u.get("output_tokens"))
     return (out.get("result", "") or ""), (out.get("total_cost_usd", 0) or 0), tokens
 
 
@@ -1277,9 +1281,16 @@ _CALL = contextvars.ContextVar("otto_tier_call", default=None)
 _PENDING = contextvars.ContextVar("otto_tier_row", default=None)
 
 
+def _count_out(n):
+    """Book generated tokens on the tier call in flight (bench's tokens/s). No-op outside one."""
+    acc = _CALL.get()
+    if acc is not None and n:
+        acc["out_tokens"] += int(n)
+
+
 def _ledgered(task, fn):
     """Run one tier call and write its `ledger` row — ok or raised. Never the prompt or reply."""
-    acc = {"cost": 0, "tokens": 0, "model": None, "local": None}
+    acc = {"cost": 0, "tokens": 0, "model": None, "local": None, "out_tokens": 0}
     token = _CALL.set(acc)
     t0 = time.monotonic()
     ok, err = True, None
@@ -1297,7 +1308,7 @@ def _ledgered(task, fn):
             model = acc["model"] or acc["local"]
         row = ledger.record(wid=ui.current_run(), tier=task, model=model,
                             duration_ms=(time.monotonic() - t0) * 1000, cost_usd=acc["cost"],
-                            tokens=acc["tokens"], ok=ok, error=err,
+                            tokens=acc["tokens"], ok=ok, error=err, out_tokens=acc["out_tokens"],
                             fell_back=bool(acc["local"] and acc["model"]))
         _PENDING.set((task, row) if ok else None)
 
@@ -1326,9 +1337,10 @@ def _complete(task, prompt, acc):
     if is_local(m) and _local_down_until.get(m["name"], 0) > time.time():
         if not config.local_fallback_allowed(task):
             _strict_stop(task, m, "the model is marked down after an earlier failure "
-                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)")
+                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)", unreached=True)
         trace("GATEWAY", f"{task}: {m['name']} marked down; going straight to Claude")
-        _LAST[task] = {"model": m["name"] + " → claude (down, skipped)", "fell_back": True}
+        _LAST[task] = {"model": m["name"] + " → claude (down, skipped)", "fell_back": True,
+                       "unreached": True}
         _bump(task, fell_back=True)
         return _claude_tier(task, prompt, _default_claude())
     trace("GATEWAY", f"{task} -> {m['name']} ({m.get('provider')}:{m.get('model','')})")
@@ -1378,9 +1390,10 @@ def _complete(task, prompt, acc):
             # no opinion on Claude-to-Claude recovery). Mark-down still applies (it's about not
             # re-hitting a dead endpoint), but nothing substitutes for the call.
             _bump(task, fell_back=False, down_model=down_model, down_until=down_until, health=bad)
-            _strict_stop(task, m, f"the call failed: {str(e)[:200]}")
+            _strict_stop(task, m, f"the call failed: {str(e)[:200]}", unreached=True)
         trace("GATEWAY", f"{m['name']} failed ({e}); falling back to Claude")
-        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True}
+        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True,
+                       "unreached": True}
         _bump(task, fell_back=True, down_model=down_model, down_until=down_until, health=bad)
         return _claude_tier(task, prompt, _default_claude())
 
@@ -1402,24 +1415,27 @@ def _complete_tools(task, prompt, tools, cwd, acc):
             out = local_runtime.run_json(prompt, allowed_tools=tools, model_entry=m, cwd=cwd,
                                          timeout=timeout)
             text = "" if out.get("is_error") else (out.get("result") or "")
+            _count_out((out.get("usage") or {}).get("output_tokens"))
             if text.strip():
                 _LAST[task] = {"model": m["name"], "fell_back": False}
                 _bump(task, fell_back=False, health=(m["name"], True))
                 return text
-            reason = f"no usable answer: {str(out.get('result'))[:120]}"
+            reason, unreached = f"no usable answer: {str(out.get('result'))[:120]}", False
         except LocalFallbackDisabled:
             raise
         except Exception as e:  # noqa: BLE001 - any failure -> the Claude fallback below
-            reason = str(e)[:200]
+            reason, unreached = str(e)[:200], True
         if not config.local_fallback_allowed(task):
-            _strict_stop(task, m, reason)
+            _strict_stop(task, m, reason, unreached=unreached)
         trace("GATEWAY", f"{task} (tools): {m['name']} failed ({reason}); falling back to Claude")
-        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True}
+        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True,
+                       "unreached": unreached}
         _bump(task, fell_back=True)
         model = _default_claude()
     else:
         model = m["model"] if is_claude(m) else _default_claude()
-        _LAST[task] = {"model": model, "fell_back": not is_claude(m)}
+        # a local entry lands here only while marked down: it was never asked
+        _LAST[task] = {"model": model, "fell_back": not is_claude(m), "unreached": is_local(m)}
     out = claude_cli.run_json(prompt, allowed_tools=tools, model=model, timeout=timeout, cwd=cwd,
                               disallowed_tools=[t for t in config.ALL_BUILTIN_TOOLS
                                                 if t not in tools],
@@ -1434,6 +1450,7 @@ def _complete_tools(task, prompt, tools, cwd, acc):
     acc["tokens"] += sum(u.get(k, 0) or 0 for k in ("input_tokens", "output_tokens",
                                                     "cache_read_input_tokens",
                                                     "cache_creation_input_tokens"))
+    _count_out(u.get("output_tokens"))
     acc["model"] = model
     return out.get("result", "") or ""
 
@@ -1678,7 +1695,9 @@ def _chat(m, messages, max_tokens, timeout):
                                      data=json.dumps(body).encode())
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return json.loads(r.read())
+                data = json.loads(r.read())
+            _count_out((data.get("usage") or {}).get("completion_tokens"))
+            return data
         except urllib.error.HTTPError as e:
             detail = _http_detail(e)
             adapted = adapt_for(m, e.code, detail, body) or clamp_output(m, detail, body)
