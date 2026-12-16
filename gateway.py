@@ -69,7 +69,7 @@ CLI_CATALOG_DIR = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.ex
                                "cache", "model-catalog")
 _cli_cat_memo = {}
 
-_LAST = {}   # task -> {"model": name, "fell_back": bool}  (what actually ran)
+_LAST = {}   # task -> {"model": name, "fell_back": bool, "unreached"?: bool}  (what actually ran)
 # Local models marked down after a failure: name -> epoch until which they're skipped
 # (per-process; the persisted copy in gateway-stats.json feeds the UI, issue #90).
 _local_down_until = {}
@@ -95,15 +95,16 @@ class LocalFallbackDisabled(RuntimeError):
                          f"{model_kind(entry) if entry else 'local'} model '{model}' — {what}")
 
 
-def _strict_stop(task, m, what):
+def _strict_stop(task, m, what, *, unreached=False):
     """Record + raise a strict-mode stop. Traced under its own STRICT tag and counted separately
     from fallbacks (a stop is the opposite of a fallback — nothing continued on Claude).
-    `m` is the pool entry, so the operator copy can name the endpoint and its kind."""
+    `m` is the pool entry, so the operator copy can name the endpoint and its kind.
+    `unreached`: the model never answered (call failed / marked down), vs answered badly."""
     name = m["name"] if isinstance(m, dict) else m
     trace("STRICT", f"{task or 'execution'}: {name} failed ({what}) and OTTO_LOCAL_FALLBACK=0 "
                     f"— stopping instead of falling back to Claude")
     _LAST[task or "execution"] = {"model": name + " ⛔ (strict stop)", "fell_back": False,
-                                  "strict_stop": True}
+                                  "strict_stop": True, "unreached": unreached}
     _bump(task or "execution", fell_back=False, strict=True)
     raise LocalFallbackDisabled(m, what, task=task)
 
@@ -808,7 +809,7 @@ def local_exec_model(cap_name, cfg=None):
     if m and _local_down_until.get(m["name"], 0) > time.time():
         if not config.local_fallback_allowed():
             _strict_stop(None, m, "the model is marked down after an earlier failure "
-                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)")
+                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)", unreached=True)
         trace("GATEWAY", f"local exec: {m['name']} marked down; using Claude this attempt")
         return None
     return m
@@ -859,9 +860,11 @@ def local_execute(cap_name, prompt, system_context=None):
         if not config.local_fallback_allowed():
             _bump("execution", fell_back=False, down_model=m["name"], down_until=down_until,
                   health=bad)
-            _strict_stop(None, m, f"the tool-free local completion failed: {str(e)[:200]}")
+            _strict_stop(None, m, f"the tool-free local completion failed: {str(e)[:200]}",
+                         unreached=True)
         trace("GATEWAY", f"local exec {m['name']} failed ({e}); this attempt runs on Claude")
-        _LAST["execution"] = {"model": m["name"] + " → claude (fallback)", "fell_back": True}
+        _LAST["execution"] = {"model": m["name"] + " → claude (fallback)", "fell_back": True,
+                              "unreached": True}
         _bump("execution", fell_back=True, down_model=m["name"], down_until=down_until, health=bad)
         return None
 
@@ -1326,9 +1329,10 @@ def _complete(task, prompt, acc):
     if is_local(m) and _local_down_until.get(m["name"], 0) > time.time():
         if not config.local_fallback_allowed(task):
             _strict_stop(task, m, "the model is marked down after an earlier failure "
-                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)")
+                                          f"(skipped for {config.LOCAL_SKIP_S:.0f}s)", unreached=True)
         trace("GATEWAY", f"{task}: {m['name']} marked down; going straight to Claude")
-        _LAST[task] = {"model": m["name"] + " → claude (down, skipped)", "fell_back": True}
+        _LAST[task] = {"model": m["name"] + " → claude (down, skipped)", "fell_back": True,
+                       "unreached": True}
         _bump(task, fell_back=True)
         return _claude_tier(task, prompt, _default_claude())
     trace("GATEWAY", f"{task} -> {m['name']} ({m.get('provider')}:{m.get('model','')})")
@@ -1378,9 +1382,10 @@ def _complete(task, prompt, acc):
             # no opinion on Claude-to-Claude recovery). Mark-down still applies (it's about not
             # re-hitting a dead endpoint), but nothing substitutes for the call.
             _bump(task, fell_back=False, down_model=down_model, down_until=down_until, health=bad)
-            _strict_stop(task, m, f"the call failed: {str(e)[:200]}")
+            _strict_stop(task, m, f"the call failed: {str(e)[:200]}", unreached=True)
         trace("GATEWAY", f"{m['name']} failed ({e}); falling back to Claude")
-        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True}
+        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True,
+                       "unreached": True}
         _bump(task, fell_back=True, down_model=down_model, down_until=down_until, health=bad)
         return _claude_tier(task, prompt, _default_claude())
 
@@ -1406,20 +1411,22 @@ def _complete_tools(task, prompt, tools, cwd, acc):
                 _LAST[task] = {"model": m["name"], "fell_back": False}
                 _bump(task, fell_back=False, health=(m["name"], True))
                 return text
-            reason = f"no usable answer: {str(out.get('result'))[:120]}"
+            reason, unreached = f"no usable answer: {str(out.get('result'))[:120]}", False
         except LocalFallbackDisabled:
             raise
         except Exception as e:  # noqa: BLE001 - any failure -> the Claude fallback below
-            reason = str(e)[:200]
+            reason, unreached = str(e)[:200], True
         if not config.local_fallback_allowed(task):
-            _strict_stop(task, m, reason)
+            _strict_stop(task, m, reason, unreached=unreached)
         trace("GATEWAY", f"{task} (tools): {m['name']} failed ({reason}); falling back to Claude")
-        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True}
+        _LAST[task] = {"model": m["name"] + " → claude (fallback)", "fell_back": True,
+                       "unreached": unreached}
         _bump(task, fell_back=True)
         model = _default_claude()
     else:
         model = m["model"] if is_claude(m) else _default_claude()
-        _LAST[task] = {"model": model, "fell_back": not is_claude(m)}
+        # a local entry lands here only while marked down: it was never asked
+        _LAST[task] = {"model": model, "fell_back": not is_claude(m), "unreached": is_local(m)}
     out = claude_cli.run_json(prompt, allowed_tools=tools, model=model, timeout=timeout, cwd=cwd,
                               disallowed_tools=[t for t in config.ALL_BUILTIN_TOOLS
                                                 if t not in tools],

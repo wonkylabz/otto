@@ -212,7 +212,9 @@ function benchReportHTML(r){
   if(!r.models.length) return `<p class="bnote">This run has no results yet.</p>`;
   const cmp=Object.entries(r.compare||{}).map(([cand,c])=>benchCompare(r,cand,c)).join("");
   const only=r.models.length===1?`<p class="bnote">Only one model in this run, so there is nothing to compare it with. Run it again with a model to compare against.</p>${benchSolo(r.models[0])}`:"";
-  return `${only}${cmp}
+  const skipped=r.models.filter(m=>m.unmeasured).map(m=>`${esc(m.label)}: ${m.unmeasured}`).join(", ");
+  const warn=skipped?`<p class="bnote">&#9888; Not scored, the model was unreachable (${skipped} cases). These are left out of every number below; re-run to measure them.</p>`:"";
+  return `${warn}${only}${cmp}
     ${r.models.length>1?`<div class="brow2"><div class="hcard"><h4>Side by side</h4>${benchMinis(r)}</div>
     <div class="hcard"><h4>Cost vs accuracy <span class="bnote">Each dot is a model; top-left is best. A ring means no other model is both cheaper and at least as accurate.</span></h4>${benchScatter(r)}</div></div>`:""}
     <div class="hcard"><h4>Where each model struggles <span class="bnote">Green passes, red fails. Counts are attempts passed / tried.</span></h4>${benchHeat(r)}</div>

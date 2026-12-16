@@ -25,6 +25,8 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **Model benchmark: one network blip no longer sinks a local model's score.** A single timeout marked the model down for 2 minutes, and every case after it failed instantly as if the model had answered wrong. Each case now gets a fresh shot, a case the model couldn't be reached on is retried once, and if it still can't be reached it is shown as "not scored" and left out of the pass rate and the comparison instead of counted as a fail.
+
 - Chats list: titles now render inline markdown and Slack formatting (`:emoji:`, `<url|label>`) instead of showing it raw.
 - Admin: the warning badge no longer lights up beside a green model pill with no reason shown. An open Admin panel now reloads when a model starts or stops failing.
 

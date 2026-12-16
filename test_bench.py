@@ -54,6 +54,20 @@ class ReportTests(unittest.TestCase):
         self.assertEqual((s["rate"], s["ms_p50"]), (0.0, 0))
 
 
+class UnmeasuredReportTests(unittest.TestCase):
+    def test_an_unmeasured_case_is_counted_apart_never_as_a_fail(self):
+        rows = [_row("a", 1), _row("b", 0), dict(_row("c", 0), unmeasured=1)]
+        s = bench_report.summarize(rows)
+        self.assertEqual((s["passes"], s["n"], s["unmeasured"]), (1, 2, 1))
+        self.assertEqual(s["rate"], 0.5)
+
+    def test_a_case_unmeasured_on_either_side_is_left_out_of_the_comparison(self):
+        base = [_row("a", 1), _row("b", 1), _row("c", 1)]
+        cand = [_row("a", 1), dict(_row("b", 0), unmeasured=1), dict(_row("c", 0), unmeasured=1)]
+        c = bench_report.compare(base, cand)
+        self.assertEqual((c["shared"], c["lost"]), (1, []))
+
+
 class StoreTests(unittest.TestCase):
     def test_round_trip_and_run_summary(self):
         rid = "t-" + bench_store.new_run_id()
@@ -300,6 +314,51 @@ class BenchRunTests(unittest.TestCase):
             bench.run(["qwen"], 1, "", "t-fell")
         row = bench_store.rows(run_id="t-fell")[0]
         self.assertEqual((row["passes"], row["fell_back"]), (0, 1))
+
+    def _down(self):
+        import gateway
+        gateway._local_down_until["qwen"] = 9e9
+        gateway._LAST["routing"] = {"model": "qwen ⛔ (strict stop)", "fell_back": False,
+                                    "unreached": True}
+        return 0, 1, ["FAIL    0.0s  raised LocalFallbackDisabled"]
+
+    def _bench(self, run_id, cases, side_effect):
+        pool = {"pool": [{"name": "qwen", "provider": "openai", "model": "qwen"}], "assign": {}}
+        with mock.patch.object(bench, "_cases", return_value=cases), \
+                mock.patch("gateway.load", return_value=pool), \
+                mock.patch.object(bench.regress, "_pin_judge"), \
+                mock.patch.object(bench.regress, "_run_one", side_effect=side_effect):
+            bench.run(["qwen"], 1, "", run_id)
+        return {r["case_id"]: r for r in bench_store.rows(run_id=run_id)}
+
+    def test_one_outage_is_not_scored_and_does_not_fail_the_cases_after_it(self):
+        # one TLS timeout marked the model down 120s, and 38 later cases failed in 0.0s
+        import gateway
+        seen = []
+
+        def run_one(case, repeats):
+            seen.append(case["id"])
+            if case["id"] == "a":
+                return self._down()
+            self.assertNotIn("qwen", gateway._local_down_until)
+            return 1, 1, ["PASS"]
+
+        rows = self._bench("t-outage", [("route-a", "route", {"id": "a"}),
+                                        ("route-b", "route", {"id": "b"})], run_one)
+        self.assertEqual(seen, ["a", "a", "b"])                          # retried once
+        a, b = rows["route-a"], rows["route-b"]
+        self.assertEqual((a["passes"], a["unmeasured"], a["fell_back"]), (0, 1, 0))
+        self.assertEqual((b["passes"], b["unmeasured"]), (1, 0))
+
+    def test_an_outage_that_clears_on_the_retry_is_measured(self):
+        tries = []
+
+        def run_one(case, repeats):
+            tries.append(1)
+            return self._down() if len(tries) == 1 else (1, 1, ["PASS"])
+
+        row = self._bench("t-flap", [("route-a", "route", {})], run_one)["route-a"]
+        self.assertEqual((row["passes"], row["unmeasured"]), (1, 0))
 
     def test_strict_fallback_is_scoped_to_the_run_not_leaked_to_the_process(self):
         pool = {"pool": [{"name": "m1", "provider": "claude", "model": "m1"}], "assign": {}}

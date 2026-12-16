@@ -18,17 +18,25 @@ def _pct(sorted_vals, q):
     return sorted_vals[min(len(sorted_vals) - 1, int(q * len(sorted_vals)))]
 
 
+def measured(rows):
+    """Rows the candidate actually answered. An unmeasured case (it was unreachable) says nothing
+    about its quality, so it is counted apart and never scored as a fail."""
+    return [r for r in rows if not r.get("unmeasured")]
+
+
 def summarize(rows, usd_per_hour=0.0):
-    """One model's run. `rate` is over attempts (a case repeated N times counts N).
+    """One model's run. `rate` is over attempts (a case repeated N times counts N), measured only.
 
     Cost is what running THIS model cost: the API spend it was billed, plus the time its node was
     busy answering it at `usd_per_hour` (a self-hosted model has no per-call price, only a node).
     What a Claude fallback spent answering for it is reported apart and never counted against it."""
+    unmeasured = len(rows) - len(measured(rows))
+    cost_rows, rows = rows, measured(rows)
     n = sum(r["n"] for r in rows)
     passes = sum(r["passes"] for r in rows)
     per_call = sorted(r["ms"] / r["n"] for r in rows if r["n"] and r.get("ms") is not None)
-    api = sum(r.get("cost_usd") or 0 for r in rows)
-    node_ms = sum(r.get("node_ms") or 0 for r in rows)
+    api = sum(r.get("cost_usd") or 0 for r in cost_rows)
+    node_ms = sum(r.get("node_ms") or 0 for r in cost_rows)
     node_usd = node_ms / 3_600_000 * (usd_per_hour or 0)
     areas = {}
     for r in rows:
@@ -41,12 +49,12 @@ def summarize(rows, usd_per_hour=0.0):
         a["rate"] = a["passes"] / a["n"] if a["n"] else 0.0
         a["low_sample"] = a["cases"] < LOW_SAMPLE
     return {
-        "cases": len(rows), "n": n, "passes": passes,
+        "cases": len(rows), "n": n, "passes": passes, "unmeasured": unmeasured,
         "rate": passes / n if n else 0.0,
         "flaky": sum(1 for r in rows if 0 < r["passes"] < r["n"]),
         "fell_back": sum(1 for r in rows if r.get("fell_back")),
         "api_usd": api, "node_ms": node_ms, "node_usd": node_usd, "usd_per_hour": usd_per_hour,
-        "fallback_usd": sum(r.get("fallback_usd") or 0 for r in rows),
+        "fallback_usd": sum(r.get("fallback_usd") or 0 for r in cost_rows),
         "cost_usd": api + node_usd,
         "ms_p50": round(_pct(per_call, 0.5)), "ms_p95": round(_pct(per_call, 0.95)),
         "areas": areas,
@@ -103,9 +111,9 @@ def metrics(base, cand):
 
 
 def compare(base_rows, cand_rows, base_price=0.0, cand_price=0.0):
-    """Candidate vs incumbent, per area and overall, over the cases BOTH ran."""
-    base = {r["case_id"]: r for r in base_rows}
-    cand = {r["case_id"]: r for r in cand_rows}
+    """Candidate vs incumbent, per area and overall, over the cases BOTH answered."""
+    base = {r["case_id"]: r for r in measured(base_rows)}
+    cand = {r["case_id"]: r for r in measured(cand_rows)}
     shared = sorted(base.keys() & cand.keys())
     gained, lost = [], []
     by_area = {}

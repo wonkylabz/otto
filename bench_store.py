@@ -35,11 +35,13 @@ def schema(conn):
         detail TEXT,
         what TEXT,
         fallback_usd REAL,
-        node_ms INTEGER
+        node_ms INTEGER,
+        unmeasured INTEGER
     )""")
     # a table made before `what` existed: add it rather than lose the history
     have = [r[1] for r in conn.execute("PRAGMA table_info(bench_runs)")]
-    for col, kind in (("what", "TEXT"), ("fallback_usd", "REAL"), ("node_ms", "INTEGER")):
+    for col, kind in (("what", "TEXT"), ("fallback_usd", "REAL"), ("node_ms", "INTEGER"),
+                      ("unmeasured", "INTEGER")):
         if col not in have:
             conn.execute(f"ALTER TABLE bench_runs ADD COLUMN {col} {kind}")
     # What a model's node costs per hour. Kept apart from the pool entry: it is a bench input, and
@@ -69,16 +71,17 @@ def new_run_id():
 
 
 def add(run_id, label, model, case_id, area, *, n, passes, ms, cost_usd, fell_back, detail="",
-        what="", fallback_usd=0.0, node_ms=0):
+        what="", fallback_usd=0.0, node_ms=0, unmeasured=False):
     with _conn() as conn, storage.tx(conn):
         conn.execute(
             "INSERT INTO bench_runs (run_id, at, label, model, case_id, area, n, passes, ms,"
-            " cost_usd, fell_back, detail, what, fallback_usd, node_ms)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " cost_usd, fell_back, detail, what, fallback_usd, node_ms, unmeasured)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (run_id, datetime.datetime.now().isoformat(timespec="seconds"), label, model, case_id,
              area, n, passes, int(ms), float(cost_usd or 0), 1 if fell_back else 0,
              json.dumps(detail)[:500] if not isinstance(detail, str) else detail[:500],
-             (what or "")[:240], float(fallback_usd or 0), int(node_ms or 0)))
+             (what or "")[:240], float(fallback_usd or 0), int(node_ms or 0),
+             1 if unmeasured else 0))
 
 
 def rows(run_id=None, label=None):
@@ -100,7 +103,8 @@ def runs(limit=50):
         with _conn() as conn:
             got = conn.execute(
                 "SELECT run_id, label, MAX(model) AS model, MIN(at) AS at, COUNT(*) AS cases,"
-                " SUM(passes) AS passes, SUM(n) AS n, SUM(cost_usd) AS cost_usd"
+                " SUM(passes) AS passes, SUM(CASE WHEN unmeasured THEN 0 ELSE n END) AS n,"
+                " SUM(COALESCE(unmeasured, 0)) AS unmeasured, SUM(cost_usd) AS cost_usd"
                 " FROM bench_runs GROUP BY run_id, label ORDER BY MIN(at) DESC LIMIT ?",
                 (int(limit),)).fetchall()
         return [dict(r) for r in got]

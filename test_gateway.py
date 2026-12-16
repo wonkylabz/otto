@@ -472,6 +472,28 @@ class GatewayFallbackTests(unittest.TestCase):
         s = gateway.stats()
         self.assertEqual(s["tasks"]["clarify"], {"calls": 1, "fallbacks": 1})
 
+    def test_an_unanswered_call_is_tagged_unreached_and_a_bad_answer_is_not(self):
+        # bench.py must tell an outage from a wrong answer: only the first is not a verdict
+        gateway.complete("routing", "x")                            # call raised
+        self.assertTrue(gateway._LAST["routing"]["unreached"])
+        gateway.complete("routing", "y")                            # skipped while marked down
+        self.assertTrue(gateway._LAST["routing"]["unreached"])
+        gateway._local_down_until.clear()
+        gateway._openai_complete = lambda m, prompt, timeout=None: ""
+        gateway.complete("clarify", "z")                            # answered, but empty
+        self.assertFalse(gateway._LAST["clarify"].get("unreached"))
+
+    def test_a_strict_stop_records_whether_the_model_was_reached(self):
+        with mock.patch.dict(os.environ, {"OTTO_LOCAL_FALLBACK": "0"}):
+            with self.assertRaises(gateway.LocalFallbackDisabled):
+                gateway.complete("routing", "x")
+            self.assertTrue(gateway._LAST["routing"]["unreached"])
+            gateway._local_down_until.clear()
+            gateway._openai_complete = lambda m, prompt, timeout=None: ""
+            with self.assertRaises(gateway.LocalFallbackDisabled):
+                gateway.complete("routing", "y")
+            self.assertFalse(gateway._LAST["routing"]["unreached"])
+
     def test_claude_tier_error_result_raises_not_leaks(self):
         # A timed-out `claude -p` returns {"result": "(timed out)", "is_error": True} — that
         # string must never reach a tier's parser as if it were the model's answer.
