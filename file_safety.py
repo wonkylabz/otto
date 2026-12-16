@@ -486,8 +486,9 @@ def _pin_ancestors(patterns):
         top = pattern[:-3] if pattern.endswith("/**") else pattern
         for t in (sorted(globmod.glob(top)) if top is pattern else [top]):
             d = os.path.dirname(t)
-            while d != os.sep and os.path.isdir(d) and os.access(os.path.dirname(d), os.W_OK):
-                pins.add(d)
+            while d != os.sep:      # no early stop: a dir is renamable if ITS parent is writable
+                if os.path.isdir(d) and os.access(os.path.dirname(d), os.W_OK):
+                    pins.add(d)
                 d = os.path.dirname(d)
             if os.path.isdir(t) and os.access(os.path.dirname(t), os.W_OK):
                 pins.add(t)
