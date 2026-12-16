@@ -17,6 +17,7 @@ cap, repo, git_run_id, labels, pinned, stats, messages:[{role, text, ts, pending
 import contextlib
 import datetime
 import json
+import re
 
 import attachments
 import config
@@ -93,6 +94,13 @@ def _schema(conn):
     # The sidebar's manual order. Its OWN table: _upsert_row is INSERT OR REPLACE, so a column
     # on `chats` is wiped by any save that doesn't carry it.
     conn.execute("CREATE TABLE IF NOT EXISTS chat_order (chat_id TEXT PRIMARY KEY, pos INTEGER NOT NULL)")
+    # Which runs a chat holds — the footer counters are DERIVED from these (`stats`). Counted
+    # in the browser they missed every run no tab watched: a daily job read 11 runs of 124.
+    fresh = not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chat_runs'").fetchone()
+    conn.execute("CREATE TABLE IF NOT EXISTS chat_runs (chat_id TEXT NOT NULL, wid TEXT NOT NULL, "
+                 "PRIMARY KEY (chat_id, wid))")
+    if fresh:
+        _backfill_runs(conn)
 
 
 @contextlib.contextmanager
@@ -203,7 +211,69 @@ def get(cid):
         row = conn.execute("SELECT * FROM chats WHERE id = ?", (cid,)).fetchone()
         if not row:
             return None
-        return _chat(row, _messages(conn, cid))
+        return dict(_chat(row, _messages(conn, cid)), stats=stats(conn, cid))
+
+
+def _has_audit(conn):
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'audit_content'").fetchone())
+
+
+def _backfill_runs(conn):
+    """One-time link of chats that predate `chat_runs`: each user turn to the first unclaimed
+    run whose audited request is that turn's text, at or after it. Best effort — a run that
+    recorded no request (terminated early) stays unlinked."""
+    import contracts
+    if not _has_audit(conn):
+        return
+    by_req = {}
+    for r in conn.execute("SELECT workflow, MIN(at) AS at, data FROM audit_content "
+                          "WHERE data LIKE '%\"request\"%' GROUP BY workflow"):
+        req = contracts.task_text(json.loads(r["data"]).get("request") or "")
+        for framing in (contracts.DELEGATED_FRAMING, contracts.DELEGATED_FRAMING_WEB):
+            req = req.removesuffix(framing)
+        req = req.strip()
+        if req:
+            by_req.setdefault(req, []).append((_epoch(r["at"]), _root_wid(r["workflow"])))
+    used, links = set(), []
+    turns = conn.execute("SELECT chat_id, ts, text FROM messages WHERE role = 'user' AND ts IS NOT NULL")
+    for cid, ts, text in sorted(((r[0], _epoch(r[1]), r[2]) for r in turns), key=lambda t: t[1]):
+        hit = min(((at, w) for at, w in by_req.get((text or "").strip(), ())
+                   if w not in used and at >= ts - 120), default=None)
+        if hit:
+            used.add(hit[1])
+            links.append((cid, hit[1]))
+    links += [(r["id"], w) for r in conn.execute("SELECT id, run_id, origin_run_id FROM chats")
+              for w in (r["run_id"], r["origin_run_id"]) if w]
+    with storage.tx(conn):
+        conn.executemany("INSERT OR IGNORE INTO chat_runs (chat_id, wid) VALUES (?, ?)", links)
+
+
+def _epoch(ts):
+    """A stored stamp as epoch seconds: the browser writes UTC (`Z`), the server naive LOCAL."""
+    try:
+        d = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    return (d if d.tzinfo else d.astimezone()).timestamp()
+
+
+_CHILD_SUFFIX = re.compile(r"-(?:s|d|rev|revfix|fix)\d+$")
+
+
+def _root_wid(wid):
+    """The run a child/revision row belongs to (`web-x-d1-s2` -> `web-x`); `-rN` is its own run."""
+    while _CHILD_SUFFIX.search(wid):
+        wid = _CHILD_SUFFIX.sub("", wid)
+    return wid
+
+
+def stats(conn, cid):
+    """The chat's footer counters, derived from the trail over the runs it holds."""
+    if not _has_audit(conn):
+        return {"runs": 0, "appr": 0, "cost": 0}
+    import audit
+    wids = [r["wid"] for r in conn.execute("SELECT wid FROM chat_runs WHERE chat_id = ?", (cid,))]
+    return audit.run_tallies(wids, conn=conn)
 
 
 def _upsert_row(conn, cid, chat, *, keep_title=False, keep=()):
@@ -248,11 +318,8 @@ def _upsert_row(conn, cid, chat, *, keep_title=False, keep=()):
         # Sidebar pin — preserved across upserts unless the caller passes it explicitly.
         "pinned": int(bool(chat.get("pinned")) if chat.get("pinned") is not None
                       else bool(prior["pinned"] if prior else False)),
-        # Per-chat pipeline tallies (requests run / approvals / session cost) shown in the
-        # workflow-pipeline footer. Persisted so they survive a chat switch or page reload;
-        # preserved across upserts unless the caller passes a fresh object.
-        "stats": json.dumps(chat["stats"]) if chat.get("stats") is not None
-        else (prior["stats"] if prior else None),
+        # Legacy column: the footer counters are derived (`stats`), never stored by a client.
+        "stats": prior["stats"] if prior else None,
         "cap": json.dumps(chat["cap"]) if chat.get("cap") is not None
         else ((prior["cap"] if prior else None) if "cap" in keep else None),
         # INSERT OR REPLACE rewrites the whole row, so a column left out of `record` is WIPED:
@@ -268,6 +335,9 @@ def _upsert_row(conn, cid, chat, *, keep_title=False, keep=()):
     cols = ", ".join(record)
     conn.execute(f"INSERT OR REPLACE INTO chats ({cols}) VALUES "
                  f"({', '.join(':' + c for c in record)})", record)
+    # Every writer binding a run (browser setRun, start_run) passes here: the one place to link.
+    conn.executemany("INSERT OR IGNORE INTO chat_runs (chat_id, wid) VALUES (?, ?)",
+                     [(cid, w) for w in {record["run_id"], record["origin_run_id"]} if w])
 
 
 def _title(chat, prior, keep_title):
@@ -320,8 +390,9 @@ def _trim_chats(conn):
 
 def _gc_order(conn):
     """Every path that deletes a chat calls this: ingress chat ids are deterministic, so a
-    leftover row would hand a recreated chat the dead one's position."""
+    leftover row would hand a recreated chat the dead one's position — or its run tallies."""
     conn.execute("DELETE FROM chat_order WHERE chat_id NOT IN (SELECT id FROM chats)")
+    conn.execute("DELETE FROM chat_runs WHERE chat_id NOT IN (SELECT id FROM chats)")
 
 
 def _trim_messages(conn, cid):

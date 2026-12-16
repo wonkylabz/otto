@@ -93,13 +93,14 @@ function render(){
   document.getElementById("led-runs").textContent=led.runs;
   document.getElementById("led-appr").textContent=led.appr;
   document.getElementById("led-cost").textContent="$"+led.cost.toFixed(2);
-  // Tallies are per-chat: stash onto the active chat and save so they survive a switch/reload.
-  // Only a CHANGE saves: a save stamps `updated`, so merely opening a chat bumped it to the top.
-  if(activeChat){
-    const st={runs:led.runs, appr:led.appr, cost:led.cost}, was=activeChat.stats||{};
-    if(st.runs===(was.runs||0) && st.appr===(was.appr||0) && st.cost===(was.cost||0)) return;
-    activeChat.stats=st;
-    clearTimeout(chatSaveTimer); chatSaveTimer=setTimeout(persistChat, 600); }
+}
+function setLed(st){ st=st||{}; led.runs=st.runs||0; led.appr=st.appr||0; led.cost=st.cost||0; render(); }
+// The tallies are DERIVED server-side from the runs a chat holds — a tab counting them missed
+// every run it didn't watch finish. A finished turn re-reads them.
+async function refreshLed(){
+  const id=activeChat&&activeChat.id; if(!id) return;
+  let chat; try { chat=await getJSON("/api/chats/get?id="+encodeURIComponent(id)); } catch(e){ return; }
+  if(activeChat && activeChat.id===id && chat) setLed(chat.stats);
 }
 
 const stream=document.getElementById("stream"), input=document.getElementById("input"), sendBtn=document.getElementById("send");
@@ -147,7 +148,7 @@ async function stopRun(){
   try { await api("/api/wf/terminate",{id:wid}); setNode("AUDIT","done","recorded: terminated"); }
   catch(e){ /* already finished, or unreachable — nothing more to reconcile client-side */ }
   if(content) content.innerHTML=`<p>⏹ Stopped — I terminated the running task.</p>`;
-  clearRun(); led.runs++; render(); finishTurn();
+  clearRun(); refreshLed(); finishTurn();
 }
 
 /* ---- chat history (persisted server-side; reopen + continue past chats) ---- */
@@ -163,7 +164,6 @@ function recordMsg(role, text, ts, atts){
 }
 async function persistChat(){
   if(!activeChat) return;
-  activeChat.stats={runs:led.runs, appr:led.appr, cost:led.cost};
   if(currentSession){ activeChat.session_id=currentSession.id; activeChat.cap=currentSession.cap;
     activeChat.repo=currentSession.repo||null; activeChat.git_run_id=currentSession.git_run_id||null;
     activeChat.git_branch=currentSession.git_branch||null; }
@@ -324,7 +324,7 @@ async function watchLoop(wid, chatId, content, sess, flags){
       if(!flag && !declined) mascotReact("dab","all done", "", MASCOT_DAB_MS);
       showResult(enoMsg(), st.result, st.session_id, null, totalDurMs(times), flag);
       if(st.session_id && cap){ currentSession={id:st.session_id, cap, repo:st.repo||null, git_run_id:st.git_run_id||null, git_branch:st.git_branch||null}; updateSessionBar(); }
-      clearRun(); led.cost += (st.cost||0); led.runs++; render(); return finishTurn();
+      clearRun(); refreshLed(); return finishTurn();
     }
     else if(st.state==="unreachable"){
       // The RUN is fine; the SERVER couldn't reach Temporal for this poll (a busy dev server, a
@@ -347,7 +347,7 @@ async function watchLoop(wid, chatId, content, sess, flags){
       const audited = st.terminal_status==="FAILED" || st.terminal_status==="TERMINATED";
       setNode("AUDIT", audited?"done":"failed", audited?"recorded":"not recorded");
       enoMsg().innerHTML=`<p class="err">Workflow ${esc(st.result||'failed')}.</p>`;
-      clearRun(); led.runs++; render(); return finishTurn();
+      clearRun(); refreshLed(); return finishTurn();
     }
     else if(st.state==="running" && !runActive
             && (gateDone || (times.RUN&&times.RUN.start))){
@@ -802,7 +802,7 @@ async function openChat(id, refresh){
   collapseHistory(chat.messages||[]);
   recording=true;
   activeChat={id:chat.id, title:chat.title, messages:(chat.messages||[]).slice(), session_id:chat.session_id||null, cap:chat.cap||null, run_id:chat.run_id||null, repo:chat.repo||null, git_run_id:chat.git_run_id||null, git_branch:chat.git_branch||null, stats:chat.stats||null};
-  const st0=chat.stats||{}; led.runs=st0.runs||0; led.appr=st0.appr||0; led.cost=st0.cost||0; render();
+  setLed(chat.stats);
   currentSession=(chat.session_id&&chat.cap)?{id:chat.session_id, cap:chat.cap, repo:chat.repo||null, git_run_id:chat.git_run_id||null, git_branch:chat.git_branch||null}:null;
   suppressCarry=false;                      // reopening: a session-less thread carries context on the next follow-up
   // A reopened chat with a bound session shows its id under the last reply (the live-run
@@ -822,7 +822,7 @@ function newChat(){
   snapPipe();
   busy=false; syncSendBtn();
   activeChat=null; currentSession=null; suppressCarry=false;
-  led.runs=0; led.appr=0; led.cost=0; render();
+  setLed(null);
   stream.innerHTML=""; buildPipe(); updateSessionBar(); updatePrBar();
   greeting(); loadChatList(); input.focus();
 }
@@ -1672,7 +1672,7 @@ function gate(content,cap,plan,repo,reason,concerns,revisions,maxRevisions,repla
       document.removeEventListener("keydown", escHandler);
       // The round this card SHOWS rides with the decision, so the workflow refuses it if the
       // plan has moved on since (OttoWorkflow.decide).
-      if(ok){ led.appr++; render(); } resolve({ok, revision: revisions||0}); };
+      resolve({ok, revision: revisions||0}); };
     modal.querySelector(".approve").addEventListener("click",()=>finish(true));
     modal.querySelector(".decline").addEventListener("click",()=>finish(false));
 
