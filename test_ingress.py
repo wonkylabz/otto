@@ -8831,8 +8831,10 @@ class StageTimingUiTests(unittest.TestCase):
         header's run count and concludes timings are missing for most runs."""
         self.assertIn("judged run", self._stages())
 
-    def test_an_empty_aggregate_says_so_instead_of_rendering_an_empty_table(self):
-        self.assertIn("No stage timings recorded yet", self._stages())
+    def test_an_empty_breakdown_is_hidden_not_offered_as_a_zero_tab(self):
+        """Only Causes stays when empty — its "None in this window" is a finding; an empty Stages
+        or Data tab is a click that shows nothing."""
+        self.assertIn(".filter((t,i)=>i===0||t[2])", self._stages())
 
 
 class TraceLogWiringTests(unittest.TestCase):

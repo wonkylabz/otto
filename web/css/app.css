@@ -930,11 +930,6 @@
   .gccount.has { color: var(--warn); border-color: var(--warn); }
   .memstat { font-size: calc(12px*var(--fs)); color: var(--dim); }
   .memstat b { color: var(--text); font-weight: 600; font-size: calc(16px*var(--fs)); }
-  .fbgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px 10px; }
-  .fbcell { display: flex; flex-direction: column; gap: 1px; padding-left: 10px; border-left: 2px solid var(--line-strong); font-size: calc(11px*var(--fs)); color: var(--dim); }
-  .fbcell b { font-size: calc(20px*var(--fs)); line-height: 1.1; font-weight: 600; color: var(--text); }
-  .fbcell.hot { border-left-color: var(--warn); }
-  .fbcell.hot b { color: var(--warn); }
   .fbfoot { display: flex; gap: 18px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
   .clearbtn { font-size: calc(12px*var(--fs)); color: var(--dim); background: transparent;
     border: 1px solid var(--line); border-radius: var(--r-sm); padding: 5px 11px; cursor: pointer; margin-left: auto; }

@@ -160,8 +160,7 @@ function renderInsights(r){
   const st=r.stages||{}, sruns=st.runs||0;
   // Coverage is stated PER STAGE and never summed into a share of the whole: an attempt row is
   // written from inside the RUN span, so a clean run records RUN as open and later stages not at all.
-  const stages=!(st.stages||[]).length?`<p class="memempty">No stage timings recorded yet in this window.</p>`
-    :`<p class="sub hnote">Over <b>${sruns}</b> judged run${sruns===1?'':'s'}. Stages above <b>RUN</b> are measured on every run; <b>RUN</b> and below are only measured on a run that ended needing a human — read each row's own <b>Measured</b> count.</p>`
+  const stages=`<p class="sub hnote">Over <b>${sruns}</b> judged run${sruns===1?'':'s'}. Stages above <b>RUN</b> are measured on every run; <b>RUN</b> and below are only measured on a run that ended needing a human — read each row's own <b>Measured</b> count.</p>`
     +tbl([["Stage"],["Measured",1,"judged runs whose span for this stage closed — the only ones behind the two medians"],["Median",1],["p90",1],["Open",1,"entered this stage but the span never closed at the last audit write — expected for RUN and below"]], st.stages.map(s=>
       `<tr><td>${esc(s.stage.toLowerCase())}</td><td class="num">${s.runs}</td><td class="num">${auMs(s.p50_ms)}</td><td class="num">${auMs(s.p90_ms)}</td><td class="num dim">${s.open||''}</td></tr>`));
   const caps=tbl([["Capability"],["Judged",1],["Pass",1],["Overruled",1,"failed runs a human accepted — a judge problem, not a capability problem"],["Escalated",1],["Avg $",1]], (r.caps||[]).filter(c=>c.runs).map(c=>
