@@ -2202,6 +2202,73 @@ class ProjectIsolationTests(unittest.TestCase):
             engine.workspace.resolve = orig
 
 
+class ChatRunTalliesTests(unittest.TestCase):
+    """A chat's footer counters are DERIVED from the runs it holds, never counted by a tab —
+    a browser tally missed every run no tab watched finish (a daily job read 11 runs of 124)."""
+
+    def setUp(self):
+        self._orig = (chats._DB, engine._DB)
+        self._tmp = tempfile.mkdtemp(prefix="otto-tallies-")
+        chats._DB = engine._DB = os.path.join(self._tmp, "otto.db")
+        list(engine.iter_audit_entries())                                 # create the audit tables
+
+    def tearDown(self):
+        chats._DB, engine._DB = self._orig
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def _row(self, wid, cost, outcome="ran", times=None, attempt=1):
+        engine._append_audit({"at": "2026-12-16T10:00:00", "workflow": wid, "attempt": attempt,
+                              "capability": "c", "outcome": outcome, "cost_usd": cost,
+                              "times": times or {"RUN": {}}})
+
+    def test_unwatched_runs_count_children_fold_in_and_neighbours_do_not(self):
+        self._row("sched-a-1", 1.0)                                   # scheduled: no tab watched
+        self._row("sched-a-2", 2.0)
+        self._row("web-x", 0.5)
+        self._row("web-x-d1", 0.1, outcome="plan_preview", times={})  # several rows per run
+        self._row("web-x-d1", 0.15, times={"GATE": {}, "RUN": {}})    # gated delegate child
+        self._row("web-x-r1", 4.0)                                    # a re-run: its own run
+        self._row("web-xy", 9.0)                                      # shares a prefix, not ours
+        for w in ("sched-a-1", "sched-a-2", "web-x", "web-x-r1"):
+            chats.start_run("C", "req", run_id=w)
+        self.assertEqual(chats.get("C")["stats"], {"runs": 4, "appr": 1, "cost": 7.75})
+
+    def test_a_client_posted_tally_is_ignored(self):
+        self._row("web-1", 0.3)
+        chats.save({"id": "S", "title": "t", "run_id": "web-1", "messages": [],
+                    "stats": {"runs": 99, "appr": 9, "cost": 9.0}})
+        self.assertEqual(chats.get("S")["stats"], {"runs": 1, "appr": 0, "cost": 0.3})
+
+    def test_a_declined_gate_is_not_an_approval(self):
+        self._row("web-2", 0.1, outcome="plan_preview", times={"GATE": {}})
+        chats.save({"id": "D", "title": "t", "run_id": "web-2", "messages": []})
+        self.assertEqual(chats.get("D")["stats"], {"runs": 1, "appr": 0, "cost": 0.1})
+
+    def test_deleting_a_chat_drops_its_links(self):
+        self._row("web-3", 1.0)
+        chats.save({"id": "G", "title": "t", "run_id": "web-3", "messages": []})
+        chats.delete("G")
+        chats.save({"id": "G", "title": "t", "messages": []})
+        self.assertEqual(chats.get("G")["stats"]["runs"], 0)
+
+    def test_history_is_backfilled_by_request_and_time(self):
+        """Chats predating the link table: each turn claims the first later run asking it."""
+        import storage
+        chats.save({"id": "H", "title": "t", "messages": [
+            {"role": "user", "text": "daily brief", "ts": "2026-12-16T09:00:00"},
+            {"role": "user", "text": "daily brief", "ts": "2026-12-16T11:00:00"}]})
+        for wid, at in (("sched-b-1", "2026-12-16T09:05:00"), ("sched-b-2", "2026-12-16T11:05:00"),
+                        ("sched-b-0", "2026-12-15T09:05:00")):           # before the turn: not it
+            engine._append_content(wid, at, request="daily brief")
+            self._row(wid, 1.0)
+        conn = storage.sqlite_connect(chats._DB)
+        conn.execute("DROP TABLE chat_runs"); conn.commit(); conn.close()
+        with mock.patch.object(chats, "_backfill_runs", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                chats.get("H")
+        self.assertEqual(chats.get("H")["stats"]["runs"], 2, "a failed backfill reruns next time")
+
+
 class ChatHistoryTests(unittest.TestCase):
     """Persisted chat history (issue #18)."""
 
@@ -2428,13 +2495,6 @@ class ChatHistoryTests(unittest.TestCase):
         # An upsert that omits labels keeps the existing ones (None = leave as-is).
         chats.save({"id": "L", "title": "t2", "messages": []})
         self.assertEqual(chats.get("L")["labels"], ["scheduled-job"])
-
-    def test_stats_persist_across_upsert(self):
-        chats.save({"id": "S", "title": "t", "stats": {"runs": 3, "appr": 1, "cost": 0.42}, "messages": []})
-        self.assertEqual(chats.get("S")["stats"], {"runs": 3, "appr": 1, "cost": 0.42})
-        # An upsert that omits stats keeps the existing tallies (None = leave as-is).
-        chats.save({"id": "S", "title": "t2", "messages": []})
-        self.assertEqual(chats.get("S")["stats"], {"runs": 3, "appr": 1, "cost": 0.42})
 
     def test_pin_persists_sorts_and_preserves_content(self):
         chats.save({"id": "p1", "title": "old", "messages": []})
@@ -2879,11 +2939,13 @@ class WorkstreamTests(unittest.TestCase):
         self.assertIn('"/api/chats/clear"', ui_src())
 
     def test_opening_a_chat_does_not_save_it(self):
-        """A save stamps `updated`, the sidebar's sort key: render() on open must not schedule
-        one unless the tallies actually changed, or a click bumps the chat to the top."""
+        """A save stamps `updated`, the sidebar's sort key: render() on open must never schedule
+        one, or a click bumps the chat to the top. The tallies it paints are server-derived."""
         src = ui_src()
-        body = src[src.index("function render(){"):][:900]
-        self.assertLess(body.index("return;"), body.index("setTimeout(persistChat"))
+        body = src[src.index("function render(){"):]
+        body = body[:body.index("\n}\n")]
+        self.assertNotIn("persistChat", body)
+        self.assertNotIn("led.runs++", src, "a tab must not count runs: the server derives them")
 
     def test_the_chat_list_searches_titles_and_message_text(self):
         chats.append_run("a", "deploy the bedrock stack", "done", title="Infra")

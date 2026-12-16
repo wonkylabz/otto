@@ -233,6 +233,35 @@ def content_entries_for(wid):
     return _rows_for("audit_content", wid)
 
 
+def run_tallies(wids, conn=None):
+    """`{runs, appr, cost}` over these runs, DERIVED from the trail — a chat's footer counters.
+
+    A run owns its own rows plus its suffixed ones (`-d1`, `-s2`, `-rev1`…), each attributed to
+    the LONGEST linked wid prefixing it, so a linked `-r1` generation is never counted twice.
+    `appr` = runs that passed a GATE and then ran."""
+    linked = sorted({w for w in wids if w})
+    owned = {}
+    own = conn or _audit_conn()
+    try:
+        for w in linked:
+            # '-' < '.', so this range is "starts with w-" and still uses the workflow index.
+            for r in own.execute("SELECT id, workflow, data FROM audit WHERE workflow = ? OR "
+                                 "(workflow > ? AND workflow < ?)", (w, w + "-", w + ".")):
+                owned.setdefault(r["id"], (r["workflow"], json.loads(r["data"])))
+    finally:
+        if conn is None:
+            own.close()
+    runs = {}
+    for wf, e in owned.values():
+        root = max((w for w in linked if wf == w or wf.startswith(w + "-")), key=len)
+        runs.setdefault(root, []).append(e)
+    cost = sum(float(e.get("cost_usd") or 0) for es in runs.values() for e in es)
+    appr = sum(1 for es in runs.values()
+               if any("GATE" in (e.get("times") or {}) for e in es)
+               and any(e.get("outcome") == "ran" for e in es))
+    return {"runs": len(runs), "appr": appr, "cost": round(cost, 6)}
+
+
 def needs_human_wids():
     """Every workflow id that recorded a needs-human row — the reaper's "already surfaced" set.
 
