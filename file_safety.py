@@ -374,6 +374,16 @@ _SANDBOX = None
 _SANDBOX_PROBE = "/var/tmp/.otto-sandbox-probe"
 
 
+def _ro_mounts(patterns):
+    """`--ro-bind` every EXISTING path a deny glob names (`/**` = the whole directory).
+    A path that does not exist yet cannot be protected by a mount."""
+    mounts = []
+    for pattern in patterns:
+        targets = [pattern[:-3]] if pattern.endswith("/**") else sorted(globmod.glob(pattern))
+        mounts += [a for t in targets if os.path.exists(t) for a in ("--ro-bind", t, t)]
+    return mounts
+
+
 def _mask_mounts(patterns, skip=()):
     mounts = []
     for pattern in patterns:
@@ -455,6 +465,15 @@ def read_deny_mounts(cwd=None):
     A run entitled to Otto's state (cwd IS Otto's checkout) still gets the credential-store
     mounts — `read_denied_globs` drops only Otto's state for it."""
     return _mask_mounts(read_denied_globs(allow_cwd=cwd))
+
+
+def write_deny_mounts(cwd=None):
+    """bwrap mounts that make the WRITE deny-set read-only inside a shell whose root is writable
+    (#216). Without them `rm data/ESTOP` or `>> ~/.claude.json` works from Bash, the one path the
+    Write/Edit guard cannot see. `allow_cwd` exemption as in `denied_globs`. A path absent at
+    start (a missing `data/ESTOP`) cannot be mounted over: creating it only PAUSES Otto, and
+    deleting it needs it to exist, which is what is protected."""
+    return _ro_mounts(denied_globs(allow_cwd=cwd))
 
 
 def _probe_argv(command):

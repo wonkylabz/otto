@@ -194,6 +194,7 @@ def _abspath(p, cwd):
 # Codex backend needed exactly the same two pieces). Aliased rather than re-exported by name so
 # every existing caller and every test that patches them keeps working.
 _read_deny_mounts = file_safety.read_deny_mounts
+_write_deny_mounts = file_safety.write_deny_mounts
 sandbox_available = file_safety.sandbox_available
 seatbelt_available = file_safety.seatbelt_available
 
@@ -244,6 +245,7 @@ def _confined_argv(command, cwd=None):
     `/dev` is bound whole, not minimal — this shell does real work."""
     argv = ["bwrap", "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
             "--unshare-user", "--die-with-parent"]
+    argv += _write_deny_mounts(cwd)     # before the read masks: a later mount wins
     argv += _read_deny_mounts(cwd)
     if cwd:
         argv += ["--chdir", cwd]

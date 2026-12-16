@@ -9846,6 +9846,32 @@ class LocalExecShellConfinementTests(unittest.TestCase):
                       "the control no longer leaks — this test measures nothing")
         self.assertNotIn("xoxb-canary-208", self._shell(cmd, "confined", canary))
 
+    @unittest.skipUnless(local_runtime.sandbox_available(), "no usable bwrap here")
+    def test_the_write_deny_set_holds_in_the_shell(self):
+        """#216: a Bash `rm`/`>>` on a write-denied path. Control = unconfined mutates it."""
+        canary = os.path.join(self.tmp, "canary.json")
+        free = os.path.join(self.tmp, "free.txt")
+        for p in (canary, free):
+            with open(p, "w") as f:
+                f.write("orig")
+        env = {file_safety._EXTRA_ENV: canary}
+        cmd = f"echo x >> {canary}; echo x >> {free}; rm -f {canary}"
+        self._shell(cmd, None, env)
+        self.assertFalse(os.path.exists(canary), "the control no longer mutates — measures nothing")
+        for p in (canary, free):
+            with open(p, "w") as f:
+                f.write("orig")
+        self._shell(cmd, "confined", env)
+        with open(canary) as f, open(free) as g:
+            self.assertEqual(f.read(), "orig")
+            self.assertEqual(g.read(), "origx\n", "an undenied path must stay writable")
+
+    def test_the_confined_shell_mounts_the_write_deny_set_before_the_read_masks(self):
+        argv = local_runtime._confined_argv("true")
+        w = [i for i, a in enumerate(argv) if a == "--ro-bind" and argv[i + 1] == argv[i + 2]]
+        self.assertTrue(w, "no write-deny mount at all")
+        self.assertEqual(local_runtime._write_deny_mounts, file_safety.write_deny_mounts)
+
     def test_the_environ_refusal_does_not_rest_on_bwraps_default_mode(self):
         """The refusal is the user namespace's; a setuid bwrap skips it unless asked."""
         self.assertIn("--unshare-user", local_runtime._confined_argv("true"))
