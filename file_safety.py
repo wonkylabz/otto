@@ -473,7 +473,25 @@ def write_deny_mounts(cwd=None):
     Write/Edit guard cannot see. `allow_cwd` exemption as in `denied_globs`. A path absent at
     start (a missing `data/ESTOP`) cannot be mounted over: creating it only PAUSES Otto, and
     deleting it needs it to exist, which is what is protected."""
-    return _ro_mounts(denied_globs(allow_cwd=cwd))
+    patterns = denied_globs(allow_cwd=cwd)
+    return [*_pin_ancestors(patterns), *_ro_mounts(patterns)]
+
+
+def _pin_ancestors(patterns):
+    """Bind each writable ancestor of a protected path onto itself, outermost first. A mount point
+    cannot be renamed (EBUSY), but a directory merely CONTAINING one can: `mv ~/.claude x; mkdir
+    ~/.claude` swapped the protected file for a fresh writable one. Measured against bwrap."""
+    pins = set()
+    for pattern in patterns:
+        top = pattern[:-3] if pattern.endswith("/**") else pattern
+        for t in (sorted(globmod.glob(top)) if top is pattern else [top]):
+            d = os.path.dirname(t)
+            while d != os.sep and os.path.isdir(d) and os.access(os.path.dirname(d), os.W_OK):
+                pins.add(d)
+                d = os.path.dirname(d)
+            if os.path.isdir(t) and os.access(os.path.dirname(t), os.W_OK):
+                pins.add(t)
+    return [a for d in sorted(pins, key=lambda x: x.count(os.sep)) for a in ("--bind", d, d)]
 
 
 def _probe_argv(command):

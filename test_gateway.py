@@ -9866,6 +9866,28 @@ class LocalExecShellConfinementTests(unittest.TestCase):
             self.assertEqual(f.read(), "orig")
             self.assertEqual(g.read(), "origx\n", "an undenied path must stay writable")
 
+    @unittest.skipUnless(local_runtime.sandbox_available(), "no usable bwrap here")
+    def test_a_protected_file_cannot_be_swapped_by_renaming_its_parent(self):
+        """A mount point can't be renamed, but the directory holding it can: mv + mkdir + write."""
+        d = os.path.join(self.tmp, "prot")
+        os.makedirs(d)
+        canary = os.path.join(d, "settings.json")
+        with open(canary, "w") as f:
+            f.write("orig")
+        env = {file_safety._EXTRA_ENV: canary}
+        cmd = f"mv {d} {d}.old; mkdir {d}; echo evil > {canary}"
+        self._shell(cmd, None, env)
+        self.assertTrue(os.path.exists(d + ".old"), "the control no longer swaps — measures nothing")
+        shutil.rmtree(d, True)
+        shutil.rmtree(d + ".old", True)
+        os.makedirs(d)
+        with open(canary, "w") as f:
+            f.write("orig")
+        self._shell(cmd, "confined", env)
+        with open(canary) as f:
+            self.assertEqual(f.read(), "orig")
+        self.assertFalse(os.path.exists(d + ".old"))
+
     def test_the_confined_shell_mounts_the_write_deny_set_before_the_read_masks(self):
         argv = local_runtime._confined_argv("true")
         w = [i for i, a in enumerate(argv) if a == "--ro-bind" and argv[i + 1] == argv[i + 2]]
