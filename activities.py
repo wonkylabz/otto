@@ -1802,7 +1802,9 @@ def reap_stuck(payload: dict) -> dict:
             engine.record_terminal(
                 wid, f"GitHub issue #{n}", None,
                 reason=("workflow_dead" if state == "dead" else "stuck_timeout"),
-                detail=f"reaper moved stuck card #{n} to Blocked (workflow {state})",
+                detail=(f"reaper moved stuck card #{n} to Blocked (workflow {state})" if moved
+                        else f"reaper could not move stuck card #{n} to Blocked; it is still "
+                             f"In Progress (workflow {state})"),
                 repo=stub.get("repo"))
 
     if unmoved:

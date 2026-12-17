@@ -8267,7 +8267,8 @@ class ReaperSweepTests(unittest.TestCase):
         self.terminals = []
         self._orig_terminal = engine.record_terminal
         engine.record_terminal = lambda wid, req, cap, reason=None, detail=None, repo=None: (
-            self.terminals.append({"wid": wid, "req": req, "reason": reason, "repo": repo}))
+            self.terminals.append({"wid": wid, "req": req, "reason": reason, "repo": repo,
+                                   "detail": detail}))
         self.notes = []
         self._orig_notify = delivery.notify
         delivery.notify = lambda title, lines=None, **k: self.notes.append(
@@ -8340,6 +8341,8 @@ class ReaperSweepTests(unittest.TestCase):
             out = self.activities.reap_stuck({})
         self.assertEqual(out["unmoved"], [10, 12])
         self.assertIn("[10, 12]", " ".join(logs.output))
+        # The Needs-you entry must not claim a move that never happened.
+        self.assertIn("could not move", self.terminals[0]["detail"])
 
     def test_a_successful_move_reports_nothing_unmoved(self):
         out = self.activities.reap_stuck({})
