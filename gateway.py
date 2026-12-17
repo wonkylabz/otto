@@ -55,7 +55,7 @@ _STATS_PATH = os.path.join(config.DATA_DIR, "gateway-stats.json")
 # One tier covers both: the classifier is local-capable, the live check needs Claude for tools and
 # degrades to `_default_claude` (see `memory_gc_model_id`).
 TASKS = ["routing", "plan", "preview", "clarify", "memory", "verify",
-         "supervise", "memory_gc", "execution", "fallback"]
+         "supervise", "memory_gc", "triage", "execution", "fallback"]
 
 # Last-resort list: used only when neither the API nor Claude Code's cached catalog answers.
 _KNOWN_CLAUDE = [

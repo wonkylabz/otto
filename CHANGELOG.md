@@ -13,6 +13,8 @@ changelog that restates it is a second copy of `git log`.
 
 ### Added
 
+- **Attention sweep.** Events → Attention sweep: Otto reads the sources you tick (your GitHub notifications via `gh`, and Slack channels you list to watch) every few hours, and a model decides which new items are worth a ping. The rest go into the digest push, and noise is dropped. It never replies, posts or starts a run. A ping is held by quiet hours unless it is urgent. A new **Triage** column in Admin → LLM models picks the model that judges (a cheap or local one is fine). Off by default; restart the worker and server to pick it up.
+
 - **Quiet hours and a daily push digest.** Admin → Runtime settings → Notifications: set quiet hours and/or a digest hour, and pushes you don't need to act on (a run finishing, the factory pausing or resuming) are held and sent as one summary push instead of one at a time. Approvals, questions and needs-you pushes always ring. A muted QUIET chip in the header shows how many are waiting. Off by default; `OTTO_DIGEST_TICK_S=0` turns off the check that sends them, and then nothing is held. Restart the worker and server to pick it up.
 
 - **Model benchmark shows output tokens/s.** Each model gets a tokens-per-second figure: the tokens it generated over the time it was busy answering, prompt processing included. It appears in the comparison tiles, the side-by-side bars and `bench.py report`. Runs from before this show "not measured".

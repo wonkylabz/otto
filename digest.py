@@ -23,7 +23,8 @@ from ui import trace
 
 QUEUE = os.path.join(config.DATA_DIR, "digest-queue.json")
 SCHED_ID = "digest"     # must NOT start with "otto-": scheduler's orphan-GC owns that namespace
-HOLDABLE = ("complete", "info")
+HOLDABLE = ("complete", "info", "attention")
+QUIET_ONLY = ("attention",)   # a sweep ping: held by quiet hours, never by the daily digest
 MAX_ITEMS = 200         # a queue nobody flushes must not grow without bound
 _SHOWN = 12             # titles listed in the one digest push; the rest are counted
 
@@ -66,7 +67,9 @@ def should_hold(kind, priority, now, k, tick_s=None):
     tick_s = config.DIGEST_TICK_S if tick_s is None else tick_s
     if kind not in HOLDABLE or priority >= 5 or not tick_s:
         return False
-    return in_quiet(now, k) or _hour(k.get("digest_hour")) is not None
+    if in_quiet(now, k):
+        return True
+    return kind not in QUIET_ONLY and _hour(k.get("digest_hour")) is not None
 
 
 def _due_mark(now, digest_h):

@@ -35,7 +35,7 @@ with workflow.unsafe.imports_passed_through():
                             notify_human, plan_capability, plan_swarm, open_chat,
                             plan_task_steps, poll_board, poll_pr_reviews, poll_slack,
                             provision_workspace, check_grounding,
-                            interim_notice, reap_stuck, flush_digest,
+                            interim_notice, reap_stuck, flush_digest, run_sweep,
                             distil_memory, record_attempt, record_chat, record_skip,
                             route_request,
                             run_capability, snapshot_repos, snapshot_settings, suggest_repo,
@@ -2141,6 +2141,17 @@ class DigestWorkflow:
     async def run(self) -> dict:
         return await workflow.execute_activity(
             flush_digest, {}, start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
+
+
+@workflow.defn
+class SweepWorkflow:
+    """Fired by the `sweep` Temporal Schedule: one attention sweep (`run_sweep`)."""
+
+    @workflow.run
+    async def run(self) -> dict:
+        return await workflow.execute_activity(
+            run_sweep, {}, start_to_close_timeout=timedelta(minutes=10),
+            heartbeat_timeout=_HEARTBEAT, retry_policy=_RETRY)
 
 
 @workflow.defn
