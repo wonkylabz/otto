@@ -155,7 +155,7 @@ def deliver(item, verdict, urgent, reason, label):
                         detail="\n".join(x for x in (item.get("title"), reason) if x),
                         tags=["eyes"], priority="max" if urgent else "high", kind="attention")
     elif verdict == "DIGEST":
-        digest.hold(_push_title(label, item), "attention")
+        digest.hold(_push_title(label, item), "attention", ref=_key(item))
 
 
 def run(now=None, collect=None, judge=None, send=None):

@@ -11544,6 +11544,20 @@ class SweepDeliveryTests(unittest.TestCase):
         self.assertNotIn("secret-repo", json.dumps(seen["lines"]))
         self.assertIn("secret-repo", seen["detail"])
 
+    def test_digest_items_sharing_a_title_are_each_counted(self):
+        import digest
+        import sweep
+        q = os.path.join(tempfile.mkdtemp(prefix="otto-digest-"), "q.json")
+        with unittest.mock.patch.object(digest, "QUEUE", q), unittest.mock.patch.object(config, "NTFY_DETAIL", False):
+            for n in range(3):
+                sweep.deliver({"source": "github", "ref": str(n), "title": f"t{n}"}, "DIGEST", False, "", "GitHub")
+            import storage
+            items = storage.read_json(q, {})["items"]
+        self.assertEqual(len(items), 3)
+        title, lines = digest.summary(items)
+        self.assertIn("3 updates", title)
+        self.assertEqual(lines, ["• Worth a look (GitHub) ×3"])
+
     def test_urgent_ping_rings_through_quiet_hours(self):
         import sweep
         seen = {}
@@ -11556,8 +11570,8 @@ class SweepDeliveryTests(unittest.TestCase):
         held, pushed = [], []
         with unittest.mock.patch("digest.hold", lambda title, kind, **k: held.append(kind)), \
                 unittest.mock.patch.object(delivery, "notify", lambda *a, **k: pushed.append(1)):
-            sweep.deliver({"title": "x"}, "DIGEST", False, "", "Slack")
-            sweep.deliver({"title": "x"}, "IGNORE", False, "", "Slack")
+            sweep.deliver({"source": "slack", "ref": "r", "title": "x"}, "DIGEST", False, "", "Slack")
+            sweep.deliver({"source": "slack", "ref": "r", "title": "x"}, "IGNORE", False, "", "Slack")
         self.assertEqual((held, pushed), (["attention"], []))
 
     def test_a_ping_is_held_by_quiet_hours_but_never_by_the_digest_hour(self):

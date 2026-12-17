@@ -94,15 +94,17 @@ def should_flush(now, k, last_flush_ts, has_items):
     return bool(has_items) and is_due(now, k, last_flush_ts)
 
 
-def hold(title, kind, wid=None, now_ts=None):
-    """Queue one push. Same title+run+kind already queued = one entry: a retried activity must
-    not list one event twice."""
-    item = {"title": str(title)[:150], "kind": kind, "wid": wid,
+def hold(title, kind, wid=None, now_ts=None, ref=None):
+    """Queue one push. Same title+run+kind+ref already queued = one entry: a retried activity must
+    not list one event twice. `ref` tells apart events that share a title and have no run (a sweep's
+    items all read "Worth a look (GitHub)" when content may not leave the box)."""
+    item = {"title": str(title)[:150], "kind": kind, "wid": wid, "ref": ref,
             "ts": time.time() if now_ts is None else now_ts}
+    ident = (item["title"], wid, kind, ref)
 
     def _fn(st):
         items = [i for i in st.get("items", [])
-                 if (i.get("title"), i.get("wid"), i.get("kind")) != (item["title"], wid, kind)]
+                 if (i.get("title"), i.get("wid"), i.get("kind"), i.get("ref")) != ident]
         st["items"] = (items + [item])[-MAX_ITEMS:]
         return st
     storage.mutate_json(QUEUE, _fn, {})
@@ -118,9 +120,14 @@ def status():
 
 def summary(items):
     """(title, lines) of the one digest push. Titles only: they are Otto's own vocabulary."""
-    lines = [f"• {i.get('title', '')}" for i in items[-_SHOWN:]]
-    if len(items) > _SHOWN:
-        lines.insert(0, f"(+{len(items) - _SHOWN} earlier)")
+    counts = {}
+    for i in items:                       # identical titles fold into one line with a count
+        t = i.get("title", "")
+        counts[t] = counts.get(t, 0) + 1
+    shown = list(counts.items())[-_SHOWN:]
+    lines = [f"• {t}" + (f" ×{n}" if n > 1 else "") for t, n in shown]
+    if len(counts) > _SHOWN:
+        lines.insert(0, f"(+{sum(n for _t, n in list(counts.items())[:-_SHOWN])} earlier)")
     return f"Otto digest: {len(items)} update{'s' if len(items) != 1 else ''}", lines
 
 

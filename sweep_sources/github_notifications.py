@@ -45,6 +45,9 @@ def collect(opts, cursor):
         data = json.loads(out or "[]")
     except ValueError:
         return None
+    if isinstance(data, list) and len(data) >= _LIMIT:
+        from ui import trace
+        trace("SWEEP", f"github: {_LIMIT}+ notifications since last sweep — only the newest {_LIMIT} read")
     items, newest = [], since
     for n in data if isinstance(data, list) else []:
         ts = _ts(n.get("updated_at"))

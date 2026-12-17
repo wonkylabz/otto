@@ -2,6 +2,8 @@
 sweep, read with the chosen identity's token. Never posts, reacts or moves the listener's cursors."""
 import time
 
+from ui import trace
+
 NAME = "slack"
 LABEL = "Slack"
 HELP = "New messages in Slack channels you list here (watched only; Otto never replies from the sweep)."
@@ -36,6 +38,8 @@ def collect(opts, cursor):
         if not res.get("ok"):
             continue                 # this channel's cursor stays; the others still advance
         ok = True
+        if res.get("has_more"):
+            trace("SWEEP", f"slack {ch}: over {_LIMIT} new messages — only the newest {_LIMIT} read")
         newest = oldest
         for m in res.get("messages") or []:
             ts = m.get("ts")
