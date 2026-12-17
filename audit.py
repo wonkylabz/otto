@@ -276,6 +276,25 @@ def needs_human_wids():
     return {r["workflow"] for r in rows}
 
 
+def needs_human_reasons():
+    """{wid: {reason, …}} over the needs-human rows — lets the reaper tell its OWN earlier
+    `stuck_timeout` row from an unrelated one. Decoded in Python: no JSON1 dependency."""
+    conn = _audit_conn()
+    try:
+        rows = conn.execute(
+            "SELECT workflow, data FROM audit WHERE needs_human = 1").fetchall()
+    finally:
+        conn.close()
+    out = {}
+    for r in rows:
+        try:
+            reason = json.loads(r["data"]).get("reason")
+        except (ValueError, AttributeError):
+            reason = None
+        out.setdefault(r["workflow"], set()).add(reason)
+    return out
+
+
 def archive_board_cards(cards):
     """Persist the Swarm-board cards of CLOSED runs so they outlive Temporal (issue #13).
 

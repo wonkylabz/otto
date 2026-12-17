@@ -24,6 +24,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **The reaper no longer re-alerts a stuck board card it cannot move to Blocked.** When the move fails (no Blocked column, or `gh` failing), a hung card used to get a new Needs-you entry and push on every sweep; now it is surfaced once, retried quietly, and named in a warning log line each sweep instead of disappearing.
 - A chat's **requests run / approvals / session cost** footer now counts every run in that chat, including scheduled, Slack and board runs and runs that finished with no tab open. Before, it counted only runs a browser tab watched finish. Older chats are back-filled once from the audit trail on first start.
 - **A local model's shell can no longer modify Otto's protected files.** Its Bash could still delete `data/ESTOP` (releasing the global pause), append an MCP server to `~/.claude.json`, or edit a registered repo's live checkout in place; those paths are now read-only inside the shell. Creating `data/ESTOP` from a run is still possible, as that only pauses Otto.
 

@@ -16,6 +16,7 @@ import threading
 import unittest
 from unittest import mock
 import api_auth
+import audit
 import chats
 import config
 import conventions
@@ -2061,6 +2062,19 @@ class AuditTests(unittest.TestCase):
             conn.close()
             self.assertEqual(engine.needs_human_wids(), {"wf-stuck"},
                              "the column was not backfilled from the rows already in the trail")
+        finally:
+            self._restore(orig)
+
+    def test_needs_human_reasons_groups_every_reason_per_run(self):
+        # The reaper tells its own `stuck_timeout` row from an unrelated one by reason (#387).
+        cap = self._cap()
+        orig = self._isolate()
+        try:
+            engine._audit("wf-ok", "fine", cap, "done", 0.0, attempt=1)
+            engine.record_terminal("wf-s", "s", cap, reason="verify_exhausted")
+            engine.record_terminal("wf-s", "s", cap, reason="stuck_timeout")
+            self.assertEqual(audit.needs_human_reasons(),
+                             {"wf-s": {"verify_exhausted", "stuck_timeout"}})
         finally:
             self._restore(orig)
 
