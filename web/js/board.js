@@ -51,6 +51,7 @@ async function pollAdminBadge(){
     // `touch data/ESTOP` shows up here within 15s without this page owning a poller.
     applyEstop(d.estop);
     applyFactory(d.factory);
+    applyQuiet(d.digest);
     applyUpdate(d.update);
   }catch(e){ return false; }   // `poll` backs off — a badge is not worth a toast
 }

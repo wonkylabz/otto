@@ -1741,6 +1741,14 @@ _SWARM_CHILD_RE = re.compile(r"-s\d+$")
 
 
 @activity.defn
+def flush_digest(payload: dict) -> dict:
+    """Send the pushes quiet hours / the daily digest held, once due. Starts no run, so it does
+    not consult the global pause: a held notice is information, never work."""
+    import digest
+    return digest.flush()
+
+
+@activity.defn
 def reap_stuck(payload: dict) -> dict:
     """Sweep for runs whose workflow has DIED (FAILED/TERMINATED/TIMED_OUT/CANCELED) or has run
     past the stuck-TTL, and write the terminal audit row the in-workflow finalizer never could —

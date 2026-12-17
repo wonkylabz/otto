@@ -1219,6 +1219,17 @@ function applyFactory(st){
       +`with no human approval. Admin → Mode to pause or stop it.`;
 }
 
+/* The QUIET chip: informational pushes are being held (quiet hours, or a daily digest is set). */
+function applyQuiet(st){
+  const chip=document.getElementById("quietchip");
+  if(!chip) return;
+  const on=!!(st&&(st.quiet||st.held));
+  chip.hidden=!on;
+  if(on) chip.textContent=st.held?`QUIET · ${st.held}`:"QUIET";
+  if(on) chip.title=(st.quiet?"Quiet hours: finish and status pushes are held. ":"Held for the daily digest. ")
+    +`${st.held||0} waiting. Approvals, questions and anything needing you still ring. Admin → Runtime settings → Notifications.`;
+}
+
 async function toggleEstop(){
   if(ESTOP_BUSY) return;
   const b=document.getElementById("estop"), l=document.getElementById("estop-label");
