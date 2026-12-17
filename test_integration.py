@@ -27,6 +27,7 @@ import urllib.error
 import urllib.request
 from socketserver import ThreadingTCPServer
 
+import audit
 import config
 import contracts
 import delivery
@@ -8237,7 +8238,9 @@ class ReaperSweepTests(unittest.TestCase):
             {"number": 11, "item_id": "IT11", "repo": "o/r"},   # alive -> left
             {"number": 12, "item_id": "IT12", "repo": "o/r"}]   # stale
         self.moves, self.labels = [], []
-        board.set_status_raw = lambda pid, fid, item, opt: self.moves.append((item, opt))
+        self.move_ok = True
+        board.set_status_raw = lambda pid, fid, item, opt: (
+            self.moves.append((item, opt)) or self.move_ok)
         board.add_label = lambda repo, n, label: self.labels.append((n, label))
 
         # Classify each stuck card's workflow deterministically (real _reap_state hits Temporal).
@@ -8247,20 +8250,25 @@ class ReaperSweepTests(unittest.TestCase):
 
         # The general sweep's Temporal listing + audit-trail seams (real ones hit the live
         # Temporal server and the audit DB). Tests set self.wfs / self.audited per case.
-        self.wfs, self.audited = [], set()
+        self.wfs, self.audited, self.reasons = [], set(), {}
         self._orig_list = activities._list_otto_workflows
         activities._list_otto_workflows = lambda window_h, limit=500: self.wfs
         # The reaper reads the `needs_human` COLUMN now, not a decode of every audit row
         # (issue #57) — the sweep runs on a schedule and the trail only grows.
         self._orig_iter = engine.needs_human_wids
         engine.needs_human_wids = lambda: set(self.audited)
+        # The card pass reads reasons: an `audited` wid's row is an unrelated one by default.
+        self._orig_reasons = audit.needs_human_reasons
+        audit.needs_human_reasons = lambda: {
+            **{w: {"workflow_dead"} for w in self.audited}, **self.reasons}
         self._orig_origin = engine.run_origin
         engine.run_origin = lambda wid: (f"req for {wid}", "agent:x", None, True)
 
         self.terminals = []
         self._orig_terminal = engine.record_terminal
         engine.record_terminal = lambda wid, req, cap, reason=None, detail=None, repo=None: (
-            self.terminals.append({"wid": wid, "req": req, "reason": reason, "repo": repo}))
+            self.terminals.append({"wid": wid, "req": req, "reason": reason, "repo": repo,
+                                   "detail": detail}))
         self.notes = []
         self._orig_notify = delivery.notify
         delivery.notify = lambda title, lines=None, **k: self.notes.append(
@@ -8272,6 +8280,7 @@ class ReaperSweepTests(unittest.TestCase):
         self.activities._reap_state = self._orig_state
         self.activities._list_otto_workflows = self._orig_list
         engine.needs_human_wids = self._orig_iter
+        audit.needs_human_reasons = self._orig_reasons
         engine.run_origin = self._orig_origin
         engine.record_terminal = self._orig_terminal
         self.delivery.notify = self._orig_notify
@@ -8307,10 +8316,37 @@ class ReaperSweepTests(unittest.TestCase):
         def boom():
             raise RuntimeError("database is locked")
         engine.needs_human_wids = boom
+        audit.needs_human_reasons = boom
         with self.assertRaises(RuntimeError):
             self.activities.reap_stuck({})
         self.assertEqual(self.moves, [])
         self.assertEqual(self.terminals, [])
+
+    def test_stale_card_the_reaper_already_surfaced_is_not_resurfaced(self):
+        """A failed move leaves the card In Progress, so every fire sees it again (issue #387):
+        the reaper's OWN `stuck_timeout` row must stop a second row and a second push."""
+        self.move_ok = False
+        self.reasons = {"gh-issue-12": {"stuck_timeout"}}
+        out = self.activities.reap_stuck({})
+        self.assertEqual(self.moves, [("IT10", "opt-bl"), ("IT12", "opt-bl")])  # still retried
+        self.assertEqual(out["reaped"], [10])
+        self.assertEqual([t["wid"] for t in self.terminals], ["gh-issue-10"])
+        self.assertNotIn("#12", " ".join(self.notes[0]["lines"]))
+
+    def test_a_failed_move_is_reported_not_dropped(self):
+        """A dead, already-surfaced card whose move fails used to vanish from every output."""
+        self.move_ok = False
+        self.audited = {"gh-issue-10"}
+        with self.assertLogs(level="WARNING") as logs:
+            out = self.activities.reap_stuck({})
+        self.assertEqual(out["unmoved"], [10, 12])
+        self.assertIn("[10, 12]", " ".join(logs.output))
+        # The Needs-you entry must not claim a move that never happened.
+        self.assertIn("could not move", self.terminals[0]["detail"])
+
+    def test_a_successful_move_reports_nothing_unmoved(self):
+        out = self.activities.reap_stuck({})
+        self.assertNotIn("unmoved", out)
 
     def test_trail_is_read_after_the_listing_not_before(self):
         """A hand stop landing while the `gh` listing runs must still be seen."""

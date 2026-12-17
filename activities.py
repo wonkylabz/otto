@@ -1749,7 +1749,8 @@ def reap_stuck(payload: dict) -> dict:
     * Board cards stuck In Progress (`gh-issue-*`): moved to Blocked + `needs-human` label +
       terminal row — no row, and no push, when a dead run already has one (a hand stop writes
       it but leaves the card In Progress). Idempotent — a card already out of In Progress is no
-      longer listed.
+      longer listed; one whose move FAILED is retried each fire, reported in `unmoved`, and never
+      re-surfaced once the reaper's own row exists.
     * Every OTHER OttoWorkflow (`web-*`/`sched-*`/`slack-*`/…), which used to be invisible here:
       a dead/stale one gets the same terminal row (recovering its origin via engine.run_origin)
       so it reaches /api/needs-you instead of vanishing. Idempotent via the audit trail — a wid
@@ -1758,6 +1759,7 @@ def reap_stuck(payload: dict) -> dict:
 
     Raises when the audit trail is unreadable. The card pass reads it before moving a card, so it
     never blocks a card it could not check; a later failure can still raise after cards moved."""
+    import audit
     import board
     cfg = board.load()
     board_on = board.enabled(cfg)
@@ -1769,6 +1771,7 @@ def reap_stuck(payload: dict) -> dict:
     # raises before that card moves — a card blocked with no row leaves In Progress and is never
     # revisited, while one left there is retried. An all-alive column reads nothing.
     audited = None
+    unmoved = []
     if board_on:
         meta = board.project_meta(cfg)
         blocked_option = (meta.get("options") or {}).get((cfg.get("columns") or {}).get("blocked"))
@@ -1781,21 +1784,32 @@ def reap_stuck(payload: dict) -> dict:
             if state == "alive":
                 continue
             if audited is None:
-                audited = engine.needs_human_wids()
-            board.set_status_raw(meta.get("project_id"), meta.get("status_field_id"),
-                                 stub.get("item_id"), blocked_option)
+                audited = audit.needs_human_reasons()
+            moved = board.set_status_raw(meta.get("project_id"), meta.get("status_field_id"),
+                                         stub.get("item_id"), blocked_option)
             board.add_label(stub.get("repo"), n, "needs-human")
+            if not moved:
+                # Still In Progress, so the next fire retries — and must not re-surface it.
+                unmoved.append(n)
             # Only a DEAD run's existing row is its terminal one; a stale run still running may
-            # carry an unrelated earlier row, and its hang must still be surfaced. An already
+            # carry an unrelated earlier row, and its hang must still be surfaced — unless that
+            # row is the reaper's OWN `stuck_timeout` (only it writes that reason). An already
             # surfaced run is not news, so it stays out of `reaped` and the push.
-            if state == "dead" and wid in audited:
+            reasons = audited.get(wid, ())
+            if (state == "dead" and reasons) or (state == "stale" and "stuck_timeout" in reasons):
                 continue
             reaped.append(n)
             engine.record_terminal(
                 wid, f"GitHub issue #{n}", None,
                 reason=("workflow_dead" if state == "dead" else "stuck_timeout"),
-                detail=f"reaper moved stuck card #{n} to Blocked (workflow {state})",
+                detail=(f"reaper moved stuck card #{n} to Blocked (workflow {state})" if moved
+                        else f"reaper could not move stuck card #{n} to Blocked; it is still "
+                             f"In Progress (workflow {state})"),
                 repo=stub.get("repo"))
+
+    if unmoved:
+        activity.logger.warning(f"reaper: could not move card(s) {unmoved} to Blocked — "
+                                "still In Progress (missing Blocked column or `gh` failure)")
 
     # General sweep. Re-read: the card pass spends seconds on `gh`, and a row written meanwhile
     # must not be missed. One audit scan, not one per workflow.
@@ -1839,6 +1853,8 @@ def reap_stuck(payload: dict) -> dict:
                         lines=lines, tags=["rotating_light"],
                         priority="default", kind="reaper")
     out = {"reaped": reaped, "swept": swept}
+    if unmoved:
+        out["unmoved"] = unmoved
     if not board_on:
         out["disabled"] = True
     return out
