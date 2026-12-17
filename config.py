@@ -610,6 +610,9 @@ _SETTING_SPECS = {
     "knowledge_inject_chars": ("OTTO_KNOWLEDGE_INJECT_CHARS", "int", "KNOWLEDGE_INJECT_CHARS"),
     "attachment_max_mb":  ("OTTO_ATTACHMENT_MAX_MB", "int", "ATTACHMENT_MAX_MB"),
     "attachment_max_count": ("OTTO_ATTACHMENT_MAX_COUNT", "int", "ATTACHMENT_MAX_COUNT"),
+    "quiet_start_h":      ("OTTO_QUIET_START_H", "int", "QUIET_START_H"),
+    "quiet_end_h":        ("OTTO_QUIET_END_H", "int", "QUIET_END_H"),
+    "digest_hour":        ("OTTO_DIGEST_HOUR", "int", "DIGEST_HOUR"),
 }
 
 _TRUTHY_OFF = ("0", "false", "no", "off")
@@ -961,6 +964,13 @@ NTFY_URL = os.environ.get("OTTO_NTFY_URL", "https://ntfy.sh")
 # default — the human-blocking pushes above are the load-bearing ones; a busy interactive
 # session would otherwise ping on every finished turn.
 NTFY_ON_COMPLETE = os.environ.get("OTTO_NTFY_ON_COMPLETE", "").lower() in ("1", "true", "yes", "on")
+# Quiet hours + digest (digest.py): whole local hours, -1 = off. Only informational pushes are
+# ever held; anything a human is blocked behind always rings.
+QUIET_START_H = int(os.environ.get("OTTO_QUIET_START_H", "-1"))
+QUIET_END_H = int(os.environ.get("OTTO_QUIET_END_H", "-1"))
+DIGEST_HOUR = int(os.environ.get("OTTO_DIGEST_HOUR", "-1"))
+# How often the digest schedule checks whether held pushes are due. 0 = off (nothing is held).
+DIGEST_TICK_S = int(os.environ.get("OTTO_DIGEST_TICK_S", "900"))
 # A push is the ONE thing Otto sends to a third party it does not control, and the topic name is
 # the only thing standing between it and anyone who guesses it (ntfy caches messages server-side,
 # so "nobody was subscribed at the time" is no protection either). So a push carries WHAT happened

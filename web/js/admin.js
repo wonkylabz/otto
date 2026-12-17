@@ -157,6 +157,9 @@ const SETTING_HELP={
   knowledge_inject_chars:["Knowledge per run — chars","A matching doc that fits goes in whole, else its matching passages."],
   attachment_max_mb:["Attachment max MB","Largest file a chat accepts."],
   attachment_max_count:["Attachments per message","Files per chat message."],
+  quiet_start_h:["Quiet hours — start hour","Local hour (0-23) informational pushes start being held: a finished run, factory paused/resumed. Approvals, questions and needs-you pushes always ring. -1 = off."],
+  quiet_end_h:["Quiet hours — end hour","Local hour (0-23) quiet hours end; everything held is sent then as ONE digest push. May be earlier than the start (crosses midnight). -1 = off."],
+  digest_hour:["Daily digest hour","Local hour (0-23) to send ONE summary of informational pushes, which are then always held instead of ringing one by one. Never sent inside quiet hours. -1 = off."],
 };
 
 /* Runtime settings in deliberate groups: twenty rows in store order is a wall you scan linearly
@@ -173,6 +176,7 @@ const SETTING_GROUPS=[
   ["Verify & post-PR loops",["judge_confirmations","judge_tools","conventions_digest_chars",
                             "max_qa_rounds","max_review_rounds"]],
   ["Local-model latch",    ["cap_local_latch_fails","cap_local_latch_ttl_s"]],
+  ["Notifications",        ["quiet_start_h","quiet_end_h","digest_hour"]],
   ["Memory & knowledge",   ["memory_gc_batch_size","memory_gc_max_verify","knowledge_inject_chars"]],
 ];
 

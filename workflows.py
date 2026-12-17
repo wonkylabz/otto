@@ -35,7 +35,7 @@ with workflow.unsafe.imports_passed_through():
                             notify_human, plan_capability, plan_swarm, open_chat,
                             plan_task_steps, poll_board, poll_pr_reviews, poll_slack,
                             provision_workspace, check_grounding,
-                            interim_notice, reap_stuck,
+                            interim_notice, reap_stuck, flush_digest,
                             distil_memory, record_attempt, record_chat, record_skip,
                             route_request,
                             run_capability, snapshot_repos, snapshot_settings, suggest_repo,
@@ -2130,6 +2130,17 @@ class PrReviewPollWorkflow:
         return await workflow.execute_activity(
             poll_pr_reviews, {}, start_to_close_timeout=timedelta(minutes=10),
             heartbeat_timeout=_HEARTBEAT, retry_policy=_RETRY)
+
+
+@workflow.defn
+class DigestWorkflow:
+    """Fired by the `digest` Temporal Schedule: runs `flush_digest`, which sends the pushes quiet
+    hours / the daily digest held, once they are due (digest.should_flush)."""
+
+    @workflow.run
+    async def run(self) -> dict:
+        return await workflow.execute_activity(
+            flush_digest, {}, start_to_close_timeout=timedelta(minutes=2), retry_policy=_RETRY)
 
 
 @workflow.defn

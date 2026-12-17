@@ -1441,6 +1441,171 @@ class NtfyTests(unittest.TestCase):
         self.assertTrue(all("web-2" not in a["url"] for a in acts))
 
 
+class DigestDecisionTests(unittest.TestCase):
+    """digest.py's pure decisions: quiet hours hold only pushes nobody is blocked behind, and a
+    held push is flushed once, outside the window."""
+
+    def _at(self, hour, day=10):
+        from datetime import datetime
+        return datetime(2026, 12, day, hour, 30)
+
+    def test_quiet_window_crosses_midnight(self):
+        import digest
+        k = {"quiet_start_h": 22, "quiet_end_h": 7}
+        self.assertEqual([h for h in range(24) if digest.in_quiet(self._at(h), k)],
+                         [0, 1, 2, 3, 4, 5, 6, 22, 23])
+
+    def test_quiet_window_same_day_and_off(self):
+        import digest
+        self.assertEqual([h for h in range(24) if digest.in_quiet(self._at(h), {"quiet_start_h": 12, "quiet_end_h": 14})], [12, 13])
+        for k in ({"quiet_start_h": -1, "quiet_end_h": 7}, {"quiet_start_h": 5, "quiet_end_h": 5}, {}):
+            self.assertFalse(any(digest.in_quiet(self._at(h), k) for h in range(24)), k)
+
+    def test_blocking_and_urgent_pushes_are_never_held(self):
+        import digest
+        k = {"quiet_start_h": 0, "quiet_end_h": 23, "digest_hour": 8}
+        now = self._at(3)
+        for kind in delivery._BLOCKING_KINDS + ("digest",):
+            self.assertFalse(digest.should_hold(kind, 3, now, k, tick_s=900), kind)
+        self.assertFalse(digest.should_hold("complete", 5, now, k, tick_s=900))
+        self.assertTrue(digest.should_hold("complete", 2, now, k, tick_s=900))
+        self.assertTrue(digest.should_hold("info", 3, now, k, tick_s=900))
+
+    def test_nothing_is_held_with_the_flush_tick_off(self):
+        import digest
+        self.assertFalse(digest.should_hold("complete", 2, self._at(3),
+                                            {"quiet_start_h": 0, "quiet_end_h": 23}, tick_s=0))
+
+    def test_digest_hour_holds_outside_quiet_hours_too(self):
+        import digest
+        self.assertTrue(digest.should_hold("complete", 2, self._at(15), {"digest_hour": 8}, tick_s=900))
+        self.assertFalse(digest.should_hold("complete", 2, self._at(15), {}, tick_s=900))
+
+    def test_flush_waits_for_quiet_hours_to_end(self):
+        import digest
+        k = {"quiet_start_h": 22, "quiet_end_h": 7}
+        self.assertFalse(digest.should_flush(self._at(6), k, 0, True))
+        self.assertTrue(digest.should_flush(self._at(7), k, 0, True))
+        self.assertFalse(digest.should_flush(self._at(7), k, 0, False))   # empty: no push
+
+    def test_digest_hour_flushes_once_a_day(self):
+        import digest
+        k = {"digest_hour": 8}
+        self.assertFalse(digest.should_flush(self._at(7), k, self._at(8, day=9).timestamp(), True))
+        self.assertTrue(digest.should_flush(self._at(8), k, self._at(8, day=9).timestamp(), True))
+        self.assertFalse(digest.should_flush(self._at(9), k, self._at(8).timestamp(), True))
+
+    def test_digest_hour_inside_quiet_hours_is_deferred(self):
+        import digest
+        k = {"quiet_start_h": 22, "quiet_end_h": 9, "digest_hour": 8}
+        self.assertFalse(digest.should_flush(self._at(8), k, 0, True))
+        self.assertTrue(digest.should_flush(self._at(9), k, 0, True))
+
+
+class DigestPushTests(unittest.TestCase):
+    """delivery.notify -> digest queue -> one flushed push."""
+
+    def setUp(self):
+        import digest
+        NtfyTests.setUp(self)
+        self._queue = digest.QUEUE
+        digest.QUEUE = os.path.join(tempfile.mkdtemp(prefix="otto-digest-"), "digest-queue.json")
+        self._env = {k: os.environ.get(k) for k in ("OTTO_DIGEST_HOUR", "OTTO_QUIET_START_H", "OTTO_QUIET_END_H")}
+        os.environ["OTTO_DIGEST_HOUR"] = "8"          # always hold, independent of the clock
+        os.environ.pop("OTTO_QUIET_START_H", None)
+        os.environ.pop("OTTO_QUIET_END_H", None)
+        config.NTFY_TOPIC = "t"
+        config.NTFY_ON_COMPLETE = True
+
+    def tearDown(self):
+        import digest
+        NtfyTests.tearDown(self)
+        digest.QUEUE = self._queue
+        for k, v in self._env.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def _queued(self):
+        import digest
+        import storage
+        return storage.read_json(digest.QUEUE, {}).get("items", [])
+
+    def test_informational_push_is_held_with_its_title_only(self):
+        sent = delivery.notify("Otto finished: worker", lines=["repo: x"], detail="private ask",
+                               kind="complete", priority="low", wid="web-1")
+        self.assertFalse(sent)
+        self.assertEqual(self.posts, [])
+        q = self._queued()
+        self.assertEqual(len(q), 1)
+        self.assertEqual((q[0]["title"], q[0]["wid"], q[0]["kind"]), ("Otto finished: worker", "web-1", "complete"))
+        self.assertNotIn("private ask", json.dumps(q))
+        self.assertNotIn("repo: x", json.dumps(q))
+
+    def test_a_gate_push_still_rings(self):
+        self.assertTrue(delivery.notify("Approval needed: x", kind="approval", wid="web-2"))
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self._queued(), [])
+
+    def test_a_retried_hold_is_queued_once(self):
+        for _ in range(2):
+            delivery.notify("Otto finished: worker", kind="complete", priority="low", wid="web-1")
+        self.assertEqual(len(self._queued()), 1)
+
+    def test_flush_sends_one_push_and_empties_the_queue(self):
+        import digest
+        for n in range(3):
+            delivery.notify(f"Otto finished: cap{n}", kind="complete", priority="low", wid=f"web-{n}")
+        os.environ["OTTO_DIGEST_HOUR"] = "-1"        # due now
+        self.assertEqual(digest.flush(), {"sent": 3})
+        self.assertEqual(len(self.posts), 1)
+        self.assertIn("3 updates", self.posts[0]["title"])
+        self.assertIn("Otto finished: cap2", self.posts[0]["message"])
+        self.assertEqual(self._queued(), [])
+        self.assertEqual(digest.flush(), {"sent": 0})   # idempotent: nothing left
+        self.assertEqual(len(self.posts), 1)
+
+    def test_a_failed_flush_keeps_the_items(self):
+        import digest
+        delivery.notify("Otto finished: a", kind="complete", priority="low", wid="web-1")
+        os.environ["OTTO_DIGEST_HOUR"] = "-1"
+        out = digest.flush(send=lambda title, lines: False)
+        self.assertEqual(out["sent"], 0)
+        self.assertEqual(len(self._queued()), 1)
+
+    def test_a_broken_queue_sends_instead_of_dropping(self):
+        import digest
+        digest.QUEUE = "/proc/nope/digest-queue.json"
+        self.assertTrue(delivery.notify("Otto finished: a", kind="complete", priority="low", wid="web-9"))
+        self.assertEqual(len(self.posts), 1)
+
+
+def _read_src(name):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
+        return f.read()
+
+
+class DigestWiringTests(unittest.TestCase):
+    def test_worker_registers_the_digest_workflow_and_activity(self):
+        src = _read_src("worker.py")
+        self.assertIn("DigestWorkflow", src)
+        self.assertIn("activities.flush_digest", src)
+
+    def test_server_reconciles_the_schedule_and_reports_status(self):
+        src = _read_src("server.py")
+        self.assertIn("digest.reconcile_schedule()", src)
+        self.assertIn('"digest": digest.status()', src)
+
+    def test_factory_status_pushes_are_holdable(self):
+        import digest
+        src = _read_src("factory.py")
+        self.assertEqual(len(re.findall(r'kind="info"', src)), 2)
+        self.assertIn("info", digest.HOLDABLE)
+
+    def test_header_chip_rides_the_health_poll(self):
+        src = ui_src()
+        self.assertIn('id="quietchip"', src)
+        self.assertIn("applyQuiet(d.digest)", src)
+
+
 class NotificationSourceTests(unittest.TestCase):
     """privacy.source_line / context_lines: the always-sent half of a push. Names the run
     coarsely enough to be safe on a topic anyone who guesses the name can read."""

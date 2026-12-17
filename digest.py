@@ -1,0 +1,200 @@
+"""Quiet hours + push digest: an informational push is HELD and later sent as one summary.
+
+Only pushes nobody is blocked on are ever held (`HOLDABLE`); a gate, a question, a needs-human
+or a reaper push always rings, because parking those until morning is the failure the gate
+push's retry exists to prevent. `priority="max"` also always rings.
+
+Settings (Admin → Runtime settings), whole hours in `scheduler.local_tz_name()`, -1 = off:
+  quiet_start_h / quiet_end_h — the window holdable pushes are held in (may cross midnight).
+  digest_hour                 — when set, holdable pushes are ALWAYS held, flushed once a day.
+
+The decisions (`in_quiet`, `should_hold`, `should_flush`) are pure; the queue is
+`data/digest-queue.json`, flushed by the `digest` Temporal Schedule (`DigestWorkflow`), which
+ticks every `DIGEST_TICK_S` and asks `should_flush` — so a settings edit never needs a schedule
+rebuilt. The queue keeps a push's title and run id only: never its lines or detail.
+"""
+import os
+import time
+from datetime import datetime, timedelta
+
+import config
+import storage
+from ui import trace
+
+QUEUE = os.path.join(config.DATA_DIR, "digest-queue.json")
+SCHED_ID = "digest"     # must NOT start with "otto-": scheduler's orphan-GC owns that namespace
+HOLDABLE = ("complete", "info")
+MAX_ITEMS = 200         # a queue nobody flushes must not grow without bound
+_SHOWN = 12             # titles listed in the one digest push; the rest are counted
+
+
+def _tz():
+    import scheduler
+    name = scheduler.local_tz_name()
+    if not name:
+        return None
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:  # noqa: BLE001 - unknown zone name -> server local time
+        return None
+
+
+def local_now(ts=None):
+    return datetime.fromtimestamp(time.time() if ts is None else ts, _tz())
+
+
+def _hour(v):
+    return v if isinstance(v, int) and 0 <= v <= 23 else None
+
+
+def knobs():
+    return {k: config.setting(k) for k in ("quiet_start_h", "quiet_end_h", "digest_hour")}
+
+
+def in_quiet(now, k):
+    start, end = _hour(k.get("quiet_start_h")), _hour(k.get("quiet_end_h"))
+    if start is None or end is None or start == end:
+        return False
+    h = now.hour
+    return start <= h < end if start < end else (h >= start or h < end)
+
+
+def should_hold(kind, priority, now, k, tick_s=None):
+    """Hold this push instead of sending it? Never for a blocking kind or a max-priority push,
+    and never with the flush tick off — a held push nothing will ever send is a lost push."""
+    tick_s = config.DIGEST_TICK_S if tick_s is None else tick_s
+    if kind not in HOLDABLE or priority >= 5 or not tick_s:
+        return False
+    return in_quiet(now, k) or _hour(k.get("digest_hour")) is not None
+
+
+def _due_mark(now, digest_h):
+    """The most recent digest_hour boundary at or before `now`."""
+    mark = now.replace(hour=digest_h, minute=0, second=0, microsecond=0)
+    return mark if mark <= now else mark - timedelta(days=1)
+
+
+def should_flush(now, k, last_flush_ts, has_items):
+    """Send the held pushes now? Never inside quiet hours. With no digest_hour, the first tick
+    outside the window flushes (that is all quiet hours held). With one, once per day, at or after
+    that hour — deferred past a quiet window it falls inside."""
+    if not has_items or in_quiet(now, k):
+        return False
+    digest_h = _hour(k.get("digest_hour"))
+    if digest_h is None:
+        return True
+    return (last_flush_ts or 0) < _due_mark(now, digest_h).timestamp()
+
+
+def hold(title, kind, wid=None, now_ts=None):
+    """Queue one push. Same title+run+kind already queued = one entry: a retried activity must
+    not list one event twice."""
+    item = {"title": str(title)[:150], "kind": kind, "wid": wid,
+            "ts": time.time() if now_ts is None else now_ts}
+
+    def _fn(st):
+        items = [i for i in st.get("items", [])
+                 if (i.get("title"), i.get("wid"), i.get("kind")) != (item["title"], wid, kind)]
+        st["items"] = (items + [item])[-MAX_ITEMS:]
+        return st
+    storage.mutate_json(QUEUE, _fn, {})
+    trace("NTFY", f"held for digest: {item['title'][:80]}")
+
+
+def status():
+    st = storage.read_json(QUEUE, {})
+    k = knobs()
+    return {"held": len(st.get("items", [])), "quiet": in_quiet(local_now(), k),
+            "last_flush": st.get("last_flush"), **k}
+
+
+def summary(items):
+    """(title, lines) of the one digest push. Titles only: they are Otto's own vocabulary."""
+    lines = [f"• {i.get('title', '')}" for i in items[-_SHOWN:]]
+    if len(items) > _SHOWN:
+        lines.insert(0, f"(+{len(items) - _SHOWN} earlier)")
+    return f"Otto digest: {len(items)} update{'s' if len(items) != 1 else ''}", lines
+
+
+def flush(now_ts=None, send=None):
+    """Drain the queue into ONE push when `should_flush` says so. Claims the items first and puts
+    them back if the push fails, so a dead broker keeps them for the next tick rather than
+    dropping them, and two racing ticks cannot both send the same items."""
+    import delivery
+    send = send or (lambda title, lines: delivery.notify(
+        title, lines=lines, tags=["inbox_tray"], priority="default", kind="digest"))
+    now_ts = time.time() if now_ts is None else now_ts
+    k, claimed = knobs(), {}
+
+    def _take(st):
+        items = st.get("items", [])
+        if not should_flush(local_now(now_ts), k, st.get("last_flush"), bool(items)):
+            return storage.UNCHANGED
+        claimed["items"] = items
+        st["items"], st["last_flush"] = [], now_ts
+        return st
+    storage.mutate_json(QUEUE, _take, {})
+    items = claimed.get("items")
+    if not items:
+        return {"sent": 0}
+    title, lines = summary(items)
+    if send(title, lines):
+        return {"sent": len(items)}
+
+    def _restore(st):
+        st["items"] = (items + st.get("items", []))[-MAX_ITEMS:]
+        return st
+    storage.mutate_json(QUEUE, _restore, {})
+    return {"sent": 0, "error": "push failed — kept for the next tick"}
+
+
+# --- Temporal schedule -----------------------------------------------------------------------
+
+def reconcile_schedule():
+    """Create/update the tick schedule. Best-effort, never stops the server starting.
+    OTTO_DIGEST_TICK_S=0 deletes it, and `should_hold` then holds nothing."""
+    import temporal_client as tc
+    if not tc.OK:
+        return "skipped (no temporalio)"
+    try:
+        return tc.run(_reconcile_schedule())
+    except Exception as e:  # noqa: BLE001 - Temporal unreachable / transient
+        return f"skipped ({str(e)[:80]})"
+
+
+async def _reconcile_schedule():
+    import temporal_client as tc
+    from temporalio.client import (
+        Schedule, ScheduleActionStartWorkflow, ScheduleIntervalSpec, ScheduleOverlapPolicy,
+        SchedulePolicy, ScheduleSpec, ScheduleUpdate,
+    )
+    from workflows import DigestWorkflow
+    c = await tc.client()
+    h = c.get_schedule_handle(SCHED_ID)
+    if not config.DIGEST_TICK_S:
+        try:
+            await h.delete()
+        except Exception:  # noqa: BLE001 - not there to begin with
+            pass
+        return "disabled (OTTO_DIGEST_TICK_S=0)"
+    every = timedelta(seconds=max(60, int(config.DIGEST_TICK_S)))
+    fresh = Schedule(
+        action=ScheduleActionStartWorkflow(
+            DigestWorkflow.run, id="digest-run", task_queue=tc.TASK_QUEUE,
+            execution_timeout=every * config.POLL_TIMEOUT_FACTOR),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+    try:
+        await h.describe()
+    except Exception:  # noqa: BLE001 - missing -> create
+        await c.create_schedule(SCHED_ID, fresh)
+        return f"created (every {int(every.total_seconds())}s)"
+
+    def _apply(inp, fresh=fresh):
+        s = inp.description.schedule
+        s.spec, s.action, s.policy = fresh.spec, fresh.action, fresh.policy
+        return ScheduleUpdate(schedule=s)
+    await h.update(_apply)
+    return f"updated (every {int(every.total_seconds())}s)"

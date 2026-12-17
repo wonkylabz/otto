@@ -36,6 +36,7 @@ import claude_cli
 import config
 import conventions
 import delivery
+import digest
 import doctor
 import audit          # stage_timings/run_times/STAGE_ORDER — off the facade (engine's re-export ratchet)
 import engine
@@ -1607,6 +1608,9 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
                                         # FACTORY chip must be visible from every tab.
                                         "factory": {k: v for k, v in factory.load().items()
                                                     if k in ("enabled", "repo", "slug", "held")},
+                                        # The header's QUIET chip: held-push count +
+                                        # whether quiet hours are on now. One file read.
+                                        "digest": digest.status(),
                                         "update": updater.summary(),
                                         "uptime_s": int(time.time() - _START_TIME)}))
         elif self.path == "/api/doctor":
@@ -2381,6 +2385,7 @@ def main():
     # Reaper schedule — sweeps for stuck/dead workflows across all ingresses. Same
     # out-of-"otto-*"-namespace reasoning as the board poll id.
     print(f"Reaper: {board.reconcile_reaper_schedule()}", flush=True)
+    print(f"Push digest: {digest.reconcile_schedule()}", flush=True)
     # Slack auto-answer poll schedule — same out-of-"otto-*"-namespace reasoning.
     print(f"Slack listener: {slack.reconcile_schedule()}", flush=True)
     # Socket Mode for the bot identity: a wake-up signal for that same poll, not a second

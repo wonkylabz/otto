@@ -568,7 +568,7 @@ def pause(reason, wids, seen_at=None):
     delivery.notify("Otto factory paused: Claude unavailable",
                     lines=[f"repo: {before.get('slug')}", f"reason: {reason}",
                            "resumes by itself once Claude answers again"],
-                    tags=["factory"], priority="default")
+                    tags=["factory"], priority="default", kind="info")
     return state
 
 
@@ -628,7 +628,7 @@ def resume():
         st["walls_seen_at"] = _now()
         _event(st, "resumed", "re-readied " + (", ".join(f"#{n}" for n in moved) or "nothing"))
     state = _mutate(_fn)
-    delivery.notify("Otto factory resumed", tags=["factory"], priority="default",
+    delivery.notify("Otto factory resumed", tags=["factory"], priority="default", kind="info",
                     lines=[f"repo: {s.get('slug')}",
                            f"re-readied: {', '.join(f'#{n}' for n in moved) or 'none'}"])
     return state

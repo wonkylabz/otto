@@ -40,6 +40,7 @@ _NTFY_PRIORITY = {"min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent
 # A push nobody is blocked on ("complete") is not worth a health signal or a token — only the
 # ones a human is waiting behind get the extra machinery.
 _BLOCKING_KINDS = (None, "approval", "clarify", "terminal", "reaper")
+# Everything outside _BLOCKING_KINDS may be held by quiet hours / the digest (digest.HOLDABLE).
 
 
 def _prune(state, now):
@@ -246,6 +247,16 @@ def notify(title, *, lines=None, detail=None, click=None, tags=None, priority="h
     prio = _NTFY_PRIORITY.get(priority, priority) if isinstance(priority, str) else priority
     if not isinstance(prio, int) or not (1 <= prio <= 5):
         prio = 4
+    import digest
+    try:
+        held = digest.should_hold(kind, prio, digest.local_now(), digest.knobs())
+        if held:
+            digest.hold(privacy.redact(str(title)), kind, wid=wid)
+    except Exception as e:  # noqa: BLE001 - a broken queue must not swallow the push
+        held = False
+        trace("NTFY", f"digest hold failed ({e}) — sending instead")
+    if held:
+        return False
     parts = [str(x) for x in (lines or []) if x]
     if detail and config.NTFY_DETAIL:
         preview = " ".join(str(detail).split())[:max(0, config.NTFY_DETAIL_CHARS)]
