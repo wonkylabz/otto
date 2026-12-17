@@ -103,6 +103,7 @@
 .bcard > .bmore { margin-top: -4px; font-weight: 500; }
 .bcard > .boutlabel { margin-top: 2px; }
 .bcard .bfoot { margin-top: 2px; padding-top: 9px; border-top: 1px solid var(--line); gap: 6px; }
+.bcard .bprops + .bfoot { border-top: 0; }
 .bcard .bfoot .bwhen { font-variant-numeric: tabular-nums; padding-right: 8px; }
 .bcard .bfoot a { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 6px;
   border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-weight: 500;
