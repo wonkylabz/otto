@@ -75,16 +75,20 @@ def _due_mark(now, digest_h):
     return mark if mark <= now else mark - timedelta(days=1)
 
 
-def should_flush(now, k, last_flush_ts, has_items):
-    """Send the held pushes now? Never inside quiet hours. With no digest_hour, the first tick
-    outside the window flushes (that is all quiet hours held). With one, once per day, at or after
-    that hour — deferred past a quiet window it falls inside."""
-    if not has_items or in_quiet(now, k):
+def is_due(now, k, last_flush_ts):
+    """Is a flush slot open? Never inside quiet hours. With no digest_hour, any tick outside the
+    window (that is all quiet hours held). With one, once per day, at or after that hour —
+    deferred past a quiet window it falls inside."""
+    if in_quiet(now, k):
         return False
     digest_h = _hour(k.get("digest_hour"))
     if digest_h is None:
         return True
     return (last_flush_ts or 0) < _due_mark(now, digest_h).timestamp()
+
+
+def should_flush(now, k, last_flush_ts, has_items):
+    return bool(has_items) and is_due(now, k, last_flush_ts)
 
 
 def hold(title, kind, wid=None, now_ts=None):
@@ -129,9 +133,11 @@ def flush(now_ts=None, send=None):
 
     def _take(st):
         items = st.get("items", [])
-        if not should_flush(local_now(now_ts), k, st.get("last_flush"), bool(items)):
+        if not is_due(local_now(now_ts), k, st.get("last_flush")):
             return storage.UNCHANGED
-        claimed["items"] = items
+        # An EMPTY due slot is spent too: else a push held later that day is flushed on the
+        # next tick instead of at the next digest hour.
+        claimed["items"], claimed["last"] = items, st.get("last_flush")
         st["items"], st["last_flush"] = [], now_ts
         return st
     storage.mutate_json(QUEUE, _take, {})
@@ -143,7 +149,9 @@ def flush(now_ts=None, send=None):
         return {"sent": len(items)}
 
     def _restore(st):
+        # The slot was not used: give it back, or a failed push waits a whole day to retry.
         st["items"] = (items + st.get("items", []))[-MAX_ITEMS:]
+        st["last_flush"] = claimed["last"]
         return st
     storage.mutate_json(QUEUE, _restore, {})
     return {"sent": 0, "error": "push failed — kept for the next tick"}

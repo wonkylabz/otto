@@ -1508,6 +1508,7 @@ class DigestPushTests(unittest.TestCase):
     def setUp(self):
         import digest
         NtfyTests.setUp(self)
+        self._local_now = digest.local_now
         self._queue = digest.QUEUE
         digest.QUEUE = os.path.join(tempfile.mkdtemp(prefix="otto-digest-"), "digest-queue.json")
         self._env = {k: os.environ.get(k) for k in ("OTTO_DIGEST_HOUR", "OTTO_QUIET_START_H", "OTTO_QUIET_END_H")}
@@ -1570,6 +1571,27 @@ class DigestPushTests(unittest.TestCase):
         out = digest.flush(send=lambda title, lines: False)
         self.assertEqual(out["sent"], 0)
         self.assertEqual(len(self._queued()), 1)
+
+    def test_an_empty_digest_slot_is_spent(self):
+        import digest
+        import storage
+        from datetime import datetime
+        at = lambda h: datetime(2026, 12, 10, h, 30).timestamp()  # noqa: E731
+        digest.local_now = lambda ts=None: datetime.fromtimestamp(at(12) if ts is None else ts)
+        self.addCleanup(setattr, digest, "local_now", self._local_now)
+        self.assertEqual(digest.flush(now_ts=at(9)), {"sent": 0})          # empty 08:00 slot
+        delivery.notify("Otto finished: late", kind="complete", priority="low", wid="web-7")
+        self.assertEqual(digest.flush(now_ts=at(15)), {"sent": 0})         # waits for tomorrow
+        self.assertEqual(len(self._queued()), 1)
+        self.assertEqual(storage.read_json(digest.QUEUE, {})["last_flush"], at(9))
+
+    def test_a_failed_flush_retries_on_the_next_tick(self):
+        import digest
+        import storage
+        delivery.notify("Otto finished: a", kind="complete", priority="low", wid="web-1")
+        digest.flush(send=lambda title, lines: False)
+        self.assertIsNone(storage.read_json(digest.QUEUE, {}).get("last_flush"))
+        self.assertEqual(digest.flush(), {"sent": 1})
 
     def test_a_broken_queue_sends_instead_of_dropping(self):
         import digest
