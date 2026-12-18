@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-18
+
 ### Fixed
 
 - **More Claude Code plugin capabilities are found.** Otto now also picks up a plugin's slash commands (`commands/*.md`, for example `claude-md-management:revise-claude-md`) and skills kept in a folder the plugin's `plugin.json` names (for example the `ui-ux-pro-max:*` skills). A skill with no `name:` takes its folder's name. New ones start enabled, so switch off any you don't want routed to in Admin. Restart the worker and server to pick it up.
@@ -851,7 +853,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/wonkylabz/otto/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/wonkylabz/otto/compare/v0.17.5...v0.18.0
 [0.17.5]: https://github.com/wonkylabz/otto/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/wonkylabz/otto/compare/v0.17.3...v0.17.4
