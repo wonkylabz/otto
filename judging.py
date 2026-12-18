@@ -788,10 +788,13 @@ _TRANSCRIPT_JUDGES = {
         "empty": "The review capability produced no output.",
         "intro": "You are reading the transcript of a code reviewer that reviewed a pull request. "
                  "Classify the OUTCOME — does the PR need changes before it can merge? Judge the "
-                 "findings, not the writing quality.",
+                 "findings, not the writing quality. Classify the findings the REVIEWER raised, at "
+                 "the severity it gave them: never add a finding of your own, never upgrade a "
+                 "nitpick, and never fail the PR for something the review did not check or run — "
+                 "a gap in the review's coverage is not a defect in the PR.",
         "label": "Review transcript",
         "verdicts": "  PASS — no must-fix or should-fix findings; the PR is clean to merge.\n"
-                    "  FAIL — the review raised must-fix or should-fix findings (correctness, "
+                    "  FAIL — the review itself raised must-fix or should-fix findings (correctness, "
                     "security, blast-radius, robustness, unmet requirement).\n"
                     "  INCONCLUSIVE — the review couldn't assess it (empty diff, blocked, or its "
                     "own verdict was unclear).",

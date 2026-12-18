@@ -4679,7 +4679,9 @@ class ClaudeMdBudgetTests(unittest.TestCase):
     # 97084 -> 97320: the attempt's backend decision is `dispatch.decide`, not inline rules.
     # 97320 -> 97515: the text-size selector only works while every font-size rides its
     # one token, and a bare px is silent — it just stays small.
-    MAX_RULES_BYTES = 97515   # fetched tier — bounded, but looser; it is not always loaded
+    # 97515 -> 97992: a runbook cron's catch-up window, and the review judge classifying only
+    # the reviewer's findings — each one a single field or clause a later edit could quietly drop.
+    MAX_RULES_BYTES = 97992   # fetched tier — bounded, but looser; it is not always loaded
     MAX_RULE_CHARS = 280
     # 60 -> 0 (#56): every over-cap line was split into the two rules it was, or trimmed of
     # the incident narrative its commit message already carries. The cap is now absolute —

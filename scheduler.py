@@ -18,6 +18,7 @@ for the schedule-touching endpoints; `run_now` degrades to the direct path like 
 """
 import os
 import uuid
+from datetime import timedelta
 
 import config
 import runbooks
@@ -42,6 +43,9 @@ _LEGACY_ID_PREFIXES = ("mosaic-",)
 # blind to every schedule created since, which is exactly the set it exists to catch.
 _GC_ID_PREFIXES = (ID_PREFIX, runbooks.ID_PREFIX) + _LEGACY_ID_PREFIXES
 _LEGACY_STORE = os.path.join(config.DATA_DIR, "schedules.json")
+# How late a missed cron fire may still start. Unset, Temporal's default is a YEAR: a month of
+# downtime started each schedule's November fire in December, a stale report run as current.
+CATCHUP_WINDOW = timedelta(seconds=max(10, int(os.environ.get("OTTO_SCHEDULE_CATCHUP_S", "3600"))))
 
 
 def cron_valid(expr):
@@ -148,7 +152,7 @@ def _schedule(rid, rb, paused=False):
             task_queue=tc.TASK_QUEUE,
         ),
         spec=ScheduleSpec(cron_expressions=[rb["cron"]], time_zone_name=local_tz_name()),
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP, catchup_window=CATCHUP_WINDOW),
         state=ScheduleState(paused=paused, note="imported — paused until a human enables it"
                             if paused else None),
     )

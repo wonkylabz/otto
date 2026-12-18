@@ -30,6 +30,9 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **A missed cron fire is dropped instead of run weeks late.** If the machine (or the worker) was down when a runbook was due, Temporal started that old fire on the next boot: a month off left every schedule running its November job in December. Now a fire more than an hour late is skipped; `OTTO_SCHEDULE_CATCHUP_S` changes the window. Takes effect on the next restart, which re-applies it to every existing schedule.
+- **The code-review judge no longer fails a clean review.** It used to second-guess the reviewer, upgrading its nitpicks or failing the PR for tests the review didn't run, which sent a fix round with nothing to fix and parked the PR as inconclusive. It now judges only the findings the reviewer raised.
+- **Audit → Data flags Admin overrides left on a renamed capability.** Re-registering a repo under a new name renames its capabilities, so their risk/enabled/MCP overrides silently stopped applying (a `write` cap ran as `read` and lost Edit). The new `orphaned_cap_override` finding offers **Re-key** when one installed capability is the same cap under its new name, otherwise **Remove override**.
 - **A run card no longer shows a doubled separator above its footer.** The properties row's bottom border and the footer's top border stacked.
 - **The reaper no longer re-alerts a stuck board card it cannot move to Blocked.** When the move fails (no Blocked column, or `gh` failing), a hung card used to get a new Needs-you entry and push on every sweep; now it is surfaced once, retried quietly, and named in a warning log line each sweep instead of disappearing.
 - A chat's **requests run / approvals / session cost** footer now counts every run in that chat, including scheduled, Slack and board runs and runs that finished with no tab open. Before, it counted only runs a browser tab watched finish. Older chats are back-filled once from the audit trail on first start.

@@ -87,6 +87,17 @@ class CronTests(unittest.TestCase):
         self.assertNotIn("cap", bare)          # no cap -> auto-route
         self.assertNotIn("cap_name", bare)
 
+    def test_a_missed_fire_is_dropped_not_run_late(self):
+        """Temporal's default catchup window is a year, so after a month of downtime every cron
+        started its weeks-old fire on boot (2026-12-14: Nov 15's morning briefing ran Dec 14)."""
+        if not scheduler.tc.OK:
+            self.skipTest("temporalio not installed")
+        import datetime
+        rb = {"name": "r", "request": "r", "cron": "0 9 * * *"}
+        win = scheduler._schedule("otto-c", rb).policy.catchup_window
+        self.assertIsNotNone(win, "unset = Temporal's 1-year default")
+        self.assertLessEqual(win, datetime.timedelta(hours=6))
+
     def test_an_imported_cron_is_created_and_updated_PAUSED(self):
         """A snapshot import must never fire a cron (#166): the pause rides the create itself,
         and an existing schedule's update, never a second call a fire can land between."""
