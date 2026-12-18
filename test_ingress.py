@@ -96,7 +96,9 @@ class CronTests(unittest.TestCase):
         rb = {"name": "r", "request": "r", "cron": "0 9 * * *"}
         win = scheduler._schedule("otto-c", rb).policy.catchup_window
         self.assertIsNotNone(win, "unset = Temporal's 1-year default")
-        self.assertLessEqual(win, datetime.timedelta(hours=6))
+        self.assertLessEqual(win, datetime.timedelta(hours=12), "a stale day-old fire still runs")
+        self.assertGreaterEqual(win, datetime.timedelta(hours=2),
+                                "a mid-morning laptop wake would silently drop that morning's job")
 
     def test_an_imported_cron_is_created_and_updated_PAUSED(self):
         """A snapshot import must never fire a cron (#166): the pause rides the create itself,

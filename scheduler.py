@@ -45,7 +45,8 @@ _GC_ID_PREFIXES = (ID_PREFIX, runbooks.ID_PREFIX) + _LEGACY_ID_PREFIXES
 _LEGACY_STORE = os.path.join(config.DATA_DIR, "schedules.json")
 # How late a missed cron fire may still start. Unset, Temporal's default is a YEAR: a month of
 # downtime started each schedule's November fire in December, a stale report run as current.
-CATCHUP_WINDOW = timedelta(seconds=max(10, int(os.environ.get("OTTO_SCHEDULE_CATCHUP_S", "3600"))))
+# Hours, not minutes: a laptop waking mid-morning should still get that morning's briefing.
+CATCHUP_WINDOW = timedelta(seconds=max(10, int(os.environ.get("OTTO_SCHEDULE_CATCHUP_S", "21600"))))
 
 
 def cron_valid(expr):
