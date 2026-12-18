@@ -97,6 +97,8 @@ Legacy `data/schedules.json` migrates under its ORIGINAL id (`scheduler.migrate_
 - **"Run now" starts a workflow directly, not `ScheduleHandle.trigger()`** — a schedule's action args are frozen at creation, so triggering runs the defaults while the operator watches the form they just filled in.
 - Starting directly loses `ScheduleOverlapPolicy.SKIP`, so `scheduler._in_flight` re-enforces no-stacking. An on-demand runbook has no Schedule object and stays editable with Temporal down.
 
+- **A runbook cron bounds its catch-up** (`scheduler.CATCHUP_WINDOW`) — unset, Temporal's default is a year, so every schedule started its weeks-old fire after downtime and ran a stale report as current (`CronTests`).
+
 **Temporal Schedules** are durable and out-of-process; they fire whenever Temporal server + worker are up. Crons use server timezone (`OTTO_SCHEDULE_TZ`).
 
 `data/runbooks.json` is source-of-truth; `scheduler.reconcile()` rebuilds at startup and GCs any schedule whose runbook lost its cron. `scheduler` shadows `list()` — use `[*x]`.

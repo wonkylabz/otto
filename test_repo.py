@@ -2846,6 +2846,56 @@ class DataHealthTests(unittest.TestCase):
             clear.assert_called_once_with("old-plugin:cap", None)
             self.assertNotIn("_apply", json.dumps(self.dh.report()))
 
+    def _overrides(self, caps_over, installed, risks=None):
+        import policy
+        import registry
+        path = os.path.join(self._tmp, "policy.json")
+        with open(path, "w") as f:
+            json.dump({"capabilities": caps_over, "mcps": {}}, f)
+        caps = [mock.Mock() for _ in installed]
+        for c, n in zip(caps, installed):
+            c.name, c.risk = n, (risks or {}).get(n, "read")
+        return path, mock.patch.object(policy, "_PATH", path), \
+            mock.patch.object(registry, "load", return_value=caps)
+
+    def test_a_renamed_project_orphans_its_override_and_the_fix_rekeys_it(self):
+        """2026-12-18: `aws-cost-report:*` overrides survived the project's re-registration as
+        `aws-costs-report:*`, so a `risk: write` cap ran read-only and lost Edit every week."""
+        path, a, b = self._overrides(
+            {"aws-cost-report:aws-cost-report": {"risk": "write", "enabled": True},
+             "code-reviewer": {"risk": "read"}},
+            ("aws-costs-report:aws-cost-report", "code-reviewer"))
+        with a, b:
+            got = self.dh._policy()
+            self.assertEqual([(f["check"], f["subject"], f["fix"]) for f in got],
+                             [("orphaned_cap_override", "aws-cost-report:aws-cost-report", "Re-key")])
+            self.assertTrue(self.dh.fix(got[0]["key"]))
+            with open(path) as f:
+                caps = json.load(f)["capabilities"]
+            self.assertEqual(caps["aws-costs-report:aws-cost-report"]["risk"], "write")
+            self.assertNotIn("aws-cost-report:aws-cost-report", caps)
+            self.assertEqual(self.dh._policy(), [])
+
+    def test_an_override_with_no_unique_successor_is_only_removable(self):
+        """Two caps sharing the bare name, or one already holding its own override, is a guess."""
+        _, a, b = self._overrides({"old:cap": {"risk": "write"}, "x:cap": {"risk": "read"}},
+                                  ("x:cap", "y:cap", "z:cap"))
+        with a, b:
+            self.assertEqual([(f["subject"], f["fix"]) for f in self.dh._policy()],
+                             [("old:cap", "Remove override")])
+
+    def test_a_bare_name_is_a_different_cap_never_a_rekey(self):
+        """A removed user agent `incident` and the plugin's `oncall-toolkit:incident` are two caps."""
+        _, a, b = self._overrides({"incident": {"risk": "write"}}, ("oncall-toolkit:incident",))
+        with a, b:
+            self.assertEqual([f["fix"] for f in self.dh._policy()], ["Remove override"])
+
+    def test_a_rekey_that_would_ungate_a_write_cap_is_never_offered(self):
+        _, a, b = self._overrides({"old:deploy": {"risk": "read"}}, ("new:deploy",),
+                                  {"new:deploy": "write"})
+        with a, b:
+            self.assertEqual([f["fix"] for f in self.dh._policy()], ["Remove override"])
+
     def test_detaching_a_sprawling_chat_resolves_it(self):
         """A job's old shared thread holds one PR per run; detached, none of them can spread."""
         issues = " ".join(f"https://github.com/acme/api/issues/{n}" for n in range(12))

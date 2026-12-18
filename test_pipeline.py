@@ -836,6 +836,38 @@ class QaUnobservableCriterionTests(unittest.TestCase):
         self.assertNotIn("not QA's to prove", self.prompts[0])
 
 
+class ReviewJudgeCoverageTests(unittest.TestCase):
+    """The review judge classifies the REVIEWER's findings, never its own. On a clean review
+    ending "Approve / PASS" it FAILed 7/10 single samples, upgrading nitpicks or faulting what
+    the review "did not run"; the fix round had nothing to commit and the PR dead-ended
+    (web-8f0cd6cc-d1). 0/10 after; the must-fix control held 10/10 (regress:
+    `review-coverage-is-not-a-finding`, `review-must-fix-stays-fail`)."""
+
+    def setUp(self):
+        self._complete = gateway.complete
+        self.prompts = []
+        gateway.complete = lambda task, prompt: (self.prompts.append(prompt), "PASS")[1]
+        self.addCleanup(setattr, gateway, "complete", self._complete)
+
+    def test_the_review_judge_classifies_only_what_the_reviewer_raised(self):
+        judging.judge_review("a request", "I did not run the tests.\n\nApprove\n\nPASS")
+        p = self.prompts[0]
+        self.assertIn("never add a finding of your own, never upgrade a nitpick", p)
+        self.assertIn("a gap in the review's coverage is not a defect in the PR", p)
+        self.assertIn("the review itself raised must-fix", p)
+
+    def test_repo_conventions_stay_enforceable_under_the_no_new_findings_rule(self):
+        with unittest.mock.patch.object(judging.conventions, "judge_block", return_value="RULES: no sleeps"):
+            judging.judge_review("a request", "Approve\n\nPASS", project="/repo")
+        judging.judge_review("a request", "Approve\n\nPASS")
+        self.assertIn(judging._REVIEW_CONVENTIONS, self.prompts[0])
+        self.assertNotIn(judging._REVIEW_CONVENTIONS, self.prompts[1])
+
+    def test_the_qa_judge_keeps_its_own_rules(self):
+        judging.judge_qa("a request", "make test: 3 passed\n\nPASS")
+        self.assertNotIn("never upgrade a nitpick", self.prompts[0])
+
+
 class JudgeConfirmationTests(unittest.TestCase):
     """`claude -p` exposes no temperature/top-p/seed (65 flags, none for sampling), so a judge on
     the Claude backend is sampled and cannot be pinned the way the OpenAI-compatible path already

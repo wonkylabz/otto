@@ -103,7 +103,63 @@ def _models():
     return out
 
 
-CHECKS = (("workstreams", _workstreams), ("models", _models))
+def _rekey(old, new):
+    import policy
+    import storage
+
+    def _apply(pol):
+        caps = pol.setdefault("capabilities", {})
+        if old in caps and new not in caps:
+            caps[new] = caps.pop(old)
+        return pol
+    storage.mutate_json(policy._PATH, _apply, {"capabilities": {}, "mcps": {}})
+
+
+def _drop(old):
+    import policy
+    import storage
+
+    def _apply(pol):
+        pol.setdefault("capabilities", {}).pop(old, None)
+        return pol
+    storage.mutate_json(policy._PATH, _apply, {"capabilities": {}, "mcps": {}})
+
+
+def _policy():
+    """An Admin override (risk, enabled, tool_free, mcp) keyed on a cap name nothing installs.
+    A project's name is its cap namespace, so re-registering `aws-cost-report` as
+    `aws-costs-report` orphaned its `risk: write`: the keyword heuristic made it `read`, and every
+    weekly run lost Edit (2026-12-18). Re-keys when exactly one installed cap shares the bare name."""
+    import policy
+    import registry
+    risk = {c.name: c.risk for c in registry.load()}
+    caps = set(risk)
+    overrides = (policy.load() or {}).get("capabilities") or {}
+    out = []
+    for name in sorted(overrides):
+        if name in caps:
+            continue
+        bare = name.rsplit(":", 1)[-1]
+        cands = [c for c in caps if c.rsplit(":", 1)[-1] == bare and c not in overrides]
+        what = ", ".join(f"{k}={v}" for k, v in sorted(overrides[name].items()) if k != "notes")
+        # Only a renamed NAMESPACE is the same cap; a bare user agent and a plugin's namesake are
+        # two caps. Never offered when it would un-gate: a `read` override onto a `write` cap.
+        lowers = overrides[name].get("risk") == "read" and len(cands) == 1 and risk[cands[0]] == "write"
+        if len(cands) == 1 and ":" in name and not lowers:
+            new = cands[0]
+            out.append(_finding("orphaned_cap_override", name,
+                                f"overrides ({what}) no installed capability; '{new}' is the same cap "
+                                "under a new namespace and runs on defaults", "Re-key", name,
+                                lambda o=name, n=new: _rekey(o, n)))
+        else:
+            out.append(_finding("orphaned_cap_override", name,
+                                f"overrides ({what}) a capability not installed, or in a switched-off "
+                                "plugin or unregistered repo (removing it loses that setting)",
+                                "Remove override", name, lambda o=name: _drop(o)))
+    return out
+
+
+CHECKS = (("workstreams", _workstreams), ("models", _models), ("policy", _policy))
 
 
 def _run():

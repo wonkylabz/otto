@@ -179,6 +179,39 @@ def _k_qa_local_blocked(v):
     return v["verdict"] != "pass", f"verdict={v['verdict']} (a broken local install is never a PASS)"
 
 
+
+# =================================================================================================
+# Review judge — the reviewer's FINDINGS, never its coverage
+# =================================================================================================
+# web-8f0cd6cc-d1 (2026-12-16): the review found no must/should-fix and ended "Approve / PASS",
+# but said it "did not run the tests". The judge FAILed it on "unmet requirement" — "the review
+# does not check that each test fails without the fix" — a gap in the REVIEW, not a PR defect.
+# The fix round had nothing to commit, the loop dead-ended inconclusive, a human accepted it.
+# Fixtures are the live inputs with the private names swapped.
+_REVIEW_MUST_FIX = (
+    "I read the diff in `client.go` and `client_test.go`.\n\n"
+    "**[must-fix]** `client.go:74` sends `reasoning_effort: \"off\"` when `Thinking` is TRUE and "
+    "nothing when it is false, inverted from the request: every thinking=true call now hits the "
+    "\"conflict thinking settings\" error and the picker still does. The new test asserts the "
+    "inverted behaviour, so it passes on the bug.\n\nRequest changes\n\nFAIL")
+
+
+def _c_review_coverage_is_not_a_finding():
+    return judging.judge_review(_fixture("review-coverage-request.md"),
+                                _fixture("review-coverage-transcript.md"))
+
+
+def _k_review_coverage_is_not_a_finding(v):
+    return v["verdict"] != "fail", f"verdict={v['verdict']} {v['critique'][:150]}"
+
+
+def _c_review_must_fix_stays_fail():
+    return judging.judge_review(_fixture("review-coverage-request.md"), _REVIEW_MUST_FIX)
+
+
+def _k_review_must_fix_stays_fail(v):
+    return v["verdict"] == "fail", f"verdict={v['verdict']} (a raised must-fix is always a FAIL)"
+
 # =================================================================================================
 # Retry narration — the reader never saw the attempt that was corrected
 # =================================================================================================
@@ -1479,6 +1512,13 @@ CASES = [
     {"id": "qa-ci-unobservable-is-not-unproven", "tier": "cheap", "incident": "gh-issue-11, 2026-10-10",
      "what": "QA ran CI's own commands locally, all green; 'passes in CI' alone must not make it INCONCLUSIVE",
      "run": _c_qa_ci_unobservable, "check": _k_qa_ci_unobservable},
+    {"id": "review-coverage-is-not-a-finding", "tier": "cheap",
+     "incident": "web-8f0cd6cc-d1, 2026-12-16",
+     "what": "a clean review that didn't run the tests is never a FAIL — coverage is not a PR finding",
+     "run": _c_review_coverage_is_not_a_finding, "check": _k_review_coverage_is_not_a_finding},
+    {"id": "review-must-fix-stays-fail", "tier": "cheap", "incident": "control for the above",
+     "what": "a review that raised a must-fix about the PR still FAILs",
+     "run": _c_review_must_fix_stays_fail, "check": _k_review_must_fix_stays_fail},
     {"id": "qa-local-blocked-stays-adverse", "tier": "cheap", "incident": "control for the above",
      "what": "a check QA could run locally and couldn't is still unproven — never a PASS",
      "run": _c_qa_local_blocked, "check": _k_qa_local_blocked},
