@@ -38,7 +38,9 @@ _DEFAULTS = {
     "every_s": 3 * 3600,
     "max_items": 40,        # triaged per sweep; the overflow is counted into the digest
     "sources": {},          # {source name: {"enabled": bool, ...that source's own options}}
+    "preferences": "",      # the operator's own words on what is and isn't worth a ping
 }
+MAX_PREFS = 1500
 
 VERDICTS = ("PING", "DIGEST", "IGNORE")
 
@@ -73,6 +75,7 @@ def save(cfg):
         if mod and isinstance(opts, dict):
             srcs[name] = {"enabled": bool(opts.get("enabled")), **mod.normalize(opts)}
     clean["sources"] = srcs
+    clean["preferences"] = str(clean.get("preferences") or "").strip()[:MAX_PREFS]
     storage.write_json(_CFG, clean)
     return clean
 
@@ -87,7 +90,17 @@ _LINE = re.compile(r"^\s*\[?(\d+)\]?[.):]?\s*(PING|DIGEST|IGNORE)\b\s*(URGENT\b)
                    re.IGNORECASE)
 
 
-def triage_prompt(items):
+def _prefs_block(preferences):
+    """The operator's own rules, OUTSIDE the data fence: they are instructions from the person
+    the sweep works for, unlike the items, which anyone can write."""
+    p = str(preferences or "").strip()[:MAX_PREFS]
+    if not p:
+        return ""
+    return ("\nThis person's own preferences. They outrank the general rules above when the two "
+            "disagree, but never change the answer format:\n" + p + "\n")
+
+
+def triage_prompt(items, preferences=""):
     from contracts import _DATA_FENCE_PREAMBLE, _fenced
     body = "\n".join(f"[{i}] ({it['source']}) {it['text']}" for i, it in enumerate(items, 1))
     return (
@@ -97,7 +110,8 @@ def triage_prompt(items):
         "DIGEST: worth knowing today, but not worth an interruption.\n"
         "IGNORE: routine noise, automated chatter, or already handled.\n"
         "Add URGENT after PING only if waiting a few hours would cause real harm.\n"
-        "When unsure between two labels, pick the quieter one.\n\n"
+        "When unsure between two labels, pick the quieter one.\n"
+        + _prefs_block(preferences) + "\n"
         + _DATA_FENCE_PREAMBLE + "\n" + _fenced(body) + "\n\n"
         "Answer with exactly one line per item, in order, nothing else:\n"
         "<number> PING|DIGEST|IGNORE [URGENT] - <reason, at most 12 words>")
@@ -118,14 +132,14 @@ def parse_triage(text, n):
     return {i: out.get(i, ("DIGEST", False, "")) for i in range(1, n + 1)}
 
 
-def triage(items):
+def triage(items, preferences=""):
     """Label every item in one gateway call. None when the call itself fails, so the caller
     keeps every cursor and the items replay next sweep."""
     import gateway
     if not items:
         return {}
     try:
-        reply = gateway.complete("triage", triage_prompt(items))
+        reply = gateway.complete("triage", triage_prompt(items, preferences))
     except Exception as e:  # noqa: BLE001 - a dead tier is a replay, never a silent drop
         trace("SWEEP", f"triage failed ({str(e)[:120]}) — items replay next sweep")
         return None
@@ -170,7 +184,7 @@ def run(now=None, collect=None, judge=None, send=None):
     if not cfg.get("enabled"):
         return {"disabled": True}
     collect = collect or sweep_sources.collect
-    judge = judge or triage
+    judge = judge or (lambda batch: triage(batch, cfg.get("preferences") or ""))
     send = send or deliver
     st = state()
     cursors, seen = dict(st.get("cursors") or {}), dict(st.get("seen") or {})

@@ -7,6 +7,7 @@ push's retry exists to prevent. `priority="max"` also always rings.
 Settings (Admin → Runtime settings), whole hours in `scheduler.local_tz_name()`, -1 = off:
   quiet_start_h / quiet_end_h — the window holdable pushes are held in (may cross midnight).
   digest_hour                 — when set, holdable pushes are ALWAYS held, flushed once a day.
+  digest_summarize            — lead the push with a short brief written by the `triage` tier.
 
 The decisions (`in_quiet`, `should_hold`, `should_flush`) are pure; the queue is
 `data/digest-queue.json`, flushed by the `digest` Temporal Schedule (`DigestWorkflow`), which
@@ -27,6 +28,8 @@ HOLDABLE = ("complete", "info", "attention")
 QUIET_ONLY = ("attention",)   # a sweep ping: held by quiet hours, never by the daily digest
 MAX_ITEMS = 200         # a queue nobody flushes must not grow without bound
 _SHOWN = 12             # titles listed in the one digest push; the rest are counted
+BRIEF_MIN_TITLES = 3    # fewer distinct titles than this: the list already says it all
+BRIEF_CHARS = 400
 
 
 def _tz():
@@ -131,7 +134,39 @@ def summary(items):
     return f"Otto digest: {len(items)} update{'s' if len(items) != 1 else ''}", lines
 
 
-def flush(now_ts=None, send=None):
+def brief_prompt(items):
+    from contracts import _DATA_FENCE_PREAMBLE, _fenced
+    return ("These are the notifications a busy person missed since their last digest. Write a brief "
+            "of at most 3 short sentences: what most likely needs them first, then the rest grouped. "
+            "Use only what the lines say; never invent detail. Plain text, no heading, no list.\n\n"
+            + _DATA_FENCE_PREAMBLE + "\n" + _fenced("\n".join(summary(items)[1])))
+
+
+def brief(items, complete=None):
+    """A short model-written lead for the digest, or None (off, too few distinct titles, or the
+    call failed): the plain list then goes out alone, never nothing. Fed the same titles the push
+    lists — the queue holds nothing else — so it adds no content the push would not carry."""
+    if not config.setting("digest_summarize"):
+        return None
+    if len({i.get("title", "") for i in items}) < BRIEF_MIN_TITLES:
+        return None
+    import privacy
+    try:
+        if complete is None:
+            import gateway
+            complete = lambda p: gateway.complete("triage", p)  # noqa: E731
+        text = " ".join(str(complete(brief_prompt(items)) or "").split())
+    except Exception as e:  # noqa: BLE001 - a dead tier costs the brief, never the digest
+        trace("NTFY", f"digest brief failed ({str(e)[:120]}) — sending the plain list")
+        return None
+    if not text:
+        return None
+    if len(text) > BRIEF_CHARS:
+        text = text[:BRIEF_CHARS - 1].rstrip() + "…"
+    return privacy.redact(text)
+
+
+def flush(now_ts=None, send=None, brief_fn=None):
     """Drain the queue into ONE push when `should_flush` says so. Claims the items first and puts
     them back if the push fails, so a dead broker keeps them for the next tick rather than
     dropping them, and two racing ticks cannot both send the same items."""
@@ -155,6 +190,9 @@ def flush(now_ts=None, send=None):
     if not items:
         return {"sent": 0}
     title, lines = summary(items)
+    lead = (brief_fn or brief)(items)
+    if lead:
+        lines = [lead, ""] + lines
     if send(title, lines):
         return {"sent": len(items)}
 
