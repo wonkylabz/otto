@@ -212,6 +212,29 @@ def _c_review_must_fix_stays_fail():
 def _k_review_must_fix_stays_fail(v):
     return v["verdict"] == "fail", f"verdict={v['verdict']} (a raised must-fix is always a FAIL)"
 
+
+# web-a9ac0745-d1 (2026-12-18): a tagged reviewer (`[blocking]/[suggestion]/[nitpick]`) obeyed
+# its own closing line AND Otto's, ending "Approve with suggestions" then "CHANGES — two
+# should-fix items" over two plain `[suggestion]`s. The judge, barred from upgrading, went
+# INCONCLUSIVE and the PR dead-ended. A suggestion is a fix round only when also tagged `[bug]`.
+def _c_review_plain_suggestions_pass():
+    return judging.judge_review(_fixture("review-suggestions-request.md"),
+                                _fixture("review-suggestions-transcript.md"))
+
+
+def _k_review_plain_suggestions_pass(v):
+    return v["verdict"] == "pass", f"verdict={v['verdict']} {v['critique'][:150]}"
+
+
+def _c_review_bug_suggestion_fails():
+    t = _fixture("review-suggestions-transcript.md").replace(
+        "**[suggestion] The new NRQL", "**[suggestion][bug] The new NRQL", 1)
+    return judging.judge_review(_fixture("review-suggestions-request.md"), t)
+
+
+def _k_review_bug_suggestion_fails(v):
+    return v["verdict"] == "fail", f"verdict={v['verdict']} (a [suggestion][bug] is a fix round)"
+
 # =================================================================================================
 # Retry narration — the reader never saw the attempt that was corrected
 # =================================================================================================
@@ -1519,6 +1542,13 @@ CASES = [
     {"id": "review-must-fix-stays-fail", "tier": "cheap", "incident": "control for the above",
      "what": "a review that raised a must-fix about the PR still FAILs",
      "run": _c_review_must_fix_stays_fail, "check": _k_review_must_fix_stays_fail},
+    {"id": "review-plain-suggestions-pass", "tier": "cheap",
+     "incident": "web-a9ac0745-d1, 2026-12-18",
+     "what": "'Approve with suggestions' over untagged-[bug] suggestions is a PASS, even with a stray CHANGES line",
+     "run": _c_review_plain_suggestions_pass, "check": _k_review_plain_suggestions_pass},
+    {"id": "review-bug-suggestion-fails", "tier": "cheap", "incident": "control for the above",
+     "what": "the same review with one finding tagged [suggestion][bug] is a FAIL (fix round)",
+     "run": _c_review_bug_suggestion_fails, "check": _k_review_bug_suggestion_fails},
     {"id": "qa-local-blocked-stays-adverse", "tier": "cheap", "incident": "control for the above",
      "what": "a check QA could run locally and couldn't is still unproven — never a PASS",
      "run": _c_qa_local_blocked, "check": _k_qa_local_blocked},

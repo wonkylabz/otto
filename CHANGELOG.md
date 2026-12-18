@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A review that ends "Approve with suggestions" no longer stalls the PR.** With your own review skill as the review capability, Otto also asked for a PASS/CHANGES line. The reviewer wrote both, and the two lines could disagree. The review loop now reads your skill's own closing line. Plain `[suggestion]`s pass. A finding tagged `[bug]` (for example `[suggestion][bug]`) or `[blocking]` sends a fix round. Restart the worker to pick it up.
+
 ## [0.18.1] - 2026-12-18
 
 ### Fixed
