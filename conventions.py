@@ -44,7 +44,9 @@ _MARKERS = ("never ", "always ", "must ", "must not", "do not ", "don't ")
 # fingerprint still matches would serve that truncation forever — bump to force re-derivation.
 # v2 entries were extracted before `_distill` excluded operator instructions, so they still
 # carry rules no judge can check — bump again.
-_CACHE_V = 3
+# v3 entries were distilled from rules files whose `paths:` frontmatter had not been stripped, and
+# an unchanged file keeps its fingerprint, so only a bump makes them re-derive.
+_CACHE_V = 4
 _FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n.*?^---[ \t]*$\r?\n?", re.S | re.M)
 
 

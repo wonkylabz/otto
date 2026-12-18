@@ -6,6 +6,7 @@ paths:
   - "chats.py"
   - "audit.py"
   - "test_repo.py"
+  - "repo_checks.py"
 ---
 # Repo work — workspaces, PRs, review/QA, terminal state
 

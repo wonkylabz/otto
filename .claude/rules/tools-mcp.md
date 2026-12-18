@@ -5,6 +5,7 @@ paths:
   - "claude_cli.py"
   - "file_safety.py"
   - "slack_mcp.py"
+  - "config.py"
 ---
 # Tool grants, MCP, file safety, sandbox
 

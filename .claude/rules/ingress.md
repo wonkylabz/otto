@@ -19,6 +19,7 @@ paths:
   - "integrations/**"
   - "test_ingress.py"
   - "test_attachments.py"
+  - "wf_frontman.py"
 ---
 # Ingress — Slack, GitHub board, schedules, webhooks
 

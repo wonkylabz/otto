@@ -6,6 +6,7 @@ paths:
   - "error_classifier.py"
   - "codex_cli.py"
   - "test_gateway.py"
+  - "web/index.html"
 ---
 # Model gateway, backends, walls
 
