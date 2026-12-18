@@ -309,7 +309,7 @@ def plugin_skills():
             fm = _frontmatter(path)
             name = fm.get("name") or os.path.basename(os.path.dirname(path))
             yield f"{plugin}:{name}", fm.get("description", ""), plugin, path
-        for path in _plugin_files(base, "commands", "commands", "**/*.md"):
+        for path in _plugin_files(base, "commands", "commands", "*.md"):
             fm = _frontmatter(path)
             name = os.path.splitext(os.path.basename(path))[0]
             yield f"{plugin}:{name}", fm.get("description", ""), plugin, path

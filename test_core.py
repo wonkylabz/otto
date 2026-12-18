@@ -1758,6 +1758,14 @@ class PluginSkillTests(unittest.TestCase):
         cap = next(c for c in registry.load() if c.name == "myplugin:revise")
         self.assertEqual(engine._invocation(cap, "go"), "/myplugin:revise go")
 
+    def test_a_nested_command_is_not_guessed_at(self):
+        # Its invoked spelling was never measured; a wrong guess is `Unknown command` x the ladder.
+        path = self._manifest()
+        self._write(os.path.join(self._inst(path), "commands", "sub", "deep.md"),
+                    "---\ndescription: nested\n---\nbody")
+        registry.PLUGINS_FILE = path
+        self.assertFalse(any(n.endswith("deep") for n, _, _, _ in registry.plugin_skills()))
+
     def test_a_plugin_cap_is_badged_claude_not_user(self):
         # Plugin caps carry source "builtin" too, so the plugin branch must come first.
         import test_support
