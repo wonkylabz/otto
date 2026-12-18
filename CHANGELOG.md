@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-18
+
 ### Added
 
 - **Tell the attention sweep what matters to you, and get a digest brief.** Events → Attention sweep → configure has a "What's worth a ping" box: write it in your own words (for example "never ping me about dependency bumps") and the sweep's judge follows it on every sweep. Admin → Runtime settings → Notifications → **Digest brief** leads the digest push with a few sentences on what most likely needs you first, written by the Triage model from the same lines the push lists. It is skipped when the list is short, and if the model call fails the plain list goes out alone. Off by default; restart the worker and server to pick it up.
@@ -26,10 +28,14 @@ changelog that restates it is a second copy of `git log`.
 
 ### Changed
 
+- Board cards are restructured: name, status and risk badge on one header line; alerts (needs a look, unverified, in-place edit) as chips; tickets, workstream, run, model and repo as labelled fields; an inset result panel; and a ruled footer with Debug/Chat/Temporal as buttons. Tag corners are square with a mild tinted background, and delegation/stage colours are kept.
+- Board: **Terminate** moved from its own row into the card footer, beside Debug.
 - **Audit tab tidied.** The runs-per-day chart is full width, splits each day into routine runs and runs needing attention, and labels counts and gridlines. The separate Pipeline timings and Claude fallback rate sections are gone; their numbers live in the Stages and Tier calls tabs (Tier calls gains a Spend column). "What changed" is gone too: each cause shows its change against the previous window on its own row. Tiles say "no earlier data" instead of "▲ from 0" when the previous window is empty, and empty breakdown tabs are hidden.
 
 ### Fixed
 
+- **Model benchmark: one network blip no longer sinks a local model's score.** A single timeout marked the model down for 2 minutes, and every case after it failed instantly as if the model had answered wrong. Each case now gets a fresh shot, a case the model couldn't be reached on is retried once, and if it still can't be reached it is shown as "not scored" and left out of the pass rate and the comparison instead of counted as a fail.
+- Chats list: titles now render inline markdown and Slack formatting (`:emoji:`, `<url|label>`) instead of showing it raw.
 - **A missed cron fire is dropped instead of run weeks late.** If the machine (or the worker) was down when a runbook was due, Temporal started that old fire on the next boot: a month off left every schedule running its November job in December. Now a fire more than six hours late is skipped, so a laptop waking mid-morning still gets that morning's run; `OTTO_SCHEDULE_CATCHUP_S` changes the window. Takes effect on the next restart, which re-applies it to every existing schedule.
 - **The code-review judge no longer fails a clean review.** It used to second-guess the reviewer, upgrading its nitpicks or failing the PR for tests the review didn't run, which sent a fix round with nothing to fix and parked the PR as inconclusive. It now judges only the findings the reviewer raised.
 - **Audit → Data flags Admin overrides left on a renamed capability.** Re-registering a repo under a new name renames its capabilities, so their risk/enabled/MCP overrides silently stopped applying (a `write` cap ran as `read` and lost Edit). The new `orphaned_cap_override` finding offers **Re-key** when one installed capability is the same cap under its new name, otherwise **Remove override**.
@@ -38,18 +44,10 @@ changelog that restates it is a second copy of `git log`.
 - A chat's **requests run / approvals / session cost** footer now counts every run in that chat, including scheduled, Slack and board runs and runs that finished with no tab open. Before, it counted only runs a browser tab watched finish. Older chats are back-filled once from the audit trail on first start.
 - **A local model's shell can no longer modify Otto's protected files.** Its Bash could still delete `data/ESTOP` (releasing the global pause), append an MCP server to `~/.claude.json`, or edit a registered repo's live checkout in place; those paths are now read-only inside the shell. Creating `data/ESTOP` from a run is still possible, as that only pauses Otto.
 
-### Changed
-
-- Board cards are restructured: name, status and risk badge on one header line; alerts (needs a look, unverified, in-place edit) as chips; tickets, workstream, run, model and repo as labelled fields; an inset result panel; and a ruled footer with Debug/Chat/Temporal as buttons. Tag corners are square with a mild tinted background, and delegation/stage colours are kept.
-- Board: **Terminate** moved from its own row into the card footer, beside Debug.
-
 ## [0.17.5] - 2026-12-15
 
 ### Fixed
 
-- **Model benchmark: one network blip no longer sinks a local model's score.** A single timeout marked the model down for 2 minutes, and every case after it failed instantly as if the model had answered wrong. Each case now gets a fresh shot, a case the model couldn't be reached on is retried once, and if it still can't be reached it is shown as "not scored" and left out of the pass rate and the comparison instead of counted as a fail.
-
-- Chats list: titles now render inline markdown and Slack formatting (`:emoji:`, `<url|label>`) instead of showing it raw.
 - Admin: the warning badge no longer lights up beside a green model pill with no reason shown. An open Admin panel now reloads when a model starts or stops failing.
 
 ## [0.17.4] - 2026-11-23
@@ -844,7 +842,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.17.5...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/wonkylabz/otto/compare/v0.17.5...v0.18.0
 [0.17.5]: https://github.com/wonkylabz/otto/compare/v0.17.4...v0.17.5
 [0.17.4]: https://github.com/wonkylabz/otto/compare/v0.17.3...v0.17.4
 [0.17.3]: https://github.com/wonkylabz/otto/compare/v0.17.2...v0.17.3
