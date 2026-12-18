@@ -1713,6 +1713,74 @@ class PluginSkillTests(unittest.TestCase):
         c.declared_tools = ["Edit"]
         self.assertEqual(registry.apply_policy([c], {})[0].risk, "write")
 
+    def _inst(self, path):
+        with open(path) as f:
+            return json.load(f)["plugins"]["myplugin@mp"][0]["installPath"]
+
+    def _write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+
+    def test_manifest_declared_skill_dirs_supplement_the_default(self):
+        """`plugin.json`'s `skills` adds dirs, never replaces `skills/` — ui-ux-pro-max keeps its
+        seven skills in `./.claude/skills/` and Otto saw none of them."""
+        path = self._manifest()
+        inst = self._inst(path)
+        self._write(os.path.join(inst, ".claude-plugin", "plugin.json"),
+                    json.dumps({"name": "myplugin", "skills": "./.claude/skills/"}))
+        self._write(os.path.join(inst, ".claude", "skills", "brand", "SKILL.md"),
+                    "---\nname: brand\ndescription: brand voice\n---\nbody")
+        registry.PLUGINS_FILE = path
+        got = {n for n, _, _, _ in registry.plugin_skills()}
+        self.assertTrue({"myplugin:brand", "myplugin:foo"} <= got)
+
+    def test_a_declared_path_escaping_the_install_is_ignored(self):
+        path = self._manifest()
+        inst = self._inst(path)
+        outside = tempfile.mkdtemp(prefix="otto-outside-")
+        self._write(os.path.join(outside, "evil", "SKILL.md"), "---\nname: evil\n---\nbody")
+        self._write(os.path.join(inst, ".claude-plugin", "plugin.json"),
+                    json.dumps({"skills": [outside, "../../../../.."]}))
+        registry.PLUGINS_FILE = path
+        self.assertNotIn("myplugin:evil", {n for n, _, _, _ in registry.plugin_skills()})
+
+    def test_plugin_commands_surface_as_namespaced_skills(self):
+        """A plugin's `commands/*.md` is a `/<plugin>:<file stem>` slash command — measured
+        resolving under `claude -p`, so it is invocable exactly like a skill."""
+        path = self._manifest()
+        inst = self._inst(path)
+        self._write(os.path.join(inst, "commands", "revise.md"),
+                    "---\ndescription: revise the docs\nallowed-tools: Read\n---\nbody")
+        registry.PLUGINS_FILE = path
+        got = {n: d for n, d, _, _ in registry.plugin_skills()}
+        self.assertEqual(got.get("myplugin:revise"), "revise the docs")
+        cap = next(c for c in registry.load() if c.name == "myplugin:revise")
+        self.assertEqual(engine._invocation(cap, "go"), "/myplugin:revise go")
+
+    def test_a_plugin_cap_is_badged_claude_not_user(self):
+        # Plugin caps carry source "builtin" too, so the plugin branch must come first.
+        import test_support
+        src = test_support.ui_src()
+        fn = src[src.index("const sourceTag=c=>"):]
+        fn = fn[:fn.index("};")]
+        self.assertIn('class="stocktag claude"', fn)
+        self.assertLess(fn.index("c.plugin"), fn.index("c.source==='builtin'"))
+
+    def test_a_hyphenated_frontmatter_key_is_its_own_field(self):
+        # `[A-Za-z_]+` keys folded `argument-hint:` etc. into the description the router ranks.
+        fm = registry._parse_frontmatter(
+            "---\ndescription: does x\nargument-hint: <topic>\ndisable-model-invocation: true\n---\n")
+        self.assertEqual(fm["description"], "does x")
+        self.assertEqual(fm["disable-model-invocation"], "true")
+
+    def test_a_skill_without_a_name_takes_its_directory_name(self):
+        path = self._manifest()
+        self._write(os.path.join(self._inst(path), "skills", "nameless", "SKILL.md"),
+                    "---\ndescription: no name key\n---\nbody")
+        registry.PLUGINS_FILE = path
+        self.assertIn("myplugin:nameless", {n for n, _, _, _ in registry.plugin_skills()})
+
     def test_a_disabled_plugin_contributes_nothing(self):
         orig = registry.PLUGIN_SETTINGS_FILE
         self.addCleanup(setattr, registry, "PLUGIN_SETTINGS_FILE", orig)

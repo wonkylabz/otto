@@ -1102,10 +1102,12 @@ function renderAdmin(data, models, el, settings){
   };
   // Small badge marking where a cap comes from: bundled with Otto, tied to one repo
   // (source="project", carries cap.cwd), or discovered from the user's own ~/.claude
-  // (source="builtin" — works across every repo, not scoped to any one of them).
+  // (source="builtin" — works across every repo, not scoped to any one of them), or a Claude
+  // Code plugin (also "builtin", but `plugin` set).
   const sourceTag=c=>{
     if(c.source==='stock') return '<span class="stocktag" title="ships bundled with Otto, works without your own ~/.claude">stock</span>';
     if(c.source==='project') return '<span class="stocktag repo" title="belongs to a specific project repo">repo</span>';
+    if(c.plugin) return `<span class="stocktag claude" title="from the Claude Code plugin ${esc(c.plugin)}">claude</span>`;
     if(c.source==='builtin') return '<span class="stocktag user" title="discovered from your own ~/.claude, not tied to any one repo">user</span>';
     return '';
   };
