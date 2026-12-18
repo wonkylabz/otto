@@ -4914,6 +4914,8 @@ class ClaudeMdBudgetTests(unittest.TestCase):
         self.assertEqual(conventions.strip_frontmatter("# R\n---\nx\n---\n"), "# R\n---\nx\n---\n")
         hr = "---\n\n# Title\n- **Never X**\n---\n- **Always Y**\n"
         self.assertEqual(conventions.strip_frontmatter(hr), hr)   # a leading rule, not YAML
+        crlf = "---\r\npaths:\r\n  - \"a.py\"\r\n---\r\n# R\r\n"
+        self.assertEqual(conventions.strip_frontmatter(crlf), "# R\r\n")   # autocrlf checkout
 
 
 
