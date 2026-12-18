@@ -132,7 +132,8 @@ def _policy():
     weekly run lost Edit (2026-12-18). Re-keys when exactly one installed cap shares the bare name."""
     import policy
     import registry
-    caps = {c.name for c in registry.load()}
+    risk = {c.name: c.risk for c in registry.load()}
+    caps = set(risk)
     overrides = (policy.load() or {}).get("capabilities") or {}
     out = []
     for name in sorted(overrides):
@@ -141,7 +142,10 @@ def _policy():
         bare = name.rsplit(":", 1)[-1]
         cands = [c for c in caps if c.rsplit(":", 1)[-1] == bare and c not in overrides]
         what = ", ".join(f"{k}={v}" for k, v in sorted(overrides[name].items()) if k != "notes")
-        if len(cands) == 1:
+        # Only a renamed NAMESPACE is the same cap; a bare user agent and a plugin's namesake are
+        # two caps. Never offered when it would un-gate: a `read` override onto a `write` cap.
+        lowers = overrides[name].get("risk") == "read" and len(cands) == 1 and risk[cands[0]] == "write"
+        if len(cands) == 1 and ":" in name and not lowers:
             new = cands[0]
             out.append(_finding("orphaned_cap_override", name,
                                 f"overrides ({what}) no installed capability; '{new}' is the same cap "

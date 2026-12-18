@@ -856,6 +856,13 @@ class ReviewJudgeCoverageTests(unittest.TestCase):
         self.assertIn("a gap in the review's coverage is not a defect in the PR", p)
         self.assertIn("the review itself raised must-fix", p)
 
+    def test_repo_conventions_stay_enforceable_under_the_no_new_findings_rule(self):
+        with unittest.mock.patch.object(judging.conventions, "judge_block", return_value="RULES: no sleeps"):
+            judging.judge_review("a request", "Approve\n\nPASS", project="/repo")
+        judging.judge_review("a request", "Approve\n\nPASS")
+        self.assertIn(judging._REVIEW_CONVENTIONS, self.prompts[0])
+        self.assertNotIn(judging._REVIEW_CONVENTIONS, self.prompts[1])
+
     def test_the_qa_judge_keeps_its_own_rules(self):
         judging.judge_qa("a request", "make test: 3 passed\n\nPASS")
         self.assertNotIn("never upgrade a nitpick", self.prompts[0])

@@ -809,6 +809,12 @@ _SCOPED_JUDGE = ("This is a follow-up round that read only the last fix: FAIL on
                  "Anything under Follow-ups is left for later and never fails the PR.\n")
 
 
+# The review intro forbids adding findings; the conventions block above requires failing a
+# violation. Without this exception the newer clause silently wins.
+_REVIEW_CONVENTIONS = ("The one finding you may add yourself is a violation of the repository "
+                       "conventions above that the review shows the PR makes.\n\n")
+
+
 def _judge_transcript(kind, request, result, project=None, checks="", scoped=False):
     """Distil one post-PR transcript to {verdict, critique}, verdict 'pass'|'fail'|'inconclusive'.
 
@@ -826,6 +832,7 @@ def _judge_transcript(kind, request, result, project=None, checks="", scoped=Fal
     prompt = (
         spec["intro"] + "\n\n"
         + (conv + "\n\n" if conv else "")
+        + (_REVIEW_CONVENTIONS if conv and kind == "review" else "")
         + f"Original request the PR addresses: {request}\n\n"
         + (checks + "\n\n" if checks else "")
         + f"{spec['label']}:\n{result[:6000]}\n\n"
