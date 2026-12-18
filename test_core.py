@@ -4779,7 +4779,24 @@ class ClaudeMdBudgetTests(unittest.TestCase):
         return out
 
     def _rules_bytes(self):
-        return sum(os.path.getsize(p) for p in self._rule_files())
+        # The `paths:` frontmatter is loader metadata the digest strips, so it is not charged
+        # against the budget a judge pays for — only the rule bodies are.
+        total = 0
+        for p in self._rule_files():
+            with open(p, encoding="utf-8") as f:
+                total += len(conventions.strip_frontmatter(f.read()).encode("utf-8"))
+        return total
+
+    def _rule_paths(self, path):
+        """The `paths:` globs of one rules file's frontmatter, or None if it has none."""
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        if text == conventions.strip_frontmatter(text):
+            return None
+        block = text.split("\n---", 1)[0]
+        if not re.search(r"^paths:\s*$", block, re.M):
+            return None
+        return re.findall(r'^\s+-\s+"([^"]+)"\s*$', block, re.M)
 
     def test_the_resident_file_stays_within_its_byte_budget(self):
         size = os.path.getsize(self.PATH)
@@ -4865,6 +4882,40 @@ class ClaudeMdBudgetTests(unittest.TestCase):
             self.assertIn(os.path.relpath(path, self.ROOT), rels,
                           "conventions._SOURCE_GLOBS does not reach .claude/rules/ — every "
                           "rule moved there is invisible to every judge.")
+
+    def test_every_rules_file_is_path_scoped(self):
+        # Claude Code loads a rules file WITHOUT `paths:` frontmatter into every session, so
+        # the "fetched" tier silently becomes a second resident tier — ~98KB paid by every
+        # session, not just one editing that layer.
+        bare = [os.path.basename(p) for p in self._rule_files() if not self._rule_paths(p)]
+        self.assertEqual(bare, [], f"{bare} carry no `paths:` frontmatter, so Claude Code "
+                                   "loads them into EVERY session — scope each to its layer's "
+                                   "files (docs/maintaining-docs.md).")
+
+    def test_every_rules_glob_matches_a_file(self):
+        # A rename leaves a glob matching nothing, and that layer's rules then never load —
+        # an invariant nobody sees until the bug it guarded comes back.
+        dead = []
+        for path in self._rule_files():
+            for pattern in self._rule_paths(path) or ():
+                if not glob.glob(os.path.join(self.ROOT, pattern), recursive=True):
+                    dead.append(f"{os.path.basename(path)}: {pattern}")
+        self.assertEqual(dead, [], "rules globs match no file:\n" + "\n".join(dead))
+
+    def test_the_digest_never_sees_rules_frontmatter(self):
+        text, _ = conventions._read_sources(self.ROOT)
+        self.assertNotRegex(text, r"(?m)^paths:\s*$",
+                            "rules frontmatter reached the conventions digest — its globs "
+                            "would be ranked as rules.")
+        self.assertEqual(conventions.strip_frontmatter("---\npaths:\n  - \"a.py\"\n---\n# R\n"),
+                         "# R\n")
+        self.assertEqual(conventions.strip_frontmatter("---\nunterminated\n# R\n"),
+                         "---\nunterminated\n# R\n")
+        self.assertEqual(conventions.strip_frontmatter("# R\n---\nx\n---\n"), "# R\n---\nx\n---\n")
+        hr = "---\n\n# Title\n- **Never X**\n---\n- **Always Y**\n"
+        self.assertEqual(conventions.strip_frontmatter(hr), hr)   # a leading rule, not YAML
+        crlf = "---\r\npaths:\r\n  - \"a.py\"\r\n---\r\n# R\r\n"
+        self.assertEqual(conventions.strip_frontmatter(crlf), "# R\r\n")   # autocrlf checkout
 
 
 

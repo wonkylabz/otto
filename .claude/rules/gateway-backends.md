@@ -1,3 +1,15 @@
+---
+paths:
+  - "gateway.py"
+  - "dispatch.py"
+  - "local_runtime.py"
+  - "error_classifier.py"
+  - "codex_cli.py"
+  - "test_gateway.py"
+  - "web/index.html"
+  - "engine.py"
+  - "plans.py"
+---
 # Model gateway, backends, walls
 
 ## Model gateway / Router #2

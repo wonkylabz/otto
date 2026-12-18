@@ -1,3 +1,10 @@
+---
+paths:
+  - "web/**"
+  - "onboarding.py"
+  - "server.py"
+  - "conventions.py"
+---
 # UI conventions (`web/index.html` + `web/css/`, `web/js/`)
 
 `index.html` is the head, the markup shell and the tag list — no style, no logic. Everything

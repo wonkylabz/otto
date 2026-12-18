@@ -1,3 +1,18 @@
+---
+paths:
+  - "privacy.py"
+  - "memory.py"
+  - "knowledge.py"
+  - "contracts.py"
+  - "delivery.py"
+  - "snapshot.py"
+  - "profile.py"
+  - "test_memory.py"
+  - "audit.py"
+  - "gateway.py"
+  - "ledger.py"
+  - "web/js/share.js"
+---
 # Cost, privacy, memory, report shaping
 
 ## Per-run cost budget

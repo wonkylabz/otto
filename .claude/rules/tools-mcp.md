@@ -1,3 +1,15 @@
+---
+paths:
+  - "mcp_client.py"
+  - "policy.py"
+  - "claude_cli.py"
+  - "file_safety.py"
+  - "slack_mcp.py"
+  - "config.py"
+  - "ui.py"
+  - "run.sh"
+  - "lexicon.py"
+---
 # Tool grants, MCP, file safety, sandbox
 
 ## MCP on the LOCAL backend

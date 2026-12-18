@@ -1,3 +1,11 @@
+---
+paths:
+  - "routing.py"
+  - "registry.py"
+  - "intents.py"
+  - "capabilities/**"
+  - "srv_runs.py"
+---
 # Routing & capabilities
 
 ## Router #1 — which capability

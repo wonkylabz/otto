@@ -1,3 +1,15 @@
+---
+paths:
+  - "engine.py"
+  - "facade.py"
+  - "audit.py"
+  - "memory.py"
+  - "contracts.py"
+  - "judging.py"
+  - "intents.py"
+  - "routing.py"
+  - "plans.py"
+---
 # Engine core — the facade and the store
 
 `engine.py` after the module split (#: `audit.py`, `memory.py`, `contracts.py`, `judging.py`, `intents.py`, `routing.py`, `plans.py`).
