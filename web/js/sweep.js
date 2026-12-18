@@ -59,6 +59,8 @@ function showSweepForm(){
     <textarea id="sw-sl-ch" placeholder="C0123ABCD  #alerts"></textarea>
     <label>Read as</label>
     <select id="sw-sl-id"><option value="user">your user token</option><option value="bot">the bot token</option></select>
+    <label>What's worth a ping &mdash; your own words, read on every sweep</label>
+    <textarea id="sw-prefs" maxlength="1500" placeholder="Always ping me about production alerts and review requests. Never ping about dependency bumps."></textarea>
     <div class="ferr" id="sw-err"></div>
     <div class="factions"><button class="btn approve" id="sw-save">Save</button><button class="btn decline" id="sw-cancel">Cancel</button></div>
   </div>`;
@@ -70,6 +72,7 @@ function showSweepForm(){
   document.getElementById("sw-sl").checked=!!sl.enabled;
   document.getElementById("sw-sl-ch").value=(sl.channels||[]).join("\n");
   document.getElementById("sw-sl-id").value=sl.identity==="bot"?"bot":"user";
+  document.getElementById("sw-prefs").value=c.preferences||"";
   document.getElementById("sw-cancel").onclick=closeFormModal;
   document.getElementById("sw-save").onclick=async()=>{
     const channels=document.getElementById("sw-sl-ch").value.split("\n").map(s=>s.trim()).filter(Boolean);
@@ -79,7 +82,8 @@ function showSweepForm(){
       every_s:Math.max(15,+document.getElementById("sw-every").value||180)*60,
       max_items:Math.max(1,+document.getElementById("sw-max").value||40),
       sources:{github:{enabled:document.getElementById("sw-gh").checked, participating:document.getElementById("sw-gh-part").checked},
-               slack:{enabled:slackOn, channels, identity:document.getElementById("sw-sl-id").value}}};
+               slack:{enabled:slackOn, channels, identity:document.getElementById("sw-sl-id").value}},
+      preferences:document.getElementById("sw-prefs").value.trim()};
     try { await postJSON("/api/sweep",{config}); }
     catch(e){ document.getElementById("sw-err").textContent=e.message; return; }
     closeFormModal(); loadSweep();

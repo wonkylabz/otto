@@ -613,6 +613,7 @@ _SETTING_SPECS = {
     "quiet_start_h":      ("OTTO_QUIET_START_H", "int", "QUIET_START_H"),
     "quiet_end_h":        ("OTTO_QUIET_END_H", "int", "QUIET_END_H"),
     "digest_hour":        ("OTTO_DIGEST_HOUR", "int", "DIGEST_HOUR"),
+    "digest_summarize":   ("OTTO_DIGEST_SUMMARIZE", "bool", "DIGEST_SUMMARIZE"),
 }
 
 _TRUTHY_OFF = ("0", "false", "no", "off")
@@ -969,6 +970,8 @@ NTFY_ON_COMPLETE = os.environ.get("OTTO_NTFY_ON_COMPLETE", "").lower() in ("1", 
 QUIET_START_H = int(os.environ.get("OTTO_QUIET_START_H", "-1"))
 QUIET_END_H = int(os.environ.get("OTTO_QUIET_END_H", "-1"))
 DIGEST_HOUR = int(os.environ.get("OTTO_DIGEST_HOUR", "-1"))
+# Lead the digest push with a short model-written brief of its titles (the `triage` tier).
+DIGEST_SUMMARIZE = os.environ.get("OTTO_DIGEST_SUMMARIZE", "").lower() in ("1", "true", "yes", "on")
 # How often the digest schedule checks whether held pushes are due. 0 = off (nothing is held).
 DIGEST_TICK_S = int(os.environ.get("OTTO_DIGEST_TICK_S", "900"))
 # A push is the ONE thing Otto sends to a third party it does not control, and the topic name is

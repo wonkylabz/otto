@@ -1599,6 +1599,80 @@ class DigestPushTests(unittest.TestCase):
         self.assertTrue(delivery.notify("Otto finished: a", kind="complete", priority="low", wid="web-9"))
         self.assertEqual(len(self.posts), 1)
 
+    def _three(self):
+        for n in range(3):
+            delivery.notify(f"Otto finished: cap{n}", kind="complete", priority="low", wid=f"web-{n}")
+        os.environ["OTTO_DIGEST_HOUR"] = "-1"
+
+    def _summarize(self, on):
+        old = os.environ.get("OTTO_DIGEST_SUMMARIZE")
+        os.environ["OTTO_DIGEST_SUMMARIZE"] = "1" if on else "0"
+        self.addCleanup(lambda: os.environ.pop("OTTO_DIGEST_SUMMARIZE", None) if old is None
+                        else os.environ.__setitem__("OTTO_DIGEST_SUMMARIZE", old))
+
+    def test_the_brief_leads_the_digest_push(self):
+        import digest
+        self._three()
+        self._summarize(True)
+        prompts = []
+        out = digest.flush(brief_fn=lambda items: digest.brief(
+            items, complete=lambda p: prompts.append(p) or "cap2 needs you first."))
+        self.assertEqual(out, {"sent": 3})
+        msg = self.posts[0]["message"]
+        self.assertTrue(msg.startswith("cap2 needs you first."), msg)
+        self.assertIn("Otto finished: cap0", msg)            # the plain list still follows
+        import contracts
+        self.assertIn(contracts._DATA_FENCE_PREAMBLE, prompts[0])
+
+    def test_a_failed_brief_still_sends_the_list(self):
+        import digest
+        self._three()
+        self._summarize(True)
+
+        def boom(p):
+            raise RuntimeError("tier down")
+        self.assertEqual(digest.flush(brief_fn=lambda items: digest.brief(items, complete=boom)), {"sent": 3})
+        self.assertTrue(self.posts[0]["message"].startswith("• "))
+
+    def test_no_brief_when_off_or_the_list_says_it_all(self):
+        import digest
+        called = []
+        fake = lambda p: called.append(p) or "x"  # noqa: E731
+        items = [{"title": f"t{n}"} for n in range(3)]
+        self._summarize(False)
+        self.assertIsNone(digest.brief(items, complete=fake))
+        self._summarize(True)
+        self.assertIsNone(digest.brief([{"title": "Worth a look (GitHub)"}] * 5, complete=fake))
+        self.assertEqual(called, [])
+
+    def test_the_brief_is_written_before_the_queue_is_claimed(self):
+        import digest
+        self._three()
+        held = []
+        digest.flush(brief_fn=lambda items: held.append(len(self._queued())) or None)
+        self.assertEqual(held, [3])
+
+    def test_a_slow_brief_is_dropped_not_waited_on(self):
+        import digest
+        import time as _t
+        self._summarize(True)
+        old = digest.BRIEF_TIMEOUT_S
+        digest.BRIEF_TIMEOUT_S = 0.05
+        self.addCleanup(setattr, digest, "BRIEF_TIMEOUT_S", old)
+        started = _t.time()
+        self.assertIsNone(digest.brief([{"title": f"t{n}"} for n in range(3)],
+                                       complete=lambda p: _t.sleep(0.5) or "late"))
+        self.assertLess(_t.time() - started, 0.4)
+
+    def test_the_brief_is_scrubbed_and_bounded(self):
+        import digest
+        self._summarize(True)
+        key = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        out = digest.brief([{"title": f"t{n}"} for n in range(3)],
+                           complete=lambda p: f"token {key} " + "word " * 200)
+        self.assertNotIn(key, out)
+        self.assertLessEqual(len(out), digest.BRIEF_CHARS)
+
 
 def _read_src(name):
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
