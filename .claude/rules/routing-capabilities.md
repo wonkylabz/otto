@@ -4,6 +4,7 @@ paths:
   - "registry.py"
   - "intents.py"
   - "capabilities/**"
+  - "srv_runs.py"
 ---
 # Routing & capabilities
 

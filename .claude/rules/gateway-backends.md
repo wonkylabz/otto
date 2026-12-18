@@ -7,6 +7,8 @@ paths:
   - "codex_cli.py"
   - "test_gateway.py"
   - "web/index.html"
+  - "engine.py"
+  - "plans.py"
 ---
 # Model gateway, backends, walls
 

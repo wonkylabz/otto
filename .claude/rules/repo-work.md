@@ -7,6 +7,10 @@ paths:
   - "audit.py"
   - "test_repo.py"
   - "repo_checks.py"
+  - "server.py"
+  - "srv_runs.py"
+  - "wf_postpr.py"
+  - "activities.py"
 ---
 # Repo work — workspaces, PRs, review/QA, terminal state
 

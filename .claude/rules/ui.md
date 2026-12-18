@@ -2,6 +2,8 @@
 paths:
   - "web/**"
   - "onboarding.py"
+  - "server.py"
+  - "conventions.py"
 ---
 # UI conventions (`web/index.html` + `web/css/`, `web/js/`)
 

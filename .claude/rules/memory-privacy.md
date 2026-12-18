@@ -8,6 +8,10 @@ paths:
   - "snapshot.py"
   - "profile.py"
   - "test_memory.py"
+  - "audit.py"
+  - "gateway.py"
+  - "ledger.py"
+  - "web/js/share.js"
 ---
 # Cost, privacy, memory, report shaping
 

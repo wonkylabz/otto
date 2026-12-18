@@ -4912,6 +4912,8 @@ class ClaudeMdBudgetTests(unittest.TestCase):
         self.assertEqual(conventions.strip_frontmatter("---\nunterminated\n# R\n"),
                          "---\nunterminated\n# R\n")
         self.assertEqual(conventions.strip_frontmatter("# R\n---\nx\n---\n"), "# R\n---\nx\n---\n")
+        hr = "---\n\n# Title\n- **Never X**\n---\n- **Always Y**\n"
+        self.assertEqual(conventions.strip_frontmatter(hr), hr)   # a leading rule, not YAML
 
 
 

@@ -47,13 +47,14 @@ _MARKERS = ("never ", "always ", "must ", "must not", "do not ", "don't ")
 # v3 entries were distilled from rules files whose `paths:` frontmatter had not been stripped, and
 # an unchanged file keeps its fingerprint, so only a bump makes them re-derive.
 _CACHE_V = 4
-_FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n.*?^---[ \t]*$\r?\n?", re.S | re.M)
+_FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n[A-Za-z_][\w-]*:.*?^---[ \t]*$\r?\n?", re.S | re.M)
 
 
 def strip_frontmatter(text):
     """A rules file's leading YAML block (`paths:` globs telling Claude Code when to load it) is
     loader metadata, not a convention: fed to distillation, its glob list reads as rules. An
-    unterminated block is left as-is — guessing where it ends could eat a real rule."""
+    unterminated block is left as-is — guessing where it ends could eat a real rule — and so is
+    a block not opening on a `key:` line: a file can open on a `---` horizontal rule."""
     return _FRONTMATTER.sub("", text, count=1)
 
 
