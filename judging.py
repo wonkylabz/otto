@@ -923,7 +923,7 @@ def judge_review(request, review_result, project=None, checks="", scoped=False):
     return verdict
 
 
-_TAG_RUN_RE = re.compile(r"^[\s*>#-]*((?:\[[A-Za-z-]+\])+)(.*)$", re.M)
+_TAG_RUN_RE = re.compile(r"^[\s*>#-]*(?:\d+[.)]\s*\**)?((?:\[[A-Za-z-]+\])+)(.*)$", re.M)
 
 
 def bug_findings(review):

@@ -906,6 +906,10 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
         self.assertEqual(judging.bug_findings(r), [])
         self.assertEqual(judging.judge_review("a request", r)["verdict"], "pass")
 
+    def test_a_numbered_bug_finding_is_found_too(self):
+        self.assertEqual(judging.bug_findings("1. **[suggestion][bug] y**\n2) [bug] z\n3. plain"),
+                         ["1. **[suggestion][bug] y**", "2) [bug] z"])
+
     def test_the_reviewer_keeps_only_its_own_closing_line(self):
         p = judging.review_request("https://x/pull/1", "r", "a request")
         self.assertIn("end with THAT line only and add no second verdict", p)
