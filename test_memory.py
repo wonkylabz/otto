@@ -1645,6 +1645,25 @@ class DigestPushTests(unittest.TestCase):
         self.assertIsNone(digest.brief([{"title": "Worth a look (GitHub)"}] * 5, complete=fake))
         self.assertEqual(called, [])
 
+    def test_the_brief_is_written_before_the_queue_is_claimed(self):
+        import digest
+        self._three()
+        held = []
+        digest.flush(brief_fn=lambda items: held.append(len(self._queued())) or None)
+        self.assertEqual(held, [3])
+
+    def test_a_slow_brief_is_dropped_not_waited_on(self):
+        import digest
+        import time as _t
+        self._summarize(True)
+        old = digest.BRIEF_TIMEOUT_S
+        digest.BRIEF_TIMEOUT_S = 0.05
+        self.addCleanup(setattr, digest, "BRIEF_TIMEOUT_S", old)
+        started = _t.time()
+        self.assertIsNone(digest.brief([{"title": f"t{n}"} for n in range(3)],
+                                       complete=lambda p: _t.sleep(0.5) or "late"))
+        self.assertLess(_t.time() - started, 0.4)
+
     def test_the_brief_is_scrubbed_and_bounded(self):
         import digest
         self._summarize(True)

@@ -30,6 +30,7 @@ MAX_ITEMS = 200         # a queue nobody flushes must not grow without bound
 _SHOWN = 12             # titles listed in the one digest push; the rest are counted
 BRIEF_MIN_TITLES = 3    # fewer distinct titles than this: the list already says it all
 BRIEF_CHARS = 400
+BRIEF_TIMEOUT_S = 60    # well inside flush_digest's 2-min activity timeout; late = no brief
 
 
 def _tz():
@@ -151,14 +152,19 @@ def brief(items, complete=None):
     if len({i.get("title", "") for i in items}) < BRIEF_MIN_TITLES:
         return None
     import privacy
+    from concurrent.futures import ThreadPoolExecutor
+    if complete is None:
+        import gateway
+        complete = lambda p: gateway.complete("triage", p)  # noqa: E731
+    pool = ThreadPoolExecutor(max_workers=1)
     try:
-        if complete is None:
-            import gateway
-            complete = lambda p: gateway.complete("triage", p)  # noqa: E731
-        text = " ".join(str(complete(brief_prompt(items)) or "").split())
-    except Exception as e:  # noqa: BLE001 - a dead tier costs the brief, never the digest
-        trace("NTFY", f"digest brief failed ({str(e)[:120]}) — sending the plain list")
+        # A slow tier must not outlive the activity: past the deadline the digest goes out plain.
+        text = " ".join(str(pool.submit(complete, brief_prompt(items)).result(BRIEF_TIMEOUT_S) or "").split())
+    except Exception as e:  # noqa: BLE001 - a dead or slow tier costs the brief, never the digest
+        trace("NTFY", f"digest brief failed ({type(e).__name__}: {str(e)[:120]}) — sending the plain list")
         return None
+    finally:
+        pool.shutdown(wait=False)
     if not text:
         return None
     if len(text) > BRIEF_CHARS:
@@ -175,6 +181,12 @@ def flush(now_ts=None, send=None, brief_fn=None):
         title, lines=lines, tags=["inbox_tray"], priority="default", kind="digest"))
     now_ts = time.time() if now_ts is None else now_ts
     k, claimed = knobs(), {}
+    # The brief is written BEFORE anything is claimed: a model call between claim and send is a
+    # window where a timed-out activity or a restart loses the held items.
+    peek = storage.read_json(QUEUE, {}) or {}
+    lead = None
+    if peek.get("items") and is_due(local_now(now_ts), k, peek.get("last_flush")):
+        lead = (brief_fn or brief)(peek["items"])
 
     def _take(st):
         items = st.get("items", [])
@@ -190,7 +202,6 @@ def flush(now_ts=None, send=None, brief_fn=None):
     if not items:
         return {"sent": 0}
     title, lines = summary(items)
-    lead = (brief_fn or brief)(items)
     if lead:
         lines = [lead, ""] + lines
     if send(title, lines):
