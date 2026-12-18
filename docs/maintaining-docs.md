@@ -16,7 +16,9 @@ Moving a rule down a tier is a real win. Adding one at the top is a per-run tax 
 - **Fetched** — it only bites inside one layer, or a judge should enforce it. Anything here is
   digested into judging prompts (`conventions._SOURCE_GLOBS` globs `.claude/rules/*.md`, so a
   new file in that directory is picked up automatically), so a rule that no judge could act on
-  is dilution — it competes with real rules for the ranked digest budget.
+  is dilution — it competes with real rules for the ranked digest budget. Every file opens
+  with `paths:` frontmatter naming its layer's files; without it Claude Code loads the file
+  into every session, and the tier is resident in all but name (`ClaudeMdBudgetTests`).
 - **Referenced** — how to run, install, test, or release. No judge needs it; no session that
   isn't doing that thing should carry it.
 

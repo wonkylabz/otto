@@ -14,6 +14,11 @@ changelog that restates it is a second copy of `git log`.
 ### Fixed
 
 - **A review that ends "Approve with suggestions" no longer stalls the PR.** With your own review skill as the review capability, Otto also asked for a PASS/CHANGES line. The reviewer wrote both, and the two lines could disagree. The review loop now reads your skill's own closing line. Plain `[suggestion]`s pass. A finding tagged `[bug]` (for example `[suggestion][bug]`) or `[blocking]` sends a fix round. Restart the worker to pick it up.
+- **The judges no longer read rules-file frontmatter as rules.** If a repo Otto works on scopes its `.claude/rules/*.md` files with `paths:` frontmatter, the glob list was fed to the conventions digest along with the rules. Now only the rules are. The digest rebuilds once on its own. Restart the worker to pick it up.
+
+### Changed
+
+- **Contributors: Otto's own `.claude/rules/*.md` files now load only when you work on their layer.** Each file now names its layer's files in `paths:` frontmatter. Without it, Claude Code loaded all nine into every session in this repo. A new rules file must carry `paths:` too, or the test suite fails (`docs/maintaining-docs.md`).
 
 ## [0.18.1] - 2026-12-18
 

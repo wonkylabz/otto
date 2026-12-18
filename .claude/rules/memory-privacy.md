@@ -1,3 +1,14 @@
+---
+paths:
+  - "privacy.py"
+  - "memory.py"
+  - "knowledge.py"
+  - "contracts.py"
+  - "delivery.py"
+  - "snapshot.py"
+  - "profile.py"
+  - "test_memory.py"
+---
 # Cost, privacy, memory, report shaping
 
 ## Per-run cost budget

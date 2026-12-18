@@ -1,3 +1,25 @@
+---
+paths:
+  - "server.py"
+  - "srv_*.py"
+  - "scheduler.py"
+  - "runbooks.py"
+  - "events.py"
+  - "board.py"
+  - "factory.py"
+  - "pr_review.py"
+  - "slack.py"
+  - "slack_state.py"
+  - "slack_socket.py"
+  - "slack_triggers.py"
+  - "attachments.py"
+  - "estop.py"
+  - "api_auth.py"
+  - "ingress.py"
+  - "integrations/**"
+  - "test_ingress.py"
+  - "test_attachments.py"
+---
 # Ingress — Slack, GitHub board, schedules, webhooks
 
 Five adapters normalizing into one `OttoWorkflow`: web chat (`web/index.html`+`server.py`), Temporal Schedules (`scheduler.py`), webhooks (`events.py`), GitHub board (`board.py`), Slack (`slack.py`).

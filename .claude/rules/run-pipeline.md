@@ -1,3 +1,16 @@
+---
+paths:
+  - "workflows.py"
+  - "wf_*.py"
+  - "worker.py"
+  - "activities.py"
+  - "judging.py"
+  - "plans.py"
+  - "conventions.py"
+  - "supervisor.py"
+  - "ladder.py"
+  - "test_pipeline.py"
+---
 # Run pipeline — plan gate, ladder, verify, supervisor
 
 `workflows.py`+`worker.py` (Temporal, the only path — #278). `OttoWorkflow` = `workflows.py` + the `wf_repo`/`wf_postpr`/`wf_swarm` mixins over `wf_runtime`, imported under `imports_passed_through`.

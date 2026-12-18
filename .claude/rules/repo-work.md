@@ -1,3 +1,12 @@
+---
+paths:
+  - "workspace.py"
+  - "workstreams.py"
+  - "repos.py"
+  - "chats.py"
+  - "audit.py"
+  - "test_repo.py"
+---
 # Repo work — workspaces, PRs, review/QA, terminal state
 
 ## Isolated repo workspaces

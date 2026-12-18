@@ -45,6 +45,14 @@ _MARKERS = ("never ", "always ", "must ", "must not", "do not ", "don't ")
 # v2 entries were extracted before `_distill` excluded operator instructions, so they still
 # carry rules no judge can check — bump again.
 _CACHE_V = 3
+_FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n.*?^---[ \t]*$\r?\n?", re.S | re.M)
+
+
+def strip_frontmatter(text):
+    """A rules file's leading YAML block (`paths:` globs telling Claude Code when to load it) is
+    loader metadata, not a convention: fed to distillation, its glob list reads as rules. An
+    unterminated block is left as-is — guessing where it ends could eat a real rule."""
+    return _FRONTMATTER.sub("", text, count=1)
 
 
 def _source_paths(project_path):
@@ -81,7 +89,7 @@ def _read_sources(project_path):
         try:
             st = os.stat(path)
             with open(path, encoding="utf-8", errors="replace") as f:
-                text.append(f.read())
+                text.append(strip_frontmatter(f.read()))
             fingerprint[rel] = [int(st.st_mtime), st.st_size]
         except OSError:
             continue
