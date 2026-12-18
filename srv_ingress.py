@@ -16,6 +16,7 @@ import scheduler
 import slack
 import slack_socket
 import slack_triggers
+import sweep
 
 from facade import srv as _srv
 
@@ -83,6 +84,16 @@ class IngressRoutes:
         """POST /api/pr-review-config"""
         saved = pr_review.save(body.get("config", body))
         status = pr_review.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
+        self._send(200, json.dumps({"ok": True, "config": saved, "schedule": status}))
+
+    def _post_sweep_config(self, body):
+        """POST /api/sweep — the attention sweep's config; enabling creates its schedule."""
+        try:
+            saved = sweep.save(body.get("config", body))
+        except (TypeError, ValueError) as e:
+            self._send(400, json.dumps({"error": f"invalid sweep config: {e}"}))
+            return
+        status = sweep.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         self._send(200, json.dumps({"ok": True, "config": saved, "schedule": status}))
 
     def _post_pr_review_post(self, body):

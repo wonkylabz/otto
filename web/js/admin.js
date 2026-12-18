@@ -409,6 +409,7 @@ function modelsSection(m){
     ["Ver","Verify — judges whether an attempt actually satisfied the request; a fail drives retry/escalate"],
     ["Sup","Supervise — watches a run live mid-attempt and can kill & steer one going off-course"],
     ["GC","Memory GC — the on-demand memory scan (Memory tab): classifies every stored fact/solution/rule KEEP/STALE/VERIFY, then re-checks the VERIFY ones live with read-only tools. This is the model that decides which memories are proposed for deletion; the live check needs Claude, so a local pick there falls back to the Fall model"],
+    ["Tri","Triage — the attention sweep (Events tab): labels each new item from your sources ping, digest or ignore, once per sweep. Cheap; a local model is fine"],
     ["Exec","Execution — runs the capability itself. Claude runs claude -p (full skills/agents/MCP); a local model runs Otto's own runtime instead — no Claude, no MCP, no escalation"],
     ["Fall","Fallback — the Claude model a run lands on when its own pick can't serve it: a local model that fails or has no tool calls, or a resumed Claude session. Claude models only"],
   ];
@@ -423,7 +424,7 @@ function modelsSection(m){
         <small>${p.provider==='claude'?esc(p.model):(p.provider==='codex'&&!p.endpoint?'codex exec · '+esc(p.model||''):esc(p.endpoint||p.base_url||'')+' · '+esc(p.model||''))}</small></span></td>
       <td class="c-tag"><span class="srctag" title="${p.provider==='claude'?'runs through claude -p':'kind is set on the endpoint (edit it to change)'}">${esc(kindOf(p))}</span></td>
       <td class="c-health" data-mhealth="${esc(p.name)}">${modelHealthPill(p.name)}</td>
-      <td class="c-phases"><span class="mradios">${radio(p,'routing')}${radio(p,'plan')}${radio(p,'preview')}${radio(p,'clarify')}${radio(p,'memory')}${radio(p,'verify')}${radio(p,'supervise')}${radio(p,'memory_gc')}${radio(p,'execution')}${radio(p,'fallback')}</span></td>
+      <td class="c-phases"><span class="mradios">${radio(p,'routing')}${radio(p,'plan')}${radio(p,'preview')}${radio(p,'clarify')}${radio(p,'memory')}${radio(p,'verify')}${radio(p,'supervise')}${radio(p,'memory_gc')}${radio(p,'triage')}${radio(p,'execution')}${radio(p,'fallback')}</span></td>
       <td class="c-turns">${(p.provider!=='claude'&&p.provider!=='codex')?`<input type="number" min="1" step="1" data-turns="${esc(p.name)}" value="${p.max_turns||''}" placeholder="60">`:''}</td>
       <td class="c-vision">${(p.provider!=='claude'&&p.provider!=='codex')?`<input type="checkbox" data-vision="${esc(p.name)}"${p.vision?' checked':''}>`:''}</td>
       <td class="c-test"><span class="mtest"><button class="addbtn testbtn" data-testmodel="${esc(p.name)}">test</button><span class="tres" data-tres="${esc(p.name)}"></span></span></td>

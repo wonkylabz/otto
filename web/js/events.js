@@ -81,6 +81,11 @@ async function loadEvents(){
         <button class="addbtn" data-guide="github" title="Step-by-step: sign in gh, connect a project board, review PRs, register repos">setup guide</button></h3>
       <div class="asection-body"><div id="board-queue-section"></div><div id="pr-review-section"></div></div>
     </div>
+    <div class="asection coll${closed['ev-sweep']?' collapsed':''}" data-sect="ev-sweep">
+      <h3><span class="secttoggle" title="collapse / expand"><span class="gcaret">&#9662;</span>Attention sweep<span class="badge off" id="sweep-badge">off</span></span>
+        <button class="addbtn" id="sweep-edit" title="Pick the sources the sweep reads and how often">configure</button></h3>
+      <div class="asection-body"><div id="sweep-section"></div></div>
+    </div>
     <div class="asection coll${closed['ev-webhooks']?' collapsed':''}" data-sect="ev-webhooks">
       <h3><span class="secttoggle" title="collapse / expand"><span class="gcaret">&#9662;</span>Webhooks${whBadge}<span class="sectcount">${EVENT_RULES.length} rule${EVENT_RULES.length===1?'':'s'}</span></span>
         <button class="addbtn addnew" id="add-rule">+ Add event rule</button></h3>
@@ -106,6 +111,7 @@ async function loadEvents(){
   loadBoardQueue();
   loadPrReviews();
   loadSlackTriggers();
+  loadSweep();
 }
 
 /* ---- Slack auto-answer listener (a pull ingress; polls Slack as you) ---- */

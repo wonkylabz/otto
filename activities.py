@@ -1741,6 +1741,15 @@ _SWARM_CHILD_RE = re.compile(r"-s\d+$")
 
 
 @activity.defn
+@_heartbeats("sweep")
+def run_sweep(payload: dict) -> dict:
+    """One attention sweep (sweep.run): read the enabled sources, triage, ping or queue. Starts no
+    run; consults the global pause itself, before any source cursor moves."""
+    import sweep
+    return sweep.run()
+
+
+@activity.defn
 def flush_digest(payload: dict) -> dict:
     """Send the pushes quiet hours / the daily digest held, once due. Starts no run, so it does
     not consult the global pause: a held notice is information, never work."""

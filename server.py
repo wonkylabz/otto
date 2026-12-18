@@ -58,6 +58,8 @@ import scheduler
 import slack
 import slack_socket
 import slack_triggers
+import sweep
+import sweep_sources
 import snapshot
 import storage
 import supervisor
@@ -1863,6 +1865,14 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
                           "source": m["source"]}
                          for m in policy.all_mcps(policy.load()) if m["enabled"]],
             }))
+        elif self.path == "/api/sweep":
+            # STATE ONLY: no source is read here, so the Events tab never waits on GitHub/Slack.
+            st = sweep.state()
+            self._send(200, json.dumps({
+                "config": sweep.load(), "sources": sweep_sources.catalog(),
+                "temporal": TEMPORAL_OK,
+                "schedule": sweep.schedule_status() if TEMPORAL_OK else {"exists": False},
+                "last": st.get("last"), "recent": (st.get("recent") or [])[-20:][::-1]}))
         elif self.path == "/api/pr-review-config":
             # Auto-review of PRs assigned to the operator (the GitHub ingress's pull half).
             # `pending` reads STATE ONLY — no gh call — so the Events tab's load time never
@@ -2311,6 +2321,7 @@ _POST_ROUTES = {
     "/api/onboarding/skip": Handler._post_onboarding_skip,
     "/api/settings": Handler._post_settings,
     "/api/pr-review-config": Handler._post_pr_review_config,
+    "/api/sweep": Handler._post_sweep_config,
     "/api/pr-review/dismiss": Handler._post_pr_review_dismiss,
     "/api/pr-review/post": Handler._post_pr_review_post,
     "/api/slack-config": Handler._post_slack_config,
@@ -2386,6 +2397,7 @@ def main():
     # out-of-"otto-*"-namespace reasoning as the board poll id.
     print(f"Reaper: {board.reconcile_reaper_schedule()}", flush=True)
     print(f"Push digest: {digest.reconcile_schedule()}", flush=True)
+    print(f"Attention sweep: {sweep.reconcile_schedule()}", flush=True)
     # Slack auto-answer poll schedule — same out-of-"otto-*"-namespace reasoning.
     print(f"Slack listener: {slack.reconcile_schedule()}", flush=True)
     # Socket Mode for the bot identity: a wake-up signal for that same poll, not a second

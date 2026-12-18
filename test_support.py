@@ -36,6 +36,7 @@ import codex_cli  # noqa: F401
 import conventions  # noqa: F401
 import delivery  # noqa: F401
 import digest  # noqa: F401
+import sweep  # noqa: F401
 import estop  # noqa: F401
 import events  # noqa: F401
 import local_runtime  # noqa: F401
@@ -74,6 +75,8 @@ _DATA_STORES = (
     ("conventions", "_STORE", "conventions.json"),
     ("delivery", "_STATE", "notify-state.json"),
     ("digest", "QUEUE", "digest-queue.json"),
+    ("sweep", "_CFG", "sweep.json"),
+    ("sweep", "_STATE", "sweep-state.json"),
     ("events", "_RULES", "event-rules.json"),
     ("events", "_SEEN_FILE", "event-replay.json"),
     ("gateway", "_PATH", "models.json"),

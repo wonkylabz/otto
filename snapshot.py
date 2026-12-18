@@ -42,10 +42,11 @@ EXPORTED = {
     "event-rules.json": "event_rules",
     "pr-review.json": "pr_review",
     "board.json": "board",
+    "sweep.json": "sweep",
 }
 # otto.db is runtime as a FILE; its behaviors + knowledge tables travel as their own sections.
 RUNTIME = frozenset({
-    "otto.db", "factory.json", "conventions.json", "notify-state.json", "digest-queue.json", "event-replay.json",
+    "otto.db", "factory.json", "conventions.json", "notify-state.json", "digest-queue.json", "sweep-state.json", "event-replay.json",
     "gateway-stats.json", "mcp-tools.json", "mcp-connectors-cache.json", "pr-review-state.json",
     "slack-state.json", "slack-triggers-state.json", "schedules.json", "dismissed.json",
     "retries.json", "onboarding.json", "update-state.json", "update-job.plist", "ESTOP", "transcripts", "codex-home", "local-sessions", "repos", "logs",
@@ -623,6 +624,12 @@ class _PrReview(_Whole):
         return pr_review
 
 
+class _Sweep(_Whole):
+    def mod(self):
+        import sweep
+        return sweep
+
+
 class _Rules(_Section):
     """A rule list whose rules fire on their own; an imported or changed rule lands disabled."""
 
@@ -713,6 +720,7 @@ SECTIONS = {
     "event_rules": _EventRules(),
     "pr_review": _PrReview(),
     "board": _Board(),
+    "sweep": _Sweep(),
 }
 
 # What the export picker calls each section, in SECTIONS order (`SnapshotSectionPickTests`).
@@ -721,7 +729,7 @@ LABELS = {
     "policy": "Capability policy", "models": "Models + endpoints", "behaviors": "Behaviors",
     "knowledge": "Knowledge", "projects": "Repos", "runbooks": "Jobs", "slack": "Slack",
     "slack_triggers": "Slack triggers", "event_rules": "Events", "pr_review": "PR reviews",
-    "board": "GitHub board",
+    "board": "GitHub board", "sweep": "Attention sweep",
 }
 
 

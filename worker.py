@@ -15,7 +15,7 @@ import os
 import activities
 from workflows import (BoardPollWorkflow, FactorySprintWorkflow, OttoWorkflow,
                        PrReviewPollWorkflow, ReaperWorkflow, SlackPollWorkflow, LearnWorkflow,
-                       DigestWorkflow)
+                       DigestWorkflow, SweepWorkflow)
 
 TASK_QUEUE = os.environ.get("OTTO_TASK_QUEUE", "otto")
 
@@ -51,7 +51,7 @@ ACTIVITIES = [
     activities.record_chat,
     activities.poll_board, activities.poll_pr_reviews, activities.poll_slack,
     activities.finalize_terminal,
-    activities.reap_stuck, activities.notify_human, activities.flush_digest,
+    activities.reap_stuck, activities.notify_human, activities.flush_digest, activities.run_sweep,
     activities.snapshot_settings, activities.estop_check,
     activities.factory_gate, activities.factory_after_sprint, activities.merge_pr,
     activities.factory_playtest, activities.file_follow_ups,
@@ -66,7 +66,7 @@ async def main():
             client,
             task_queue=TASK_QUEUE,
             workflows=[OttoWorkflow, LearnWorkflow, BoardPollWorkflow, PrReviewPollWorkflow, ReaperWorkflow,
-                   DigestWorkflow,
+                   DigestWorkflow, SweepWorkflow,
                        SlackPollWorkflow, FactorySprintWorkflow],
             activities=ACTIVITIES,
             activity_executor=executor,
