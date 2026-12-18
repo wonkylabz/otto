@@ -172,7 +172,7 @@ def _parse_frontmatter(text):
     block = text[3:end] if end != -1 else text[3:]
     data, key, buf = {}, None, []
     for line in block.splitlines():
-        m = re.match(r"^([A-Za-z_]+):\s*(.*)$", line)
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$", line)
         if m and not line.startswith((" ", "\t")):
             if key:
                 data[key] = " ".join(buf).strip()
@@ -269,26 +269,61 @@ def _user_plugin_installs():
             yield key, plugin, base
 
 
+def _plugin_component_paths(base, field, default):
+    """Where one plugin keeps a component kind: the default dir PLUS whatever `plugin.json`'s
+    `field` declares (a path or a list; a dir or a single file). Declared paths SUPPLEMENT the
+    default, as Claude Code reads them — a plugin keeping its skills in `./.claude/skills/`
+    was invisible. A path escaping the install dir is ignored."""
+    try:
+        with open(os.path.join(base, ".claude-plugin", "plugin.json")) as f:
+            decl = json.load(f).get(field)
+    except (OSError, ValueError, AttributeError):
+        decl = None
+    extra = [decl] if isinstance(decl, str) else decl if isinstance(decl, list) else []
+    root, out = os.path.realpath(base), []
+    for p in [default, *extra]:
+        full = os.path.realpath(os.path.join(base, str(p)))
+        if os.path.commonpath([root, full]) == root and full not in out:
+            out.append(full)
+    return out
+
+
+def _plugin_files(base, field, default, pattern):
+    seen = set()
+    for p in _plugin_component_paths(base, field, default):
+        found = [p] if os.path.isfile(p) else glob.glob(os.path.join(p, pattern), recursive=True)
+        for path in sorted(found):
+            if path not in seen:
+                seen.add(path)
+                yield path
+
+
 def plugin_skills():
     """Skills bundled in installed Claude Code plugins, USER-scoped installs only. Globs each
-    plugin's `skills/` recursively (some plugins nest skills in sub-dirs), and namespaces each
-    as `<plugin>:<skill>` — the form Claude Code uses to invoke them.
+    plugin's skill dirs recursively (some plugins nest skills in sub-dirs), and namespaces each
+    as `<plugin>:<skill>` — the form Claude Code uses to invoke them. A plugin's `commands/`
+    are slash commands invoked the same way, so they surface as skills too.
     Yields (name, description, plugin, path)."""
     for _key, plugin, base in _user_plugin_installs():
-        for path in sorted(glob.glob(os.path.join(base, "skills", "**", "SKILL.md"), recursive=True)):
+        for path in _plugin_files(base, "skills", "skills", "**/SKILL.md"):
             fm = _frontmatter(path)
-            if fm.get("name"):
-                yield f"{plugin}:{fm['name']}", fm.get("description", ""), plugin, path
+            name = fm.get("name") or os.path.basename(os.path.dirname(path))
+            yield f"{plugin}:{name}", fm.get("description", ""), plugin, path
+        for path in _plugin_files(base, "commands", "commands", "*.md"):
+            fm = _frontmatter(path)
+            name = os.path.splitext(os.path.basename(path))[0]
+            yield f"{plugin}:{name}", fm.get("description", ""), plugin, path
 
 
 def plugin_agents():
-    """Subagents bundled in USER-scoped plugins (`agents/*.md`), namespaced `<plugin>:<agent>` —
-    the subagent type Claude Code registers them under. Yields (name, description, plugin, path)."""
+    """Subagents bundled in USER-scoped plugins (`agents/*.md` plus `plugin.json`'s `agents`),
+    namespaced `<plugin>:<agent>` — the subagent type Claude Code registers them under.
+    Yields (name, description, plugin, path)."""
     for _key, plugin, base in _user_plugin_installs():
-        for path in sorted(glob.glob(os.path.join(base, "agents", "*.md"))):
+        for path in _plugin_files(base, "agents", "agents", "*.md"):
             fm = _frontmatter(path)
-            if fm.get("name"):
-                yield f"{plugin}:{fm['name']}", fm.get("description", ""), plugin, path
+            name = fm.get("name") or os.path.splitext(os.path.basename(path))[0]
+            yield f"{plugin}:{name}", fm.get("description", ""), plugin, path
 
 
 def _plugin_disabled():

@@ -11,6 +11,15 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **More Claude Code plugin capabilities are found.** Otto now also picks up a plugin's slash commands (`commands/*.md`, for example `claude-md-management:revise-claude-md`) and skills kept in a folder the plugin's `plugin.json` names (for example the `ui-ux-pro-max:*` skills). A skill with no `name:` takes its folder's name. New ones start enabled, so switch off any you don't want routed to in Admin. Restart the worker and server to pick it up.
+- **Capability descriptions no longer swallow frontmatter fields.** A key with a hyphen (`argument-hint`, `allowed-tools`, `disable-model-invocation`) was appended to the description the router reads. Now it is read as its own field.
+
+### Changed
+
+- Admin → Capabilities marks plugin capabilities with a **CLAUDE** badge instead of **USER**.
+
 ## [0.18.0] - 2026-12-18
 
 ### Added
