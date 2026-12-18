@@ -46,6 +46,7 @@ Both loops are ONE parameterised body — `wf_postpr._run_fix_loop` over `_LOOPS
 - **The check command never travels in a snapshot** — importing one would run a stranger's shell on this machine (`RepoChecksTests`).
 - **A post-PR round stamps `verdict_source` — its verdict is about the PR, not the capability** — a round raising must-fix findings booked the reviewer as failing (`ScorecardTests`).
 - **The review judge classifies the REVIEWER's findings, never its own** (`_TRANSCRIPT_JUDGES["review"]`) — upgrading a nitpick or failing what the review didn't run sends a fix round with nothing to commit, which dead-ends the PR (`ReviewJudgeCoverageTests`).
+- **A review cap's OWN closing line is its only verdict; `[bug]` is what makes a suggestion must-fix** (`_REVIEW_TAGS`, `bug_findings`) — asked for PASS/CHANGES too, it wrote both, and "Approve with suggestions" + "CHANGES" went INCONCLUSIVE (`ReviewCapVerdictVocabularyTests`).
 - **A later review round reads only the fix** (`prior_rounds_note(since=)`) — the rest goes under `## Follow-ups` (`PriorRoundsNoteTests`).
 - **An errored fix round, or a dead review/QA activity, ENDS the loop inconclusive** (`WorkflowReviewLoopTests`) — re-judging reaches the same verdict; an open PR is never a failed run.
 - **A post-PR round runs on the operator's backend; a local/Codex death gets ONE Claude re-run** (`WorkflowReviewLoopTests`) — one-shot loops, nothing else covers it. Not a dead activity; strict: local.

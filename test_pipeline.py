@@ -868,6 +868,53 @@ class ReviewJudgeCoverageTests(unittest.TestCase):
         self.assertNotIn("never upgrade a nitpick", self.prompts[0])
 
 
+class ReviewCapVerdictVocabularyTests(unittest.TestCase):
+    """A review cap with its own closing line was also told to end on PASS/CHANGES, and wrote
+    both: "Approve with suggestions" then "CHANGES" over two plain [suggestion]s. The judge read
+    that as contradictory, INCONCLUSIVE 3/4, and the PR dead-ended (web-a9ac0745-d1). 4/4 PASS
+    after; [suggestion][bug] FAILs 10/12 at the judge, the rest by `bug_findings` (regress:
+    `review-plain-suggestions-pass`, `review-bug-suggestion-fails`)."""
+
+    REVIEW = ("**[suggestion] Rename the title**\n`a.tf:1`\nx\n\n"
+              "**[suggestion][bug] The query never fires on no data**\n`a.tf:2`\ny\n\n"
+              "**[praise][bug] Good fix of the old bug**\n\nApprove with suggestions")
+
+    def setUp(self):
+        self._complete = gateway.complete
+        self.prompts, self.reply = [], "PASS"
+        gateway.complete = lambda task, prompt: (self.prompts.append(prompt), self.reply)[1]
+        self.addCleanup(setattr, gateway, "complete", self._complete)
+
+    def test_the_judge_is_told_how_the_tag_vocabulary_maps(self):
+        judging.judge_review("a request", "Approve")
+        self.assertIn("'Approve with suggestions' is PASS unless a finding carries [bug]",
+                      self.prompts[0])
+        self.assertIn("a disagreement is never INCONCLUSIVE", self.prompts[0])
+
+    def test_a_judge_pass_over_a_bug_tagged_finding_is_a_fail(self):
+        v = judging.judge_review("a request", self.REVIEW)
+        self.assertEqual(v["verdict"], "fail")
+        self.assertIn("[suggestion][bug] The query never fires", v["critique"])
+        self.assertNotIn("[praise]", v["critique"])
+
+    def test_plain_suggestions_stay_a_pass(self):
+        v = judging.judge_review("a request", self.REVIEW.replace("[suggestion][bug]", "[suggestion]"))
+        self.assertEqual(v["verdict"], "pass")
+
+    def test_a_bug_left_under_follow_ups_does_not_fail_the_pr(self):
+        r = "**[suggestion] x**\n\n## Follow-ups\n- [suggestion][bug] later\n\nApprove with suggestions"
+        self.assertEqual(judging.bug_findings(r), [])
+        self.assertEqual(judging.judge_review("a request", r)["verdict"], "pass")
+
+    def test_the_reviewer_keeps_only_its_own_closing_line(self):
+        p = judging.review_request("https://x/pull/1", "r", "a request")
+        self.assertIn("end with THAT line only and add no second verdict", p)
+
+    def test_the_caps_closing_line_is_not_a_follow_up(self):
+        self.assertEqual(judging.follow_ups("## Follow-ups\n- a\n\nApprove with suggestions"), "- a")
+        self.assertEqual(judging.follow_ups("## Follow-ups\n- a\n\nRequest changes"), "- a")
+
+
 class JudgeConfirmationTests(unittest.TestCase):
     """`claude -p` exposes no temperature/top-p/seed (65 flags, none for sampling), so a judge on
     the Claude backend is sampled and cannot be pinned the way the OpenAI-compatible path already

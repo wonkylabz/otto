@@ -706,7 +706,8 @@ _FOLLOW_UPS_RE = re.compile(r"^(?:#{1,6}\s*\**\s*follow[- ]?ups?\b[^\n]*"
                             r"(?=^#{1,2}\s|^(?:#{1,6}\s*\**|\*\*)\s*(?:could not assess|verdict)\b"
                             r"|^(?:could not assess|verdict)\s*:|\Z)",
                             re.I | re.M | re.S)
-_VERDICT_LINE_RE = re.compile(r"\n\W*(?:PASS|CHANGES|INCONCLUSIVE)\W*$")
+_VERDICT_LINE_RE = re.compile(r"\n\W*(?:PASS|CHANGES|INCONCLUSIVE|Request changes"
+                              r"|Approve(?: with suggestions)?)\W*$")
 # Only a placeholder: "None." / "None found" / "None — clean", never "None of the helpers…".
 _NO_FOLLOW_UPS_RE = re.compile(
     r"[\W_]*(?:none|nothing|n/?a|no follow[- ]?ups?)"
@@ -756,6 +757,17 @@ def qa_review_request(pr_url, repo, request, checkout=None, checkout_error=None,
         "or INCONCLUSIVE (could not be empirically proven either way — say why).")
 
 
+# A user's review cap brings its own tags and closing line (web-a9ac0745-d1: "Approve with
+# suggestions" over plain [suggestion]s read as contradictory -> INCONCLUSIVE, PR dead-ended).
+_REVIEW_TAGS = (
+    "Some reviewers tag findings [blocking] / [suggestion] / [nitpick] instead. [blocking], and "
+    "any finding also tagged [bug] (e.g. [suggestion][bug]), is must-fix: FAIL. A [suggestion] "
+    "without [bug], a [nitpick] or a [praise] is not: PASS. So 'Request changes' is FAIL, "
+    "'Approve' is PASS, and 'Approve with suggestions' is PASS unless a finding carries [bug]. "
+    "When the review's closing lines disagree, the tags decide — a disagreement is never "
+    "INCONCLUSIVE.")
+
+
 # Both post-PR judges read a transcript and answer PASS/FAIL/INCONCLUSIVE about the PR. They were
 # two 27-line functions already sharing a parser and an adverse predicate, differing only in the
 # prose below — so the scaffold (the empty guard, the conventions block, the transcript clip, the
@@ -797,7 +809,8 @@ _TRANSCRIPT_JUDGES = {
                     "  FAIL — the review itself raised must-fix or should-fix findings (correctness, "
                     "security, blast-radius, robustness, unmet requirement).\n"
                     "  INCONCLUSIVE — the review couldn't assess it (empty diff, blocked, or its "
-                    "own verdict was unclear).",
+                    "own verdict was unclear).\n"
+                    + _REVIEW_TAGS,
         "closing": "On the next line(s), list the concrete findings to address so the next fix "
                    "attempt can act on them (omit if PASS).",
     },
@@ -891,16 +904,37 @@ def review_request(pr_url, repo, request, prior=None, checkout=None, checkout_er
         "review found — a fix round acts on your findings verbatim, and a description that "
         "grows a section per round becomes a log of Otto's own attempts instead of a "
         "description of the change (measured: webapp#565).\n\n"
-        "End your reply with a final line that is exactly one of: PASS (no must-fix or "
-        "should-fix findings — safe to merge), CHANGES (there ARE must-fix/should-fix findings — "
-        "list each concisely so they can be addressed), or INCONCLUSIVE (couldn't review, e.g. "
-        "an empty diff — say why).")
+        "If your own instructions prescribe a closing verdict line, end with THAT line only and "
+        "add no second verdict. Otherwise end your reply with a final line that is exactly one "
+        "of: PASS (no must-fix or should-fix findings — safe to merge), CHANGES (there ARE "
+        "must-fix/should-fix findings — list each concisely so they can be addressed), or "
+        "INCONCLUSIVE (couldn't review, e.g. an empty diff — say why).")
 
 
 def judge_review(request, review_result, project=None, checks="", scoped=False):
     """Judge a review transcript: pass=clean, fail=must/should-fix findings. Shares
     `_parse_qa_verdict` with `judge_qa` — deliberately the same verdict vocabulary."""
-    return _judge_transcript("review", request, review_result, project, checks, scoped)
+    verdict = _judge_transcript("review", request, review_result, project, checks, scoped)
+    bugs = verdict["verdict"] == "pass" and bug_findings(review_result)
+    if bugs:
+        trace("REVIEW", f"verdict=fail — PASS overruled: {len(bugs)} finding(s) tagged [bug]")
+        verdict = {"verdict": "fail",
+                   "critique": "The review tagged these findings [bug]:\n" + "\n".join(bugs)}
+    return verdict
+
+
+_TAG_RUN_RE = re.compile(r"^[\s*>#-]*((?:\[[A-Za-z-]+\])+)(.*)$", re.M)
+
+
+def bug_findings(review):
+    """Finding lines a reviewer tagged `[bug]`, outside its Follow-ups. Pure. A floor under the
+    judge: it missed a [suggestion][bug] 2/12 samples, and a PASS is never re-sampled."""
+    body = review or ""
+    deferred = follow_ups(body)
+    if deferred:
+        body = body.replace(deferred, "")
+    return [m.group(0).strip() for m in _TAG_RUN_RE.finditer(body)
+            if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()]
 
 
 def error_verdict(result):
