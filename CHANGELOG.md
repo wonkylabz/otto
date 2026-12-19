@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A new chat now opens with a plain "Hi!".** The longer "I'm Otto…" welcome and its three suggestion chips are gone. Reload the page to pick it up.
+
 ## [0.18.2] - 2026-12-19
 
 ### Fixed

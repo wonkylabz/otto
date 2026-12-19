@@ -290,11 +290,6 @@
   .supwatch.flag .supdot { background: var(--warn); }
 
   .greeting { color: var(--text-2); }
-  .chips { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
-  .chip { font-size: calc(13px*var(--fs)); color: var(--text); background: var(--raised);
-    border: 1px solid var(--line); padding: 8px 12px; border-radius: var(--r-md); cursor: pointer; transition: border-color .15s, transform .1s; }
-  .chip:hover { border-color: var(--accent); transform: translateY(-1px); }
-  .chip .tag { color: var(--dim); }
 
   .gate { border: 1px solid var(--warn-line); background: var(--warn-soft);
     border-left: 3px solid var(--warn); border-radius: var(--r-md); padding: 15px 17px; margin-top: 4px; }

@@ -970,14 +970,7 @@ function carryContextForSubmit(force){
     + lines.join("\n\n");
 }
 
-function greeting(){ const c=enoMsg();
-  c.innerHTML=`<p class="greeting">I'm Otto. Tell me what you need — I'll route it to the right agent, run it, and check with you before anything changes.</p>
-    <div class="chips">
-      <div class="chip" data-q="what's open on the board right now">what's on the board <span class="tag">· read</span></div>
-      <div class="chip" data-q="give me a deploy status overview for production">deploy status <span class="tag">· read</span></div>
-      <div class="chip" data-q="give me a board status overview of open PRs">open PRs <span class="tag">· read</span></div>
-    </div>`;
-  c.querySelectorAll(".chip").forEach(ch=>ch.addEventListener("click",()=>{ if(!busy) submit(ch.dataset.q); })); }
+function greeting(){ enoMsg().innerHTML=`<p class="greeting">Hi!</p>`; }
 
 /* ---- "thinking" indicator: animated dots in the chat while work runs in the background ---- */
 function showThinking(content, label){
