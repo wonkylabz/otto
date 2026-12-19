@@ -1806,10 +1806,12 @@ def looks_like_thinking(text):
     emitting content whose first line is the literal word 'thought' followed by pages of
     deliberation (with the real answer buried at the tail). Deliberately precise — a first
     line of exactly 'thought'/'thinking' or an opening think-tag — so a genuine answer that
-    merely starts with 'Thoughtful…' never matches."""
+    merely starts with 'Thoughtful…' never matches. Also a first line of exactly 'Thinking
+    Process:' (qwen4 on litert-lm, observed live, sometimes bolded or as a heading)."""
     t = (text or "").lstrip()
-    first = t.split("\n", 1)[0].strip().lower()
-    return first in ("thought", "thinking", "thought:", "thinking:") or \
+    first = t.split("\n", 1)[0].strip().strip("*#_ ").lower()
+    return first in ("thought", "thinking", "thought:", "thinking:",
+                     "thinking process", "thinking process:") or \
         t.lower().startswith(("<think>", "<thought>"))
 
 

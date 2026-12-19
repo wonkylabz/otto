@@ -839,9 +839,30 @@ class LocalExecTests(unittest.TestCase):
     def test_looks_like_thinking_detects_leaks_precisely(self):
         self.assertTrue(gateway.looks_like_thinking("thought\nThe user wants me to review…"))
         self.assertTrue(gateway.looks_like_thinking("<think>hmm</think>"))
+        self.assertTrue(gateway.looks_like_thinking("Thinking Process:\nThe user wants JSON…"))
+        self.assertTrue(gateway.looks_like_thinking("**Thinking Process:**\n1. Analyze…"))
+        self.assertTrue(gateway.looks_like_thinking("## Thinking Process\n1. Analyze…"))
+        self.assertFalse(gateway.looks_like_thinking("Thinking process improvements: …"))
         self.assertFalse(gateway.looks_like_thinking("Thoughtful analysis of the PR: …"))
         self.assertFalse(gateway.looks_like_thinking("OK"))
         self.assertFalse(gateway.looks_like_thinking(""))
+
+    def test_cheap_tier_nudges_a_thinking_process_leak(self):
+        # qwen4 on litert-lm, observed live: the deliberation leaks into content under a
+        # 'Thinking Process:' heading, with no tag and no self-correction markers.
+        calls = []
+
+        def fake_chat(m, messages, max_tokens, timeout):
+            calls.append(messages)
+            if len(calls) == 1:
+                return {"choices": [{"message": {
+                    "content": "Thinking Process:\nThe user wants a JSON object only."}}]}
+            return {"choices": [{"message": {"content": '{"ok":true}'}}]}
+        gateway._chat = fake_chat
+        out = gateway._openai_complete(
+            {"name": "local", "base_url": "http://x/v1", "model": "q"}, "reply with json")
+        self.assertEqual(out, '{"ok":true}')
+        self.assertEqual(len(calls), 2)
 
     def test_cheap_tier_nudges_a_thought_leak_in_content(self):
         # The clarify-tier failure, second shape: the think-stream leaked INTO content with
