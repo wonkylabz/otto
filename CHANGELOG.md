@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-19
+
 ### Fixed
 
 - **A review that ends "Approve with suggestions" no longer stalls the PR.** With your own review skill as the review capability, Otto also asked for a PASS/CHANGES line. The reviewer wrote both, and the two lines could disagree. The review loop now reads your skill's own closing line. Plain `[suggestion]`s pass. A finding tagged `[bug]` (for example `[suggestion][bug]`) or `[blocking]` sends a fix round. Restart the worker to pick it up.
@@ -863,7 +865,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.2...HEAD
+[0.18.2]: https://github.com/wonkylabz/otto/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/wonkylabz/otto/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/wonkylabz/otto/compare/v0.17.5...v0.18.0
 [0.17.5]: https://github.com/wonkylabz/otto/compare/v0.17.4...v0.17.5
