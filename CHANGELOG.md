@@ -15,6 +15,10 @@ changelog that restates it is a second copy of `git log`.
 
 - **A new chat now opens with a plain "Hi!".** The longer "I'm Otto…" welcome and its three suggestion chips are gone. Reload the page to pick it up.
 
+### Fixed
+
+- **A follow-up review that marks a `[bug]` finding resolved no longer blocks the PR.** The re-review lists earlier findings with their tags and writes "— resolved" after each. Otto read those as still open, the fix round had nothing to change, and the card went to Blocked as INCONCLUSIVE. A finding marked resolved, fixed or addressed now counts as closed; "not resolved" still fails. Restart the worker to pick it up.
+
 ## [0.18.2] - 2026-12-19
 
 ### Fixed
