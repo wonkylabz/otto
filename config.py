@@ -1090,6 +1090,14 @@ WRAP_UP_MESSAGE = (
     "[Otto run budget] You have used {used} of this run's budget. Stop gathering now and "
     "write your final report from what you already have. Name anything you did not get to "
     "check as an open question; do not start new lines of investigation.")
+# Consecutive already-seen (tool, args, result) calls before a local run's repeats are refused; 0
+# disables. Over 502 saved runs, 4 fires on 70 of 275 local ones and on none of 227 Claude ones.
+LOCAL_REPEAT_LIMIT = int(os.environ.get("OTTO_LOCAL_REPEAT_LIMIT", "4"))
+REPEAT_REFUSAL = (
+    "Error: not run (repeat {refused}). Your last {streak} calls returned output you already had, "
+    "and you have already made this exact call: its result is above and has not changed. Use it. "
+    "Move on to something you have not checked yet, or write your final report. If you are waiting "
+    "for something to change, put a `sleep` in the command.")
 LOCAL_TOOL_TIMEOUT_S = float(os.environ.get("OTTO_LOCAL_TOOL_TIMEOUT_S", "120"))
 # TRANSIENT-availability backoff for the local runtime: a 502/503/504 or a connection-level
 # error means the server is momentarily loading/restarting/overloaded ("try again later"),
