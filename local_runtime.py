@@ -744,8 +744,9 @@ def _restarted(part, parts):
 
 class _RepeatGuard:
     """Refuses a call the model already has the answer to, once it is going in circles. The streak
-    counts consecutive calls that returned a (tool, args, result) this run has seen, so any new call
-    or changed result ends it. A call that sleeps is a poll: never refused, and it ends the streak."""
+    counts consecutive calls that returned a (tool, args, result) this run has seen; a new call or a
+    changed result ends it, and only calls made since then are refused, so a check re-run after an
+    edit always runs. File edits and waits are never refused and end the streak: both change things."""
 
     def __init__(self, limit):
         self.limit, self.refused = limit, 0
@@ -759,7 +760,7 @@ class _RepeatGuard:
         return str(name), json.dumps(args, sort_keys=True, default=str)
 
     def refusal(self, name, args):
-        if (self.limit <= 0 or self.streak < self.limit or _polls(args)
+        if (self.limit <= 0 or self.streak < self.limit or name in _EDIT_TOOLS or _waits(args)
                 or self._key(name, args) not in self.calls):
             return None
         self.refused += 1
@@ -767,14 +768,23 @@ class _RepeatGuard:
 
     def record(self, name, args, out):
         key = self._key(name, args)
-        result = (key, str(out))
-        self.streak = self.streak + 1 if result in self.results and not _polls(args) else 0
-        self.calls.add(key)
-        self.results.add(result)
+        changes = ((name in _EDIT_TOOLS and not isinstance(out, ToolError)) or _waits(args)
+                   or (isinstance(out, ToolError) and " timed out after " in out))
+        self.streak = 0 if changes or (key, str(out)) not in self.results else self.streak + 1
+        if not self.streak:
+            self.calls.clear()
+        if not changes:
+            self.calls.add(key)
+        self.results.add((key, str(out)))
 
 
-def _polls(args):
-    return bool(re.search(r"\bsleep\s+[\d$]", str((args or {}).get("command") or "")))
+_EDIT_TOOLS = ("Edit", "Write")
+
+
+def _waits(args):
+    """Does this command pause (`sleep 5`, `sleep "$N"`, `time.sleep(1)`)? Then it is a poll."""
+    command = args.get("command") if isinstance(args, dict) else None
+    return bool(re.search(r"""\bsleep\s*[\s(]\s*["']?[\d$.]""", str(command or "")))
 
 
 def _unique_call_ids(calls, seen):
@@ -1557,6 +1567,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                                      "content": config.STEER_MESSAGE.format(instruction=instruction)})
                     _emit(sink, on_event, {"type": "otto-steer", "text": instruction,
                                            "delivered": True})
+                    repeats.forget()       # "the VPN is up, retry" must be able to retry
             used = _budget_used(_turn, max_turns, started, deadline)
             if wrap_msg is None and used:
                 wrap_msg = {"role": "user", "content": config.WRAP_UP_MESSAGE.format(used=used)}

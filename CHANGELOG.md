@@ -13,7 +13,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
-- **A local model that goes in circles is stopped from repeating itself.** Some local runs made the same tool calls over and over, getting the same output each time (up to 38 times in one QA run, and a fifth of all local tool calls in one week). After 4 calls in a row that return nothing new, Otto now refuses a call it has already answered and tells the model to use the result it has. Any new call or changed result lifts it, and a command with a `sleep` in it is never refused. `OTTO_LOCAL_REPEAT_LIMIT` changes the number; `0` turns it off. Restart the worker to pick it up.
+- **A local model that goes in circles is stopped from repeating itself.** Some local runs made the same tool calls over and over, getting the same output each time (up to 38 times in one QA run, and a fifth of all local tool calls in one week). After 4 calls in a row that return nothing new, Otto now refuses a call it has already answered and tells the model to use the result it has. Any new call, changed result, file edit or correction from you lifts it, and a command that waits with `sleep` is never refused. `OTTO_LOCAL_REPEAT_LIMIT` changes the number; `0` turns it off. Restart the worker to pick it up.
 
 ## [0.18.3] - 2026-12-21
 

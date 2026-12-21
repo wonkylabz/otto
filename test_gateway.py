@@ -2080,6 +2080,53 @@ class LocalRuntimeTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse([r for r in self._loop(turns) if "not run (repeat" in r])
 
+    def test_a_check_rerun_after_an_edit_always_runs(self):
+        flag = os.path.join(self.tmp, "f")
+        check = self._bash(f"cat {flag} 2>/dev/null || echo FAIL")
+        reads = [self._bash(f"echo {c}") for c in "abcd"]
+        res = self._loop([check, *reads, self._bash(f"echo PASS > {flag}"), *reads, check])
+        self.assertIn("PASS", res[-1])
+
+    def test_toggling_an_edit_back_is_never_refused(self):
+        path = os.path.join(self.tmp, "g")
+        with open(path, "w") as f:
+            f.write("x")
+        cat = self._bash(f"cat {path}")
+
+        def edit(a, b):
+            return self._tool_call("Edit", {"file_path": path, "old_string": a, "new_string": b})
+        res = self._loop([cat, edit("x", "y"), cat, edit("y", "x"), cat] * 4)
+        self.assertFalse([r for r in res if "not run (repeat" in r])
+        with open(path) as f:
+            self.assertEqual(f.read(), "x")
+
+    def test_a_steer_lifts_the_refusal(self):
+        steer = mock.Mock()
+        steer.take.side_effect = [[]] * 7 + [["VPN is up, retry"]] + [[]] * 9
+        self._script([self._bash("echo A")] * 8 + [{"role": "assistant", "content": "**TLDR** — ok"}])
+        local_runtime.run_json("x", allowed_tools=config.WRITE_TOOLS, cwd=self.tmp, steer=steer,
+                               model_entry=dict(self.MODEL, max_turns=100))
+        res = [str(mm["content"]) for mm in self.requests[-1]["messages"] if mm.get("role") == "tool"]
+        self.assertIn("not run (repeat", res[6])
+        self.assertNotIn("not run (repeat", res[7])
+
+    def test_arguments_that_are_not_an_object_never_crash_the_guard(self):
+        for limit in (4, 0):
+            for args in (["ls"], "ls", 3, None):
+                with mock.patch.object(config, "LOCAL_REPEAT_LIMIT", limit), self.subTest((limit, args)):
+                    self._loop([self._tool_call("Bash", args)] * 7)
+
+    def test_a_wait_is_recognised_however_it_is_written(self):
+        for command in ("sleep 5; x", 'sleep "$N"', "python3 -c 'import time; time.sleep(.1)'"):
+            self.assertTrue(local_runtime._waits({"command": command}), command)
+        for command in ("grep -n sleep a.py", "echo sleepy 5"):
+            self.assertFalse(local_runtime._waits({"command": command}), command)
+        guard = local_runtime._RepeatGuard(2)
+        for _ in range(6):
+            self.assertIsNone(guard.refusal("Bash", {"command": "tail -f x"}))
+            guard.record("Bash", {"command": "tail -f x"},
+                         local_runtime.ToolError("Error: Bash timed out after 120s"))
+
     def test_rereading_an_elided_result_is_not_a_loop(self):
         real, n = local_runtime._chat_step, []
 
