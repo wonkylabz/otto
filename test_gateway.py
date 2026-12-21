@@ -9320,11 +9320,15 @@ class ReadDenyTests(unittest.TestCase):
         with open(path, "w") as f:
             f.write("{}")
         try:
-            for cwd in (None, root):
-                m = file_safety.read_deny_mounts(cwd=cwd)
-                real = os.path.realpath(path)
-                self.assertTrue(any(m[i:i + 2] == ["--dev-bind", "/dev/null"] and m[i + 2] in (path, real)
-                                    for i in range(len(m) - 2)), f"no mount for cwd={cwd}")
+            real = os.path.realpath(path)
+            # Any other cwd: hidden by the tmpfs over data/, and nothing binds it back.
+            m = file_safety.read_deny_mounts(cwd=None)
+            self.assertIn(os.path.realpath(config.DATA_DIR), m[m.index("--tmpfs") + 1:][:1])
+            self.assertNotIn(real, m)
+            # Otto's own cwd keeps data/ but still masks the merge, per file.
+            m = file_safety.read_deny_mounts(cwd=root)
+            self.assertTrue(any(m[i:i + 2] == ["--dev-bind", "/dev/null"] and m[i + 2] in (path, real)
+                                for i in range(len(m) - 2)), "no mount for the Otto cwd")
         finally:
             os.remove(path)
 
@@ -9930,7 +9934,8 @@ class LocalExecShellConfinementTests(unittest.TestCase):
 
     def test_the_confined_shell_mounts_the_write_deny_set_before_the_read_masks(self):
         argv = local_runtime._confined_argv("true")
-        w = [i for i, a in enumerate(argv) if a == "--ro-bind" and argv[i + 1] == argv[i + 2]]
+        w = [i for i, a in enumerate(argv) if a in ("--ro-bind", "--ro-bind-try")
+             and argv[i + 1] == argv[i + 2]]
         self.assertTrue(w, "no write-deny mount at all")
         self.assertEqual(local_runtime._write_deny_mounts, file_safety.write_deny_mounts)
 
@@ -10123,6 +10128,110 @@ class SeatbeltConfinementTests(unittest.TestCase):
         src = inspect.getsource(file_safety.seatbelt_available)
         self.assertIn('"canary" not in', src)
         self.assertIn("not os.path.exists(probe)", src)
+
+
+class SandboxSidecarRaceTests(unittest.TestCase):
+    """SQLite deletes `otto.db-wal`/`-shm` whenever its last connection closes, which in Otto is
+    constantly (one connection per operation). A per-file mount of a sidecar globbed when the argv
+    was built made bwrap abort with "Can't find source path" if it vanished before exec (29 failed
+    tool calls in one week), and a `/dev/null` mask over a vanished file CREATED it on the host."""
+
+    def setUp(self):
+        if not file_safety.sandbox_available():
+            self.skipTest("no usable bwrap here")
+        # Not under /tmp: the plan and repo-check sandboxes put a tmpfs there, hiding the tree.
+        self.tmp = tempfile.mkdtemp(prefix="otto-sidecar-", dir="/var/tmp")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.data = os.path.join(self.tmp, "data")
+        self.cwd = os.path.join(self.data, "workspaces", "wf-x")
+        os.makedirs(self.cwd)
+        p = mock.patch.object(config, "DATA_DIR", self.data)
+        p.start()
+        self.addCleanup(p.stop)
+        home = os.path.join(self.data, "codex-home")
+        os.makedirs(home)
+        p = mock.patch.object(codex_cli, "CODEX_HOME", home)
+        p.start()
+        self.addCleanup(p.stop)
+        self.sidecars = [os.path.join(self.data, n) for n in ("otto.db-wal", "otto.db-shm")]
+        with open(os.path.join(self.data, "otto.db"), "w") as f:
+            f.write("db")
+
+    def _plant(self, text="sidecar"):
+        for p in self.sidecars:
+            with open(p, "w") as f:
+                f.write(text)
+
+    def _builders(self):
+        import repo_checks
+        return {
+            "local exec": lambda c: local_runtime._confined_argv(c, cwd=self.cwd),
+            "local plan": lambda c: local_runtime._bwrap_argv(c, cwd=self.cwd),
+            "repo checks": lambda c: repo_checks.sandbox_argv(self.cwd, c),
+            "codex": lambda c: [*codex_cli.confinement("workspace-write", self.cwd)[1],
+                                "bash", "-c", c],
+        }
+
+    def _exec(self, argv):
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+        return r.stdout + r.stderr
+
+    def test_a_sidecar_deleted_before_exec_neither_kills_the_command_nor_reappears(self):
+        for name, build in self._builders().items():
+            with self.subTest(name):
+                self._plant()
+                argv = build("echo RAN")
+                for p in self.sidecars:
+                    os.unlink(p)
+                self.assertIn("RAN", self._exec(argv))
+                self.assertEqual([p for p in self.sidecars if os.path.exists(p)], [],
+                                 "the sandbox created a sidecar on the host")
+
+    def test_a_sidecar_that_appears_after_the_argv_is_built_stays_unreadable(self):
+        for name, build in self._builders().items():
+            with self.subTest(name):
+                for p in self.sidecars:
+                    if os.path.exists(p):
+                        os.unlink(p)
+                argv = build(f"cat {self.sidecars[0]} 2>&1; echo DONE")
+                self._plant("canary-wal-page")
+                out = self._exec(argv)
+                self.assertIn("DONE", out)
+                self.assertNotIn("canary-wal-page", out)
+
+    def test_a_write_denied_checkout_under_data_stays_read_only(self):
+        """A registered repo's managed clone lives in `data/repos/`, which the directory mask
+        binds back: binding it back read-write must not undo its write-deny."""
+        live = os.path.join(self.data, "repos", "slug")
+        os.makedirs(live)
+        f = os.path.join(live, "README")
+        with open(f, "w") as fh:
+            fh.write("orig")
+        with mock.patch.object(file_safety, "_registered_repo_paths", lambda: [live]):
+            argv = local_runtime._confined_argv(f"cat {f}; echo evil > {f} 2>/dev/null; echo DONE",
+                                                cwd=self.cwd)
+        out = self._exec(argv)
+        self.assertIn("origDONE", out.replace("\n", ""), "a live checkout must stay readable")
+        with open(f) as fh:
+            self.assertEqual(fh.read(), "orig")
+
+    def test_only_a_target_under_data_may_vanish_without_failing_closed(self):
+        outside = os.path.join(self.tmp, "settings.json")
+        with open(outside, "w") as f:
+            f.write("{}")
+        m = file_safety._ro_mounts([outside, os.path.join(self.data, "otto.db*")])
+        self.assertEqual(m[m.index(outside) - 1], "--ro-bind")
+        self.assertIn("--ro-bind-try", m)
+
+    def test_the_clone_bound_back_keeps_the_roots_writability(self):
+        """The directory mask binds the clones back; a read-only sandbox must not gain a hole."""
+        f = os.path.join(self.cwd, "probe")
+        cmd = f"echo hi > {f} 2>/dev/null; echo DONE"
+        self.assertIn("DONE", self._exec(local_runtime._bwrap_argv(cmd, cwd=self.cwd)))
+        self.assertFalse(os.path.exists(f), "the plan sandbox wrote into the clone")
+        self.assertIn("DONE", self._exec(local_runtime._confined_argv(cmd, cwd=self.cwd)))
+        self.assertTrue(os.path.exists(f), "the execution shell can no longer write its clone")
 
 
 class LocalPlanModeTests(unittest.TestCase):

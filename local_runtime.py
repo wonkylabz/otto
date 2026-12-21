@@ -246,7 +246,8 @@ def _confined_argv(command, cwd=None):
     argv = ["bwrap", "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
             "--unshare-user", "--die-with-parent"]
     argv += _write_deny_mounts(cwd)     # before the read masks: a later mount wins
-    argv += _read_deny_mounts(cwd)
+    argv += _read_deny_mounts(cwd, writable=True)
+    argv += file_safety.rebound_write_deny_mounts(cwd)
     if cwd:
         argv += ["--chdir", cwd]
     return argv + ["bash", "-lc", command]
