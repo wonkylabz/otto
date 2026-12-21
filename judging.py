@@ -926,7 +926,7 @@ def judge_review(request, review_result, project=None, checks="", scoped=False):
 _TAG_RUN_RE = re.compile(r"^[\s*>#-]*(?:\d+[.)]\s*\**)?((?:\[[A-Za-z-]+\])+)(.*)$", re.M)
 # The reviewer's own status after the finding's title: "— resolved.", "- fixed in 3f2a". Never
 # "not resolved" / "unresolved", which keep it open.
-_RESOLVED_RE = re.compile(r"\s[\u2014\u2013:-]\s*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)\b",
+_RESOLVED_RE = re.compile(r"\s[\u2014\u2013:-][^\w\n]*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)\b",
                           re.I)
 
 
