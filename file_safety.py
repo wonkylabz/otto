@@ -268,6 +268,9 @@ def _secret_store_globs():
         os.path.join(home, ".claude", ".credentials.json"),
         os.path.join(home, ".config", "1Password", "**"),
         os.path.join(home, ".op", "**"),
+        # gcloud's login and ADC: a factory run planned against a live GCS backend with the
+        # operator's Owner credentials and left a state lock (gcp#27). repo_checks masks it too.
+        os.path.join(home, ".config", "gcloud", "**"),
         # Editor history: a copy of every version of every file, tokens included.
         os.path.join(home, ".config", "Cursor", "User", "History", "**"),
         os.path.join(home, ".config", "Code", "User", "History", "**"),
