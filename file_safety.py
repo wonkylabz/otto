@@ -397,7 +397,9 @@ def _mask_mounts(patterns, skip=()):
             if os.path.isdir(path):
                 mounts += ["--tmpfs", path]
             elif os.path.isfile(path):
-                mounts += ["--ro-bind", "/dev/null", path]
+                # --dev-bind: --ro-bind mounts nodev, so the device could not be opened (EACCES)
+                # and a mere read failed, e.g. terraform parsing ~/.netrc (gcp#19).
+                mounts += ["--dev-bind", "/dev/null", path]
     return mounts
 
 
