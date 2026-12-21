@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 import unittest
@@ -1700,6 +1701,24 @@ class DigestWiringTests(unittest.TestCase):
         src = ui_src()
         self.assertIn('id="quietchip"', src)
         self.assertIn("applyQuiet(d.digest)", src)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_header_chip_says_quiet_only_during_quiet_hours(self):
+        src = ui_src()
+        fn = src[src.index("function quietLabel("):src.index("function applyQuiet(")]
+        base = {"quiet_start_h": 20, "quiet_end_h": 7, "digest_hour": 8}
+        off = {"quiet_start_h": -1, "quiet_end_h": -1, "digest_hour": -1}
+        cases = [
+            ({**base, "quiet": False, "held": 14}, "14 updates held until 08:00"),
+            ({**base, "quiet": True, "held": 3}, "Quiet until 07:00 · 3 held"),
+            ({**base, "quiet": True, "held": 0}, "Quiet until 07:00"),
+            ({**base, "digest_hour": 6, "quiet": False, "held": 1}, "1 update held until 07:00"),
+            ({**off, "quiet": False, "held": 2}, "2 updates sending soon"),
+        ]
+        js = fn + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}.map(c=>quietLabel(c).text)))"
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [want for _, want in cases])
 
 
 class NotificationSourceTests(unittest.TestCase):

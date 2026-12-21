@@ -12,6 +12,7 @@
   .wordmark > span { display: block; font-size: 0; line-height: 1; }
   .wordmark span.ver { display: inline; font-size: calc(11px*var(--fs)); color: var(--dim); }
   .status .estop { min-height: 44px; }
+  .status > .quietchip { display: none; }
   .hint { display: none; }
 
   /* Bottom tab bar: four primary views + More (the skill's limit is 5) */

@@ -1212,15 +1212,27 @@ function applyFactory(st){
       +`with no human approval. Admin → Mode to pause or stop it.`;
 }
 
-/* The QUIET chip: informational pushes are being held (quiet hours, or a daily digest is set). */
+/* The held-pushes chip. Two different states: quiet hours are on NOW, or pushes are merely waiting
+   for the daily digest — "QUIET" for the second read as a mode that wasn't on. */
+function quietLabel(st){
+  const hour=h=>Number.isInteger(h)&&h>=0&&h<=23, hh=h=>String(h).padStart(2,"0")+":00";
+  const {quiet_start_h:s, quiet_end_h:e, digest_hour:d}=st, n=st.held||0;
+  const inWin=h=>hour(s)&&hour(e)&&s!==e&&(s<e?h>=s&&h<e:h>=s||h<e);
+  // digest.is_due: a digest hour inside the quiet window is deferred to the window's end.
+  const send=hour(d)?(inWin(d)?e:d):(st.quiet?e:null);
+  const when=send===null?"shortly":`at ${hh(send)}`, ups=`${n} update${n===1?"":"s"}`;
+  return {
+    text:st.quiet?`Quiet until ${hh(e)}${n?` · ${n} held`:""}`:`${ups} ${send===null?"sending soon":`held until ${hh(send)}`}`,
+    title:(st.quiet?`Quiet hours are on until ${hh(e)}. `:"Quiet hours are off right now. ")
+      +(n?`${ups} (finished runs, factory status) will reach your phone as one digest ${when}. `:"Nothing is held yet. ")
+      +"Approvals, questions and anything needing you still ring. Admin → Runtime settings → Notifications.",
+  };
+}
 function applyQuiet(st){
   const chip=document.getElementById("quietchip");
   if(!chip) return;
-  const on=!!(st&&(st.quiet||st.held));
-  chip.hidden=!on;
-  if(on) chip.textContent=st.held?`QUIET · ${st.held}`:"QUIET";
-  if(on) chip.title=(st.quiet?"Quiet hours: finish and status pushes are held. ":"Held for the daily digest. ")
-    +`${st.held||0} waiting. Approvals, questions and anything needing you still ring. Admin → Runtime settings → Notifications.`;
+  chip.hidden=!(st&&(st.quiet||st.held));
+  if(!chip.hidden){ const l=quietLabel(st); chip.textContent=l.text; chip.title=l.title; }
 }
 
 async function toggleEstop(){
