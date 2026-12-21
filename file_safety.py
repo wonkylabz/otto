@@ -412,6 +412,15 @@ def _claude_needs():
             os.path.realpath(os.path.join(home, ".claude", ".credentials.json"))}
 
 
+def _bound_back(cwd):
+    """The `data/` subtrees `_data_allowlist` binds back over its tmpfs: the clones, and the
+    run's own cwd when it lives under `data/`."""
+    data = os.path.realpath(config.DATA_DIR)
+    c = os.path.realpath(cwd) if cwd else ""
+    return [os.path.join(data, "workspaces"), os.path.join(data, "repos"),
+            *([c] if c.startswith(data + os.sep) else [])]
+
+
 def _data_allowlist(cwd, writable=True):
     """A tmpfs over DATA_DIR with only what a run may see bound back: the clones, its own cwd,
     its own uploads. An allowlist, so a store added tomorrow is hidden by
@@ -420,14 +429,7 @@ def _data_allowlist(cwd, writable=True):
     `writable=False` for a read-only root, which must not gain writable holes here."""
     data = os.path.realpath(config.DATA_DIR)
     bind = "--bind" if writable else "--ro-bind"
-    binds = []
-    for sub in ("workspaces", "repos"):
-        p = os.path.join(data, sub)
-        if os.path.isdir(p):
-            binds += [bind, p, p]
-    c = os.path.realpath(cwd) if cwd else ""
-    if c.startswith(data + os.sep) and os.path.isdir(c):
-        binds += [bind, c, c]
+    binds = [a for p in _bound_back(cwd) if os.path.isdir(p) for a in (bind, p, p)]
     for name in _UPLOAD_GRANT.get():
         p = os.path.join(data, "uploads", name)
         if os.path.isdir(p):
@@ -491,6 +493,20 @@ def write_deny_mounts(cwd=None):
     deleting it needs it to exist, which is what is protected."""
     patterns = denied_globs(allow_cwd=cwd)
     return [*_pin_ancestors(patterns), *_ro_mounts(patterns)]
+
+
+def rebound_write_deny_mounts(cwd=None):
+    """The write-deny mounts the `data/` mask undid: `_data_allowlist` binds the clones back
+    read-write AFTER `write_deny_mounts`, and a registered repo's managed clone (`data/repos/`)
+    is write-denied. Mount these after `read_deny_mounts(writable=True)`; they are all readable."""
+    if _reads_allowed_from(cwd) or not os.path.isdir(config.DATA_DIR):
+        return []
+    roots = _bound_back(cwd)
+    m = _ro_mounts(denied_globs(allow_cwd=cwd))
+    return [a for i in range(0, len(m), 3)
+            if any(os.path.realpath(m[i + 1]) == r or os.path.realpath(m[i + 1]).startswith(r + os.sep)
+                   for r in roots)
+            for a in m[i:i + 3]]
 
 
 def _pin_ancestors(patterns):

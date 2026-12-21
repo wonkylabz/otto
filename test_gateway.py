@@ -10192,6 +10192,22 @@ class SandboxSidecarRaceTests(unittest.TestCase):
                 self.assertIn("DONE", out)
                 self.assertNotIn("canary-wal-page", out)
 
+    def test_a_write_denied_checkout_under_data_stays_read_only(self):
+        """A registered repo's managed clone lives in `data/repos/`, which the directory mask
+        binds back: binding it back read-write must not undo its write-deny."""
+        live = os.path.join(self.data, "repos", "slug")
+        os.makedirs(live)
+        f = os.path.join(live, "README")
+        with open(f, "w") as fh:
+            fh.write("orig")
+        with mock.patch.object(file_safety, "_registered_repo_paths", lambda: [live]):
+            argv = local_runtime._confined_argv(f"cat {f}; echo evil > {f} 2>/dev/null; echo DONE",
+                                                cwd=self.cwd)
+        out = self._exec(argv)
+        self.assertIn("origDONE", out.replace("\n", ""), "a live checkout must stay readable")
+        with open(f) as fh:
+            self.assertEqual(fh.read(), "orig")
+
     def test_the_clone_bound_back_keeps_the_roots_writability(self):
         """The directory mask binds the clones back; a read-only sandbox must not gain a hole."""
         f = os.path.join(self.cwd, "probe")
