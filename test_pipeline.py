@@ -906,6 +906,17 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
         self.assertEqual(judging.bug_findings(r), [])
         self.assertEqual(judging.judge_review("a request", r)["verdict"], "pass")
 
+    def test_a_follow_up_round_reporting_a_bug_resolved_does_not_fail_the_pr(self):
+        # A follow-up review re-lists earlier findings with their tags and marks each resolved;
+        # the floor read those as open, so the fix round had nothing to do (gcp#9, gcp#10).
+        r = ("- **[blocking][bug] R29 test never runs** — resolved. `SPEC.md:259` now names it.\n"
+             "- **[suggestion][bug] `plan.yml:15-21` (no fail-fast in guard)** — resolved.\n"
+             "- [bug] cache key - fixed in 3f2a.\n\nPASS")
+        self.assertEqual(judging.bug_findings(r), [])
+        still = ("- **[blocking][bug] R29 test never runs** — not resolved: the target is unchanged.\n"
+                 "- [bug] the retry is unresolved\n- **[bug] resolved flag is never cleared**\n")
+        self.assertEqual(len(judging.bug_findings(still)), 3)
+
     def test_a_numbered_bug_finding_is_found_too(self):
         self.assertEqual(judging.bug_findings("1. **[suggestion][bug] y**\n2) [bug] z\n3. plain"),
                          ["1. **[suggestion][bug] y**", "2) [bug] z"])

@@ -924,17 +924,23 @@ def judge_review(request, review_result, project=None, checks="", scoped=False):
 
 
 _TAG_RUN_RE = re.compile(r"^[\s*>#-]*(?:\d+[.)]\s*\**)?((?:\[[A-Za-z-]+\])+)(.*)$", re.M)
+# The reviewer's own status after the finding's title: "— resolved.", "- fixed in 3f2a". Never
+# "not resolved" / "unresolved", which keep it open.
+_RESOLVED_RE = re.compile(r"\s[\u2014\u2013:-]\s*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)\b",
+                          re.I)
 
 
 def bug_findings(review):
     """Finding lines a reviewer tagged `[bug]`, outside its Follow-ups. Pure. A floor under the
-    judge: it missed a [suggestion][bug] 2/12 samples, and a PASS is never re-sampled."""
+    judge: it missed a [suggestion][bug] 2/12 samples, and a PASS is never re-sampled. A follow-up
+    round re-lists earlier findings with their tags and marks each resolved; those are not open."""
     body = review or ""
     deferred = follow_ups(body)
     if deferred:
         body = body.replace(deferred, "")
     return [m.group(0).strip() for m in _TAG_RUN_RE.finditer(body)
-            if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()]
+            if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()
+            and not _RESOLVED_RE.search(m.group(2))]
 
 
 def error_verdict(result):
