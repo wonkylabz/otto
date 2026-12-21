@@ -9323,7 +9323,7 @@ class ReadDenyTests(unittest.TestCase):
             for cwd in (None, root):
                 m = file_safety.read_deny_mounts(cwd=cwd)
                 real = os.path.realpath(path)
-                self.assertTrue(any(m[i] == "--ro-bind" and m[i + 2] in (path, real)
+                self.assertTrue(any(m[i:i + 2] == ["--dev-bind", "/dev/null"] and m[i + 2] in (path, real)
                                     for i in range(len(m) - 2)), f"no mount for cwd={cwd}")
         finally:
             os.remove(path)
@@ -9350,6 +9350,24 @@ class ReadDenyTests(unittest.TestCase):
                     (".ssh", "id_ed25519"), (".gnupg", "secring.gpg")]:
             self.assertTrue(file_safety.is_read_denied(os.path.join(home, *rel)),
                             f"{os.path.join(*rel)} is readable by any run")
+
+    @unittest.skipUnless(file_safety.sandbox_available(), "needs a working bwrap")
+    def test_a_masked_file_reads_as_empty_not_as_an_error(self):
+        """Under --ro-bind the /dev/null mask could not be opened (EACCES), so every `terraform
+        init` failed parsing ~/.netrc and QA could never run a repo's tests (gcp#19). A write
+        through the mask must not reach the real file either."""
+        home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        with open(os.path.join(home, ".netrc"), "w") as fh:
+            fh.write("machine x login u password s3cret\n")
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            argv = file_safety.claude_argv(["sh", "-c", f"cat {home}/.netrc; echo rc=$?; echo x > {home}/.netrc"],
+                                          cwd=home)
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=30).stdout
+        self.assertNotIn("s3cret", out)
+        self.assertIn("rc=0", out, out)
+        with open(os.path.join(home, ".netrc")) as fh:
+            self.assertIn("s3cret", fh.read())
 
     def test_the_credential_deny_survives_the_otto_cwd_exemption(self):
         """The exemption is about Otto's own state. A run reading the audit trail still has no
