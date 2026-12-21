@@ -378,12 +378,13 @@ _SANDBOX_PROBE = "/var/tmp/.otto-sandbox-probe"
 
 
 def _ro_mounts(patterns):
-    """`--ro-bind` every EXISTING path a deny glob names (`/**` = the whole directory).
-    A path that does not exist yet cannot be protected by a mount."""
+    """`--ro-bind-try` every EXISTING path a deny glob names (`/**` = the whole directory).
+    A path that does not exist yet cannot be protected by a mount. `-try`: SQLite deletes
+    `otto.db-wal`/`-shm` constantly, and one gone by exec time made bwrap abort the command."""
     mounts = []
     for pattern in patterns:
         targets = [pattern[:-3]] if pattern.endswith("/**") else sorted(globmod.glob(pattern))
-        mounts += [a for t in targets if os.path.exists(t) for a in ("--ro-bind", t, t)]
+        mounts += [a for t in targets if os.path.exists(t) for a in ("--ro-bind-try", t, t)]
     return mounts
 
 
@@ -411,20 +412,22 @@ def _claude_needs():
             os.path.realpath(os.path.join(home, ".claude", ".credentials.json"))}
 
 
-def _data_allowlist(cwd):
+def _data_allowlist(cwd, writable=True):
     """A tmpfs over DATA_DIR with only what a run may see bound back: the clones, its own cwd,
     its own uploads. An allowlist, so a store added tomorrow is hidden by
     default — and a DIRECTORY mask, so a store's atomic replace (which detaches a file mask,
-    see the token-rotation test) can't re-expose it."""
+    see the token-rotation test) can't re-expose it, nor can a WAL sidecar SQLite recreates.
+    `writable=False` for a read-only root, which must not gain writable holes here."""
     data = os.path.realpath(config.DATA_DIR)
+    bind = "--bind" if writable else "--ro-bind"
     binds = []
     for sub in ("workspaces", "repos"):
         p = os.path.join(data, sub)
         if os.path.isdir(p):
-            binds += ["--bind", p, p]
+            binds += [bind, p, p]
     c = os.path.realpath(cwd) if cwd else ""
     if c.startswith(data + os.sep) and os.path.isdir(c):
-        binds += ["--bind", c, c]
+        binds += [bind, c, c]
     for name in _UPLOAD_GRANT.get():
         p = os.path.join(data, "uploads", name)
         if os.path.isdir(p):
@@ -462,14 +465,22 @@ def claude_argv(cmd, cwd=None, keep=()):
             "--", *cmd]
 
 
-def read_deny_mounts(cwd=None):
+def read_deny_mounts(cwd=None, writable=False):
     """bwrap mounts that make the READ deny-set unreadable inside the sandbox.
 
     Without these a sandbox is a WRITE guard only, and "read-only" reads as safe when it is not.
-    A directory glob is masked with an empty tmpfs; a file is bound over /dev/null.
+    A directory glob is masked with an empty tmpfs; a file is bound over /dev/null. Otto's state
+    is masked as the `data/` DIRECTORY (`_data_allowlist`), never per file: a file globbed at
+    argv time aborted bwrap once SQLite deleted it, and one created later was readable.
     A run entitled to Otto's state (cwd IS Otto's checkout) still gets the credential-store
-    mounts — `read_denied_globs` drops only Otto's state for it."""
-    return _mask_mounts(read_denied_globs(allow_cwd=cwd))
+    mounts — `read_denied_globs` drops only Otto's state for it. `writable`: the sandbox root is
+    read-write, so the clones bound back keep it."""
+    globs, data = read_denied_globs(allow_cwd=cwd), []
+    if not _reads_allowed_from(cwd) and os.path.isdir(config.DATA_DIR):
+        data = _data_allowlist(cwd, writable=writable)
+        inside = os.path.realpath(config.DATA_DIR) + os.sep
+        globs = [g for g in globs if not os.path.realpath(g).startswith(inside)]
+    return [*data, *_mask_mounts(globs)]
 
 
 def write_deny_mounts(cwd=None):
