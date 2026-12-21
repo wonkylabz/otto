@@ -9323,7 +9323,7 @@ class ReadDenyTests(unittest.TestCase):
             for cwd in (None, root):
                 m = file_safety.read_deny_mounts(cwd=cwd)
                 real = os.path.realpath(path)
-                self.assertTrue(any(m[i] == "--ro-bind" and m[i + 2] in (path, real)
+                self.assertTrue(any(m[i:i + 2] == ["--dev-bind", "/dev/null"] and m[i + 2] in (path, real)
                                     for i in range(len(m) - 2)), f"no mount for cwd={cwd}")
         finally:
             os.remove(path)
