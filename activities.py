@@ -491,6 +491,7 @@ def finalize_workspace(payload: dict) -> dict:
                              close_issue=not _SWARM_CHILD_RE.search(payload["run_id"]),
                              asker_text=payload.get("asker_text"),
                              issue=payload.get("issue"),
+                             body_edited_since=payload.get("body_edited_since"),
                              plan=payload.get("plan"), request=payload.get("request"),
                              cap=payload.get("cap"), concerns=payload.get("concerns"))
     issue = payload.get("issue") or {}

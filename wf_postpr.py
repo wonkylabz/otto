@@ -316,6 +316,7 @@ class PostPrMixin:
                            "cwd": ws["path"], "wid": f"{run_id}-{spec['fix_wid']}{rnd}",
                            "repo": repo, "approved_plan": self._plan,
                            "model_override": self._model_override}
+            fix_started = workflow.now().isoformat()
             fix = await self._fix_attempt(fix_payload)
             self._account(fix)
             # The round runs on the operator's backend, local included. One-shot, so a local
@@ -350,7 +351,8 @@ class PostPrMixin:
                  # The fix's own result drafts its commit message — the request alone would
                  # title every round after the original task.
                  "summary": (fix.get("result") or "")[:8000],
-                 "summary_is_error": bool(fix.get("is_error"))},
+                 "summary_is_error": bool(fix.get("is_error")),
+                 "body_edited_since": fix_started},
                 start_to_close_timeout=timedelta(minutes=15), heartbeat_timeout=_HEARTBEAT,
                 retry_policy=_RETRY)
             await workflow.execute_activity(
@@ -379,10 +381,11 @@ class PostPrMixin:
                 return {"state": "inconclusive", "rounds": rnd, cap_field: cap_name,
                         "critique": f"{spec['unfinished_lead']} the fix round did not finish — "
                                     f"{self._fix_error(fix)}\n" + critique}
-            if ((landed or {}).get("pushed") is False
+            if ((landed or {}).get("pushed") is False and not (landed or {}).get("body_edited")
                     and workflow.patched("fix-round-no-push")):
                 # Nothing reached the PR, so the next round re-reviews the diff it just failed
-                # (`web-bce4211b`: four identical review_fail rounds). Stop for a human.
+                # (`web-bce4211b`: four identical review_fail rounds). Stop for a human. A round
+                # that only edited the PR description changed what the judge reads: re-judge.
                 return {"state": "inconclusive", "rounds": rnd, cap_field: cap_name,
                         "critique": f"{spec['unfinished_lead']} the fix round pushed nothing to "
                                     f"the PR ({(landed or {}).get('detail') or 'no changes'}).\n"
