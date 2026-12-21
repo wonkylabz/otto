@@ -933,8 +933,10 @@ _RESOLVED_RE = re.compile(r"\s[\u2014\u2013:-][^\w\n]*(?:now\s+|already\s+)?(?:r
 # …or as the finding's whole last sentence: "`main.tf:377` now sets it. Resolved."
 _ENDS_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)[^\w\n?]*$", re.I)
 # "Resolved, but the fix is incomplete", "Fixed? No", "fixed in dev only" are not resolved.
-_QUALIFIED_RE = re.compile(r"\b(?:but|only|partial|partially|incomplete|mostly|still|not|no|except|however|yet)\b"
-                           r"|n['\u2019]t\b", re.I)
+_QUALIFIED_RE = re.compile(r"\b(?:but|only|partial|partially|in part|incomplete|incorrectly|mostly|still|not|no|except"
+                           r"|though|although|however|yet|regressed|follow-up)\b|n['\u2019]t\b", re.I)
+_NOT_A_QUALIFIER_RE = re.compile(r"\bno longer\b|\banything but\b", re.I)
+_TURNS_RE = re.compile(r"\W*(?:but|however|yet|still|except|though|although)\b", re.I)
 
 
 def _says_resolved(text):
@@ -942,7 +944,8 @@ def _says_resolved(text):
     m = _RESOLVED_RE.search(text)
     if not m:
         return bool(_ENDS_RESOLVED_RE.search(text))
-    return not _QUALIFIED_RE.search(re.split(r"[.;]\W*\s", text[m.end():], maxsplit=1)[0])
+    sentence, *rest = re.split(r"\.\W*\s", _NOT_A_QUALIFIER_RE.sub("", text[m.end():]), maxsplit=1)
+    return not _QUALIFIED_RE.search(sentence) and not (rest and _TURNS_RE.match(rest[0]))
 
 
 def _title(text):
@@ -951,10 +954,11 @@ def _title(text):
     return re.findall(r"\w+", re.sub(r"\((?:round|finding)\b[^)]*\)", " ", text, flags=re.I).lower())
 
 
-def _closed_in_a_list(title, others):
-    """Is the finding closed by an untagged line that repeats its title with a status? Every line
-    that opens on the title must agree, so a doubt leaves it open. Pure."""
-    said = [line for line in others if title and _title(line)[:len(title)] == title]
+def _closed_in_a_list(title, after):
+    """Is the finding closed by a later untagged line that repeats its title with a status? One
+    before it is about an older finding. Every line that opens on the title must agree. Pure."""
+    said = [line for line in _TAG_RUN_RE.sub("", after).splitlines()
+            if title and _title(line)[:len(title)] == title]
     return bool(said) and all(
         _says_resolved(line) and (m := _RESOLVED_RE.search(line)) and _title(line[:m.start()]) == title
         for line in said)
@@ -971,12 +975,11 @@ def bug_findings(review):
         body = body.replace(deferred, "")
     tagged = list(_TAG_RUN_RE.finditer(body))
     titles = [_title(m.group(2)) for m in tagged]
-    others = _TAG_RUN_RE.sub("", body).splitlines()
     return [m.group(0).strip() for m, title in zip(tagged, titles)
             if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()
             and not _says_resolved(m.group(2))
             # Two findings under one title: a status cannot say which of them it closes.
-            and not (titles.count(title) == 1 and _closed_in_a_list(title, others))]
+            and not (titles.count(title) == 1 and _closed_in_a_list(title, body[m.end():]))]
 
 
 def error_verdict(result):

@@ -928,9 +928,13 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
 
     def test_a_status_in_a_separate_list_closes_the_finding(self):
         self.assertEqual(judging.bug_findings(self.SPLIT % "**Fixed.** Now 0.27."), [])
+        self.assertEqual(judging.bug_findings(self.SPLIT % "fixed: the tag is no longer hardcoded."), [])
         for status in ("**Not addressed** in this diff.", "not fixed", "Unresolved.",
                        "**Partially fixed.**", "**Resolved, but the fix is incomplete.** It still exits 0.",
-                       "fixed in dev only; prod is broken", "Fixed? No, it is unchanged", "addressed partially"):
+                       "fixed in dev only; prod is broken", "Fixed? No, it is unchanged", "addressed partially",
+                       "fixed in dev; prod is still broken", "**Fixed.** But prod pulls the old tag.",
+                       "**Fixed** in `a.tf`. However, `b.tf` still has it.", "fixed; not verified.",
+                       "fixed in round 1, regressed in 3f2a", "addressed in a follow-up PR"):
             self.assertEqual(judging.bug_findings(self.SPLIT % status),
                              ["**[suggestion][bug] Wrong image tag for `gemma-2` (round 1 finding 7)**"],
                              status)
@@ -944,7 +948,8 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
     def test_a_status_never_closes_a_different_finding_of_the_same_title(self):
         new = "**[suggestion][bug] Missing timeout**\n`b.py:40` new client.\n"
         for old in ("- **[suggestion][bug] Missing timeout** — resolved, `a.py:3`.\n\n",
-                    "**[suggestion][bug] Missing timeout**\n`a.py:3`\n\n1. Missing timeout — fixed.\n\n"):
+                    "**[suggestion][bug] Missing timeout**\n`a.py:3`\n\n1. Missing timeout — fixed.\n\n",
+                    "**Round 1 findings:**\n- Missing timeout — fixed in `a.py`.\n\n"):
             self.assertIn("**[suggestion][bug] Missing timeout**", judging.bug_findings(old + new), old)
         self.assertEqual(len(judging.bug_findings("[bug] Guard uses `a[y]`\n\n1. Guard uses `a[x]` — fixed\n")), 1)
 
