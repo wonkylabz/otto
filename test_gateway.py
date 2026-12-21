@@ -9345,6 +9345,7 @@ class ReadDenyTests(unittest.TestCase):
         home = os.path.expanduser("~")
         for rel in [(".netrc",), (".claude.json",), (".claude", ".credentials.json"),
                     (".config", "1Password", "1password.sqlite"),
+                    (".config", "gcloud", "application_default_credentials.json"),
                     (".config", "Cursor", "User", "History", "-1e5c3bb0", "x.json"),
                     (".ssh", "id_ed25519"), (".gnupg", "secring.gpg")]:
             self.assertTrue(file_safety.is_read_denied(os.path.join(home, *rel)),
