@@ -911,11 +911,13 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
         # the floor read those as open, so the fix round had nothing to do (gcp#9, gcp#10).
         r = ("- **[blocking][bug] R29 test never runs** — resolved. `SPEC.md:259` now names it.\n"
              "- **[suggestion][bug] `plan.yml:15-21` (no fail-fast in guard)** — resolved.\n"
-             "- [bug] cache key - fixed in 3f2a.\n\nPASS")
+             "- [bug] cache key - fixed in 3f2a.\n"
+             "1. **[blocking][bug] Autopilot guard unreachable** — ✅ Resolved. The variable is gone.\n\nPASS")
         self.assertEqual(judging.bug_findings(r), [])
         still = ("- **[blocking][bug] R29 test never runs** — not resolved: the target is unchanged.\n"
-                 "- [bug] the retry is unresolved\n- **[bug] resolved flag is never cleared**\n")
-        self.assertEqual(len(judging.bug_findings(still)), 3)
+                 "- [bug] the retry is unresolved\n- **[bug] resolved flag is never cleared**\n"
+                 "- [bug] cache key — ❌ not fixed\n")
+        self.assertEqual(len(judging.bug_findings(still)), 4)
 
     def test_a_numbered_bug_finding_is_found_too(self):
         self.assertEqual(judging.bug_findings("1. **[suggestion][bug] y**\n2) [bug] z\n3. plain"),
