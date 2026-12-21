@@ -1424,6 +1424,20 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIsNone(out["pr_url"])
         self.assertEqual(out["detail"], "no changes in the isolated clone")
 
+    def _body_edited(self, last_edited, since="2026-12-21T01:10:00+00:00"):
+        calls = iter([(0, "27\n", ""), (0, last_edited + "\n", "")])
+        with mock.patch.object(self.ws, "_git_origin", return_value="https://github.com/o/r"), \
+                mock.patch.object(self.ws, "_run", side_effect=lambda *a, **k: next(calls)):
+            return self.ws._pr_body_edited_since("/x", "otto/b", since)
+
+    def test_a_pr_description_edited_during_the_fix_round_counts(self):
+        self.assertTrue(self._body_edited("2026-12-21T01:15:05Z"))
+
+    def test_a_pr_description_edited_before_the_fix_round_does_not(self):
+        self.assertFalse(self._body_edited("2026-12-21T01:04:43Z"))
+        self.assertFalse(self._body_edited(""))
+        self.assertFalse(self._body_edited("2026-12-21T01:15:05Z", since=None))
+
     def test_agent_pr_surfaces_capability_opened_pr(self):
         # A capability that drove its own git (branch `22`, `gh pr create`) leaves the clone on
         # a non-Otto branch. finalize must surface THAT PR instead of "no changes".

@@ -6782,6 +6782,7 @@ class WorkflowReviewLoopTests(unittest.IsolatedAsyncioTestCase):
         self.review_local_dies = False    # the reviewer itself dies on the LOCAL backend
         self.dead_round_tokens = 0
         self.fix_pushes_nothing = False   # the fix round finishes but leaves the PR untouched
+        self.fix_edits_body_only = False  # the fix round edits the PR description, commits nothing
 
         def fake_run_attempt(request, cap, *, attempt=1, critique=None, escalate=False,
                              extra_tools=None, mcp_config_path=None, resume_session=None,
@@ -6835,7 +6836,11 @@ class WorkflowReviewLoopTests(unittest.IsolatedAsyncioTestCase):
                     "origin": "", "head": "h0"}
 
         def fake_finalize(run_id, title=None, base_head=None, existing_pr=False, branch=None, body=None, **kw):
-            self.finalizes.append({"existing_pr": existing_pr, "branch": branch})
+            self.finalizes.append({"existing_pr": existing_pr, "branch": branch,
+                                   "body_edited_since": kw.get("body_edited_since")})
+            if existing_pr and self.fix_edits_body_only:
+                return {"branch": branch, "pushed": False, "committed": False, "pr_url": None,
+                        "body_edited": True, "detail": "edited the PR description only"}
             if existing_pr and self.fix_pushes_nothing:
                 return {"branch": branch, "pushed": False, "committed": False,
                         "pr_url": None, "detail": "no changes in the isolated clone"}
@@ -7148,6 +7153,17 @@ class WorkflowReviewLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pushed nothing", out["review"]["critique"])
         self.assertIn("hardcoded region", out["review"]["critique"])
         self.assertEqual(out["needs_human"]["reason"], "review_inconclusive")
+
+    async def test_a_fix_round_that_only_edits_the_pr_description_is_rejudged(self):
+        """gcp#27: QA asked for the PR description to list each rule; the fix round rewrote it,
+        committed nothing, and the loop stopped as if it had done nothing."""
+        import config
+        self.fix_edits_body_only = True
+        out = await self._run_reviewed("revq-bodyonly")
+        self.assertEqual(len([r for r in self.runs if r["cap"] == config.REVIEW_CAP]), 2, self.runs)
+        self.assertEqual(out["review"]["state"], "pass", out)
+        fixes = [f for f in self.finalizes if f["existing_pr"]]
+        self.assertTrue(fixes and fixes[0]["body_edited_since"], self.finalizes)
 
     async def test_the_pipeline_runs_under_the_production_runner(self):
         """`worker.workflow_runner` passes `workflows` through the sandbox; every other test

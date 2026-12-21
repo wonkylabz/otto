@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import time
+from datetime import datetime
 
 import config
 import registry
@@ -871,7 +872,7 @@ def post_plan(path, pr_url, run_id, plan, request=None, cap=None, concerns=None)
 
 def finalize(run_id, title=None, base_head=None, existing_pr=False, branch=None, body=None,
              plan=None, request=None, cap=None, concerns=None, close_issue=True,
-             asker_text=None, issue=None):
+             asker_text=None, issue=None, body_edited_since=None):
     """`_finalize` (commit/push/PR), then the approved plan onto whatever PR that resolved to.
 
     One wrapper rather than a call at each of `_finalize`'s four PR-bearing exits — the plan
@@ -892,13 +893,34 @@ def finalize(run_id, title=None, base_head=None, existing_pr=False, branch=None,
             # line or buried it in a cut-off fence, so a hand-merged ticket stayed open.
             body = f"{close}\n\n{body}" if body else close
     out = _finalize(run_id, title=title, base_head=base_head, existing_pr=existing_pr,
-                    branch=branch, body=body)
+                    branch=branch, body=body, body_edited_since=body_edited_since)
     post_plan(workspace_path(run_id), out.get("pr_url"), run_id, plan,
               request=request, cap=cap, concerns=concerns)
     return out
 
 
-def _finalize(run_id, title=None, base_head=None, existing_pr=False, branch=None, body=None):
+def _pr_body_edited_since(path, branch, since):
+    """Whether the PR open on `branch` had its description edited at or after `since` (ISO 8601).
+    A fix round can address a finding about the description alone, with no commit (gcp#27)."""
+    if not since or not _is_github(_git_origin(path)):
+        return False
+    rc, num, _ = _run(["gh", "pr", "view", branch, "--json", "number", "--jq", ".number"], cwd=path)
+    if rc != 0 or not num.strip().isdigit():
+        return False
+    rc, out, _ = _run(["gh", "api", "graphql", "-F", "owner={owner}", "-F", "name={repo}",
+                       "-F", f"n={num.strip()}", "-f",
+                       "query=query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,"
+                       "name:$name){pullRequest(number:$n){lastEditedAt}}}",
+                       "--jq", ".data.repository.pullRequest.lastEditedAt"], cwd=path)
+    try:
+        edited = datetime.fromisoformat(out.strip().replace("Z", "+00:00"))
+        return rc == 0 and edited >= datetime.fromisoformat(since.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return False
+
+
+def _finalize(run_id, title=None, base_head=None, existing_pr=False, branch=None, body=None,
+              body_edited_since=None):
     """Commit any remaining changes, push the branch, and open a DRAFT PR. Returns
     {branch, pushed, committed, pr_url, detail}. Best-effort: nothing to push, no GitHub
     remote, or no `gh` is REPORTED, not raised. Skips the push entirely when the run produced
@@ -939,9 +961,12 @@ def _finalize(run_id, title=None, base_head=None, existing_pr=False, branch=None
             trace("WORKSPACE", f"finalize: capability opened its own PR {agent['url']}")
             return {"branch": agent["branch"], "pushed": True, "committed": False,
                     "pr_url": agent["url"], "detail": "opened by the capability"}
+        edited = existing_pr and _pr_body_edited_since(path, branch, body_edited_since)
         return {"branch": branch, "pushed": False, "committed": False,
                 "pr_url": _existing_pr_url(path, branch) if existing_pr else None,
-                "detail": "no changes in the isolated clone"}
+                "body_edited": bool(edited),
+                "detail": ("edited the PR description only" if edited
+                           else "no changes in the isolated clone")}
     rc, _, perr = _run(["git", "-C", path, "push", "-u", "origin", branch])
     if rc != 0:
         return {"branch": branch, "pushed": False, "committed": committed, "pr_url": None,

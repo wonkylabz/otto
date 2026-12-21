@@ -17,6 +17,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **A fix round that only edits the PR description no longer stops the run.** When QA or review asked for a change to the description, the fix round made it but had nothing to commit, and Otto stopped the run as INCONCLUSIVE ("pushed nothing"). Otto now checks whether the description was edited during the round and, if so, judges the PR again. Restart the worker to pick it up.
 - **A follow-up review that marks a `[bug]` finding resolved no longer blocks the PR.** The re-review lists earlier findings with their tags and writes "— resolved" after each. Otto read those as still open, the fix round had nothing to change, and the card went to Blocked as INCONCLUSIVE. A finding marked resolved, fixed or addressed, even after an emoji like "— ✅ Resolved", now counts as closed; "not resolved" still fails. Restart the worker to pick it up.
 
 ## [0.18.2] - 2026-12-19
