@@ -930,54 +930,53 @@ _RESOLVED_RE = re.compile(r"\s[\u2014\u2013:-][^\w\n]*(?:now\s+|already\s+)?(?:r
                           re.I)
 
 
-# A heading over earlier findings that closes the whole list: "**Round-2 findings — all resolved**".
-_ALL_RESOLVED_RE = re.compile(r"^(?:#{1,6}\s|\*\*)[^\n]*\bfindings?\b[^\n]*[\u2014\u2013:-]\W*(?:all|both)\s+"
-                              r"(?:now\s+|already\s+)?(?:resolved|fixed|addressed)\W*$", re.I)
-_SECTION_RE = re.compile(r"^(?:#{1,6}\s|\*\*|-{3,}\s*$)")
-_OPEN_RE = re.compile(r"\b(?:not|never|isn't|un|partially|partly|still)[\s-]*(?:yet\s+|fully\s+)?"
-                      r"(?:resolved|fixed|addressed|open|broken|present)\b", re.I)
+# …or as the finding's whole last sentence: "`main.tf:377` now sets it. Resolved."
+_ENDS_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)[^\w\n?]*$", re.I)
+# "Resolved, but the fix is incomplete", "Fixed? No", "fixed in dev only" are not resolved.
+_QUALIFIED_RE = re.compile(r"\b(?:but|only|partial|partially|incomplete|mostly|still|not|no|except|however|yet)\b"
+                           r"|n['\u2019]t\b", re.I)
+
+
+def _says_resolved(text):
+    """Does this line give its finding an unqualified resolved status? Pure."""
+    m = _RESOLVED_RE.search(text)
+    if not m:
+        return bool(_ENDS_RESOLVED_RE.search(text))
+    return not _QUALIFIED_RE.search(re.split(r"[.;]\W*\s", text[m.end():], maxsplit=1)[0])
 
 
 def _title(text):
-    """A finding's title as comparable words: no list number, tags, markdown or "(round 1 …)"."""
+    """A finding's title as comparable words, without its list number or "(round 1 finding 6)"."""
     text = re.sub(r"^\W*\d+[.)]\s", "", text)
-    text = re.sub(r"\[[A-Za-z-]+\]|\((?:round|finding)\b[^)]*\)", " ", text, flags=re.I)
-    return re.findall(r"\w+", text.lower())
+    return re.findall(r"\w+", re.sub(r"\((?:round|finding)\b[^)]*\)", " ", text, flags=re.I).lower())
 
 
-def _closed_elsewhere(body):
-    """(titles, lines) a follow-up review closes away from the finding's own line: in a separate
-    status list repeating its title, or under an "all resolved" heading. Two statuses that
-    disagree leave the finding open. Pure."""
-    closed, still_open, lines, under = set(), set(), set(), False
-    for line in body.splitlines():
-        if _SECTION_RE.match(line):
-            under = bool(_ALL_RESOLVED_RE.match(line))
-        elif under and re.match(r"\s*(?:[-*]|\d+[.)])\s", line) and not _OPEN_RE.search(line):
-            lines.add(line.strip())
-        m = _RESOLVED_RE.search(line)
-        if m:
-            closed.add(tuple(_title(line[:m.start()])))
-        else:
-            for dash in re.finditer(r"\s[\u2014\u2013:-]\s", line):
-                still_open.add(tuple(_title(line[:dash.start()])))
-    return closed - still_open - {()}, lines
+def _closed_in_a_list(title, others):
+    """Is the finding closed by an untagged line that repeats its title with a status? Every line
+    that opens on the title must agree, so a doubt leaves it open. Pure."""
+    said = [line for line in others if title and _title(line)[:len(title)] == title]
+    return bool(said) and all(
+        _says_resolved(line) and (m := _RESOLVED_RE.search(line)) and _title(line[:m.start()]) == title
+        for line in said)
 
 
 def bug_findings(review):
     """Finding lines a reviewer tagged `[bug]`, outside its Follow-ups. Pure. A floor under the
     judge: it missed a [suggestion][bug] 2/12 samples, and a PASS is never re-sampled. A follow-up
-    round re-lists earlier findings with their tags and marks each resolved, on the line or in a
-    list of its own; those are not open."""
+    round re-lists earlier findings with their tags and marks each resolved, on the line or in an
+    untagged list of its own; those are not open."""
     body = review or ""
     deferred = follow_ups(body)
     if deferred:
         body = body.replace(deferred, "")
-    titles, lines = _closed_elsewhere(body)
-    return [m.group(0).strip() for m in _TAG_RUN_RE.finditer(body)
+    tagged = list(_TAG_RUN_RE.finditer(body))
+    titles = [_title(m.group(2)) for m in tagged]
+    others = _TAG_RUN_RE.sub("", body).splitlines()
+    return [m.group(0).strip() for m, title in zip(tagged, titles)
             if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()
-            and not _RESOLVED_RE.search(m.group(2))
-            and m.group(0).strip() not in lines and tuple(_title(m.group(2))) not in titles]
+            and not _says_resolved(m.group(2))
+            # Two findings under one title: a status cannot say which of them it closes.
+            and not (titles.count(title) == 1 and _closed_in_a_list(title, others))]
 
 
 def error_verdict(result):
