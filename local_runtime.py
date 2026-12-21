@@ -742,6 +742,41 @@ def _restarted(part, parts):
     return any(re.sub(r"\s+", " ", p or "").strip()[:_RESTART_PREFIX] == head for p in parts)
 
 
+class _RepeatGuard:
+    """Refuses a call the model already has the answer to, once it is going in circles. The streak
+    counts consecutive calls that returned a (tool, args, result) this run has seen, so any new call
+    or changed result ends it. A call that sleeps is a poll: never refused, and it ends the streak."""
+
+    def __init__(self, limit):
+        self.limit, self.refused = limit, 0
+        self.forget()
+
+    def forget(self):
+        self.streak, self.calls, self.results = 0, set(), set()
+
+    @staticmethod
+    def _key(name, args):
+        return str(name), json.dumps(args, sort_keys=True, default=str)
+
+    def refusal(self, name, args):
+        if (self.limit <= 0 or self.streak < self.limit or _polls(args)
+                or self._key(name, args) not in self.calls):
+            return None
+        self.refused += 1
+        return config.REPEAT_REFUSAL.format(streak=self.streak, refused=self.refused)
+
+    def record(self, name, args, out):
+        key = self._key(name, args)
+        result = (key, str(out))
+        self.streak = self.streak + 1 if result in self.results and not _polls(args) else 0
+        self.calls.add(key)
+        self.results.add(result)
+
+
+def _polls(args):
+    return bool(re.search(r"\bsleep\s+[\d$]", str((args or {}).get("command") or "")))
+
+
 def _unique_call_ids(calls, seen):
     """Give every tool call an id no earlier call in this run used, in place. The transcript is
     read keyed on (file, id) — the publish ledger drops a call whose id has an ERROR result — so a
@@ -1481,6 +1516,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
     learned = {}                   # an output ceiling the endpoint named, kept for later turns
     result, is_error = None, False
     call_ids = set()        # every tool-call id this run has used — see `_unique_call_ids`
+    repeats = _RepeatGuard(config.LOCAL_REPEAT_LIMIT)
     parts, continuations = [], 0   # stitched final answer across max_tokens cutoffs
     nudged = False                 # one shot at converting a reasoning-only turn into an answer
     started, wrap_msg = time.time(), None   # one budget wrap-up per run (config.WRAP_UP_MESSAGE)
@@ -1545,6 +1581,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 # form: it is what the model actually saw, and it is what the next turn (and
                 # every later resume of this session) must send.
                 messages = compacted
+                repeats.forget()       # old results were elided: re-reading one is not a loop
             u = data.get("usage") or {}
             usage["input_tokens"] += u.get("prompt_tokens", 0) or 0
             usage["output_tokens"] += u.get("completion_tokens", 0) or 0
@@ -1650,12 +1687,13 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                     break
             for tc in calls:
                 fn = tc.get("function") or {}
-                if fn.get("name") and not last:      # a refused call never RETURNED
-                    tools_used.add(str(fn["name"]))   # ground truth for the judge's tool grant
                 try:
                     args = json.loads(fn.get("arguments") or "{}")
                 except ValueError:
                     args = {}
+                repeat = None if last else repeats.refusal(fn.get("name"), args)
+                if fn.get("name") and not last and not repeat:   # a refused call never RETURNED
+                    tools_used.add(str(fn["name"]))   # ground truth for the judge's tool grant
                 if abort is not None and abort.is_set():
                     out = ToolError("Error: attempt aborted by the supervisor before this tool call")
                 elif last:
@@ -1665,9 +1703,12 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                                     "now with your final report from what you already have.")
                 elif time.time() > deadline:
                     out = ToolError("Error: run timed out before this tool call")
+                elif repeat:
+                    out = ToolError(repeat)
                 else:
                     out = _run_tool(fn.get("name"), args, cwd, offered_names, mcp,
                                     bash_mode=bash_mode, bash_rules=bash_rules)
+                    repeats.record(fn.get("name"), args, out)
                 messages.append({"role": "tool", "tool_call_id": tc.get("id"),
                                  "content": out})
                 block = {"type": "tool_result", "tool_use_id": tc.get("id"), "content": out}

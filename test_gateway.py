@@ -2044,6 +2044,58 @@ class LocalRuntimeTests(unittest.TestCase):
         self.assertNotIn("Bash", out.get("tools_used") or [], "a refused call never returned")
         self.assertIn("budget is spent", str(self.requests[-1]["messages"][-1].get("content")))
 
+    def _loop(self, turns, tools=None):
+        """Drive `turns` (then an answer) and return every tool result the model was sent."""
+        self.requests.clear()
+        self._script(turns + [{"role": "assistant", "content": "**TLDR** — done"}])
+        out = local_runtime.run_json("x", allowed_tools=tools or config.WRITE_TOOLS, cwd=self.tmp,
+                                     model_entry=dict(self.MODEL, max_turns=100))
+        self.assertFalse(out["is_error"], out["result"])
+        return [str(mm["content"]) for mm in self.requests[-1]["messages"] if mm.get("role") == "tool"]
+
+    def _bash(self, command):
+        return self._tool_call("Bash", {"command": command})
+
+    def test_a_model_going_in_circles_has_its_repeats_refused(self):
+        """gh-issue-127 qa0: two greps alternated 38 times, each returning what it had already
+        returned. A fifth of all local tool calls in one week were such repeats."""
+        log = os.path.join(self.tmp, "log")
+        a, b = self._bash(f"echo a >> {log}; echo A"), self._bash("echo B")
+        limit = config.LOCAL_REPEAT_LIMIT
+        res = self._loop([a, b] * 6 + [self._bash("echo new"), a])
+        refused = ["not run (repeat" in r for r in res]
+        # Two novel calls, `limit` repeats that run, then refusals, until something new is tried.
+        self.assertEqual(refused, [False] * (2 + limit) + [True] * (10 - limit) + [False, False])
+        self.assertEqual(len(set(res[2 + limit:12])), 10 - limit, "identical refusals would loop too")
+        with open(log) as f:
+            self.assertEqual(len(f.readlines()), 1 + limit // 2 + 1, "a refused call never ran")
+
+    def test_repeats_that_learn_something_are_never_refused(self):
+        counter = os.path.join(self.tmp, "n")
+        edits = [t for i in range(8) for t in (self._bash(f"echo edit {i}"), self._bash("echo FAILED"))]
+        for name, turns in (
+                ("result changes", [self._bash(f"echo x >> {counter}; wc -l < {counter}")] * 9),
+                ("same failing test after each edit", edits),
+                ("a poll", [self._bash("sleep 0; echo pending")] * 9)):
+            with self.subTest(name):
+                self.assertFalse([r for r in self._loop(turns) if "not run (repeat" in r])
+
+    def test_rereading_an_elided_result_is_not_a_loop(self):
+        real, n = local_runtime._chat_step, []
+
+        def step(m, body, *a, **kw):
+            data, compacted = real(m, body, *a, **kw)
+            n.append(1)
+            return data, (list(body["messages"]) if len(n) % 4 == 0 else compacted)
+        with mock.patch.object(local_runtime, "_chat_step", step):
+            self.assertFalse([r for r in self._loop([self._bash("echo A")] * 12)
+                              if "not run (repeat" in r])
+
+    def test_the_repeat_limit_can_be_switched_off(self):
+        with mock.patch.object(config, "LOCAL_REPEAT_LIMIT", 0):
+            self.assertFalse([r for r in self._loop([self._bash("echo A")] * 12)
+                              if "not run (repeat" in r])
+
     def test_a_forced_report_turn_that_keeps_calling_tools_is_refused_once_then_stops(self):
         model = dict(self.MODEL, max_turns=20)
         call = self._tool_call("Glob", {"pattern": "*"})
