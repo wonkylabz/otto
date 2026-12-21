@@ -930,17 +930,54 @@ _RESOLVED_RE = re.compile(r"\s[\u2014\u2013:-][^\w\n]*(?:now\s+|already\s+)?(?:r
                           re.I)
 
 
+# A heading over earlier findings that closes the whole list: "**Round-2 findings — all resolved**".
+_ALL_RESOLVED_RE = re.compile(r"^(?:#{1,6}\s|\*\*)[^\n]*\bfindings?\b[^\n]*[\u2014\u2013:-]\W*(?:all|both)\s+"
+                              r"(?:now\s+|already\s+)?(?:resolved|fixed|addressed)\W*$", re.I)
+_SECTION_RE = re.compile(r"^(?:#{1,6}\s|\*\*|-{3,}\s*$)")
+_OPEN_RE = re.compile(r"\b(?:not|never|isn't|un|partially|partly|still)[\s-]*(?:yet\s+|fully\s+)?"
+                      r"(?:resolved|fixed|addressed|open|broken|present)\b", re.I)
+
+
+def _title(text):
+    """A finding's title as comparable words: no list number, tags, markdown or "(round 1 …)"."""
+    text = re.sub(r"^\W*\d+[.)]\s", "", text)
+    text = re.sub(r"\[[A-Za-z-]+\]|\((?:round|finding)\b[^)]*\)", " ", text, flags=re.I)
+    return re.findall(r"\w+", text.lower())
+
+
+def _closed_elsewhere(body):
+    """(titles, lines) a follow-up review closes away from the finding's own line: in a separate
+    status list repeating its title, or under an "all resolved" heading. Two statuses that
+    disagree leave the finding open. Pure."""
+    closed, still_open, lines, under = set(), set(), set(), False
+    for line in body.splitlines():
+        if _SECTION_RE.match(line):
+            under = bool(_ALL_RESOLVED_RE.match(line))
+        elif under and re.match(r"\s*(?:[-*]|\d+[.)])\s", line) and not _OPEN_RE.search(line):
+            lines.add(line.strip())
+        m = _RESOLVED_RE.search(line)
+        if m:
+            closed.add(tuple(_title(line[:m.start()])))
+        else:
+            for dash in re.finditer(r"\s[\u2014\u2013:-]\s", line):
+                still_open.add(tuple(_title(line[:dash.start()])))
+    return closed - still_open - {()}, lines
+
+
 def bug_findings(review):
     """Finding lines a reviewer tagged `[bug]`, outside its Follow-ups. Pure. A floor under the
     judge: it missed a [suggestion][bug] 2/12 samples, and a PASS is never re-sampled. A follow-up
-    round re-lists earlier findings with their tags and marks each resolved; those are not open."""
+    round re-lists earlier findings with their tags and marks each resolved, on the line or in a
+    list of its own; those are not open."""
     body = review or ""
     deferred = follow_ups(body)
     if deferred:
         body = body.replace(deferred, "")
+    titles, lines = _closed_elsewhere(body)
     return [m.group(0).strip() for m in _TAG_RUN_RE.finditer(body)
             if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()
-            and not _RESOLVED_RE.search(m.group(2))]
+            and not _RESOLVED_RE.search(m.group(2))
+            and m.group(0).strip() not in lines and tuple(_title(m.group(2))) not in titles]
 
 
 def error_verdict(result):

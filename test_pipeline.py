@@ -919,6 +919,38 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
                  "- [bug] cache key — ❌ not fixed\n")
         self.assertEqual(len(judging.bug_findings(still)), 4)
 
+    # gh-issue-88: titles re-listed as headings, each status in a numbered list further down.
+    SPLIT = ("**[suggestion][bug] `sky_services` defaults to `{}` (round 1 finding 6)**\nA plan would …\n\n"
+             "**[suggestion][bug] Wrong image tag for `gemma-2` (round 1 finding 7)**\nThe tag …\n\n---\n\n"
+             "**Round 1 findings resolution:**\n\n"
+             "6. **`sky_services` defaults to `{}`** — **Fixed.** The default is removed.\n"
+             "7. **Wrong image tag for `gemma-2`** — %s\n\nApprove with suggestions")
+
+    def test_a_status_in_a_separate_list_closes_the_finding(self):
+        self.assertEqual(judging.bug_findings(self.SPLIT % "**Fixed.** Now 0.27."), [])
+        for status in ("**Not addressed** in this diff.", "not fixed", "Unresolved.",
+                       "**Partially fixed.**"):
+            self.assertEqual(judging.bug_findings(self.SPLIT % status),
+                             ["**[suggestion][bug] Wrong image tag for `gemma-2` (round 1 finding 7)**"],
+                             status)
+
+    def test_two_statuses_that_disagree_leave_the_finding_open(self):
+        r = self.SPLIT % "**Fixed.**" + "\n- Wrong image tag for `gemma-2` — not fixed in prod\n"
+        self.assertEqual(len(judging.bug_findings(r)), 1)
+
+    def test_an_all_resolved_heading_closes_its_own_list_only(self):
+        # gh-issue-88-r1 rev2: the status is in the heading alone.
+        items = ("- **[blocking][bug] token never minted** — `main.tf:377` now sets it.\n"
+                 "- **[suggestion][bug] temp file left behind** — wrapped in try/finally.\n")
+        new = "\n**[suggestion][bug] A new one**\n`x.py:1`\n\nApprove"
+        head = "**Round-2 findings — all resolved**\n\n"
+        self.assertEqual(judging.bug_findings(head + items), [])
+        self.assertEqual(judging.bug_findings(head + items + new), ["**[suggestion][bug] A new one**"])
+        self.assertEqual(len(judging.bug_findings(head + items + "- [bug] third — still broken\n")), 1)
+        for other in ("**Round-2 findings — not all resolved**\n\n", "**Round-2 findings**\n\n",
+                      "**Round-2 findings — all resolved except one**\n\n"):
+            self.assertEqual(len(judging.bug_findings(other + items)), 2, other)
+
     def test_a_numbered_bug_finding_is_found_too(self):
         self.assertEqual(judging.bug_findings("1. **[suggestion][bug] y**\n2) [bug] z\n3. plain"),
                          ["1. **[suggestion][bug] y**", "2) [bug] z"])
