@@ -378,13 +378,17 @@ _SANDBOX_PROBE = "/var/tmp/.otto-sandbox-probe"
 
 
 def _ro_mounts(patterns):
-    """`--ro-bind-try` every EXISTING path a deny glob names (`/**` = the whole directory).
-    A path that does not exist yet cannot be protected by a mount. `-try`: SQLite deletes
-    `otto.db-wal`/`-shm` constantly, and one gone by exec time made bwrap abort the command."""
+    """`--ro-bind` every EXISTING path a deny glob names (`/**` = the whole directory).
+    A path that does not exist yet cannot be protected by a mount. `-try` under `data/` only:
+    SQLite deletes `otto.db-wal`/`-shm` constantly, and one gone by exec time made bwrap abort
+    the command. Anywhere else a vanished target still fails closed."""
+    data = os.path.realpath(config.DATA_DIR) + os.sep
     mounts = []
     for pattern in patterns:
         targets = [pattern[:-3]] if pattern.endswith("/**") else sorted(globmod.glob(pattern))
-        mounts += [a for t in targets if os.path.exists(t) for a in ("--ro-bind-try", t, t)]
+        mounts += [a for t in targets if os.path.exists(t)
+                   for a in ("--ro-bind-try" if os.path.realpath(t).startswith(data)
+                             else "--ro-bind", t, t)]
     return mounts
 
 

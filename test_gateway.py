@@ -9934,7 +9934,8 @@ class LocalExecShellConfinementTests(unittest.TestCase):
 
     def test_the_confined_shell_mounts_the_write_deny_set_before_the_read_masks(self):
         argv = local_runtime._confined_argv("true")
-        w = [i for i, a in enumerate(argv) if a == "--ro-bind-try" and argv[i + 1] == argv[i + 2]]
+        w = [i for i, a in enumerate(argv) if a in ("--ro-bind", "--ro-bind-try")
+             and argv[i + 1] == argv[i + 2]]
         self.assertTrue(w, "no write-deny mount at all")
         self.assertEqual(local_runtime._write_deny_mounts, file_safety.write_deny_mounts)
 
@@ -10147,6 +10148,11 @@ class SandboxSidecarRaceTests(unittest.TestCase):
         p = mock.patch.object(config, "DATA_DIR", self.data)
         p.start()
         self.addCleanup(p.stop)
+        home = os.path.join(self.data, "codex-home")
+        os.makedirs(home)
+        p = mock.patch.object(codex_cli, "CODEX_HOME", home)
+        p.start()
+        self.addCleanup(p.stop)
         self.sidecars = [os.path.join(self.data, n) for n in ("otto.db-wal", "otto.db-shm")]
         with open(os.path.join(self.data, "otto.db"), "w") as f:
             f.write("db")
@@ -10162,6 +10168,8 @@ class SandboxSidecarRaceTests(unittest.TestCase):
             "local exec": lambda c: local_runtime._confined_argv(c, cwd=self.cwd),
             "local plan": lambda c: local_runtime._bwrap_argv(c, cwd=self.cwd),
             "repo checks": lambda c: repo_checks.sandbox_argv(self.cwd, c),
+            "codex": lambda c: [*codex_cli.confinement("workspace-write", self.cwd)[1],
+                                "bash", "-c", c],
         }
 
     def _exec(self, argv):
@@ -10207,6 +10215,14 @@ class SandboxSidecarRaceTests(unittest.TestCase):
         self.assertIn("origDONE", out.replace("\n", ""), "a live checkout must stay readable")
         with open(f) as fh:
             self.assertEqual(fh.read(), "orig")
+
+    def test_only_a_target_under_data_may_vanish_without_failing_closed(self):
+        outside = os.path.join(self.tmp, "settings.json")
+        with open(outside, "w") as f:
+            f.write("{}")
+        m = file_safety._ro_mounts([outside, os.path.join(self.data, "otto.db*")])
+        self.assertEqual(m[m.index(outside) - 1], "--ro-bind")
+        self.assertIn("--ro-bind-try", m)
 
     def test_the_clone_bound_back_keeps_the_roots_writability(self):
         """The directory mask binds the clones back; a read-only sandbox must not gain a hole."""
