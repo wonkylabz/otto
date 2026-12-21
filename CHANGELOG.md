@@ -14,6 +14,7 @@ changelog that restates it is a second copy of `git log`.
 ### Fixed
 
 - **A local model that goes in circles is stopped from repeating itself.** Some local runs made the same tool calls over and over, getting the same output each time (up to 38 times in one QA run, and a fifth of all local tool calls in one week). After 4 calls in a row that return nothing new, Otto now refuses a call it has already answered and tells the model to use the result it has. Any new call, changed result, file edit or supervisor correction lifts it, and a command that waits with `sleep` is never refused. `OTTO_LOCAL_REPEAT_LIMIT` changes the number; `0` turns it off. Restart the worker to pick it up.
+- **A PR is no longer blocked over a `[bug]` finding the follow-up review already marked fixed.** Otto only saw the status right after the finding's title. A review that put it in a separate list, or at the end of the finding ("… now sets it. Resolved."), sent the card to Blocked as INCONCLUSIVE or spent another fix round. Both now count. A qualified status such as "Resolved, but the fix is incomplete" used to count as closed and no longer does. Restart the worker to pick it up.
 
 ## [0.18.3] - 2026-12-21
 

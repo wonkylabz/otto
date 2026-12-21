@@ -930,17 +930,56 @@ _RESOLVED_RE = re.compile(r"\s[\u2014\u2013:-][^\w\n]*(?:now\s+|already\s+)?(?:r
                           re.I)
 
 
+# …or as the finding's whole last sentence: "`main.tf:377` now sets it. Resolved."
+_ENDS_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)[^\w\n?]*$", re.I)
+# "Resolved, but the fix is incomplete", "Fixed? No", "fixed in dev only" are not resolved.
+_QUALIFIED_RE = re.compile(r"\b(?:but|only|partial|partially|in part|incomplete|incorrectly|mostly|still|not|no|except"
+                           r"|though|although|however|yet|regressed|follow-up)\b|n['\u2019]t\b", re.I)
+_NOT_A_QUALIFIER_RE = re.compile(r"\bno longer\b|\banything but\b", re.I)
+_TURNS_RE = re.compile(r"\W*(?:but|however|yet|still|except|though|although)\b", re.I)
+
+
+def _says_resolved(text):
+    """Does this line give its finding an unqualified resolved status? Pure."""
+    m = _RESOLVED_RE.search(text)
+    if not m:
+        return bool(_ENDS_RESOLVED_RE.search(text))
+    sentence, *rest = re.split(r"\.\W*\s", _NOT_A_QUALIFIER_RE.sub("", text[m.end():]), maxsplit=1)
+    return not _QUALIFIED_RE.search(sentence) and not (rest and _TURNS_RE.match(rest[0]))
+
+
+def _title(text):
+    """A finding's title as comparable words, without its list number or "(round 1 finding 6)"."""
+    text = re.sub(r"^\W*\d+[.)]\s", "", text)
+    return re.findall(r"\w+", re.sub(r"\((?:round|finding)\b[^)]*\)", " ", text, flags=re.I).lower())
+
+
+def _closed_in_a_list(title, after):
+    """Is the finding closed by a later untagged line that repeats its title with a status? One
+    before it is about an older finding. Every line that opens on the title must agree. Pure."""
+    said = [line for line in _TAG_RUN_RE.sub("", after).splitlines()
+            if title and _title(line)[:len(title)] == title]
+    return bool(said) and all(
+        _says_resolved(line) and (m := _RESOLVED_RE.search(line)) and _title(line[:m.start()]) == title
+        for line in said)
+
+
 def bug_findings(review):
     """Finding lines a reviewer tagged `[bug]`, outside its Follow-ups. Pure. A floor under the
     judge: it missed a [suggestion][bug] 2/12 samples, and a PASS is never re-sampled. A follow-up
-    round re-lists earlier findings with their tags and marks each resolved; those are not open."""
+    round re-lists earlier findings with their tags and marks each resolved, on the line or in an
+    untagged list of its own; those are not open."""
     body = review or ""
     deferred = follow_ups(body)
     if deferred:
         body = body.replace(deferred, "")
-    return [m.group(0).strip() for m in _TAG_RUN_RE.finditer(body)
+    tagged = list(_TAG_RUN_RE.finditer(body))
+    titles = [_title(m.group(2)) for m in tagged]
+    return [m.group(0).strip() for m, title in zip(tagged, titles)
             if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()
-            and not _RESOLVED_RE.search(m.group(2))]
+            and not _says_resolved(m.group(2))
+            # Two findings under one title: a status cannot say which of them it closes.
+            and not (titles.count(title) == 1 and _closed_in_a_list(title, body[m.end():]))]
 
 
 def error_verdict(result):

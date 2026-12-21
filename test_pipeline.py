@@ -919,6 +919,53 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
                  "- [bug] cache key — ❌ not fixed\n")
         self.assertEqual(len(judging.bug_findings(still)), 4)
 
+    # gh-issue-88: titles re-listed as headings, each status in a numbered list further down.
+    SPLIT = ("**[suggestion][bug] `sky_services` defaults to `{}` (round 1 finding 6)**\nA plan would …\n\n"
+             "**[suggestion][bug] Wrong image tag for `gemma-2` (round 1 finding 7)**\nThe tag …\n\n---\n\n"
+             "**Round 1 findings resolution:**\n\n"
+             "6. **`sky_services` defaults to `{}`** — **Fixed.** The default is removed.\n"
+             "7. **Wrong image tag for `gemma-2`** — %s\n\nApprove with suggestions")
+
+    def test_a_status_in_a_separate_list_closes_the_finding(self):
+        self.assertEqual(judging.bug_findings(self.SPLIT % "**Fixed.** Now 0.27."), [])
+        self.assertEqual(judging.bug_findings(self.SPLIT % "fixed: the tag is no longer hardcoded."), [])
+        for status in ("**Not addressed** in this diff.", "not fixed", "Unresolved.",
+                       "**Partially fixed.**", "**Resolved, but the fix is incomplete.** It still exits 0.",
+                       "fixed in dev only; prod is broken", "Fixed? No, it is unchanged", "addressed partially",
+                       "fixed in dev; prod is still broken", "**Fixed.** But prod pulls the old tag.",
+                       "**Fixed** in `a.tf`. However, `b.tf` still has it.", "fixed; not verified.",
+                       "fixed in round 1, regressed in 3f2a", "addressed in a follow-up PR"):
+            self.assertEqual(judging.bug_findings(self.SPLIT % status),
+                             ["**[suggestion][bug] Wrong image tag for `gemma-2` (round 1 finding 7)**"],
+                             status)
+
+    def test_two_statuses_that_disagree_leave_the_finding_open(self):
+        r = self.SPLIT % "**Fixed.**" 
+        for other in ("— not fixed in prod", ": not fixed in prod", "is still wrong in prod"):
+            self.assertEqual(len(judging.bug_findings(f"{r}\n- Wrong image tag for `gemma-2` {other}\n")),
+                             1, other)
+
+    def test_a_status_never_closes_a_different_finding_of_the_same_title(self):
+        new = "**[suggestion][bug] Missing timeout**\n`b.py:40` new client.\n"
+        for old in ("- **[suggestion][bug] Missing timeout** — resolved, `a.py:3`.\n\n",
+                    "**[suggestion][bug] Missing timeout**\n`a.py:3`\n\n1. Missing timeout — fixed.\n\n",
+                    "**Round 1 findings:**\n- Missing timeout — fixed in `a.py`.\n\n"):
+            self.assertIn("**[suggestion][bug] Missing timeout**", judging.bug_findings(old + new), old)
+        self.assertEqual(len(judging.bug_findings("[bug] Guard uses `a[y]`\n\n1. Guard uses `a[x]` — fixed\n")), 1)
+
+    def test_a_finding_closes_on_its_own_last_sentence_never_on_the_heading(self):
+        # gh-issue-88-r1 rev2: "Resolved." ends each item, after what the fix changed.
+        r = ("**Round-2 findings — all resolved**\n\n"
+             "- **[blocking][bug] token never minted** — `main.tf:377` now sets it. %s\n"
+             "- **[suggestion][bug] temp file left behind** — wrapped in try/finally. Resolved.\n")
+        self.assertEqual(judging.bug_findings(r % "Resolved."), [])
+        for status in ("", "Not resolved.", "It remains open.", "Resolved?", "Only half resolved."):
+            self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
+
+    def test_a_qualified_status_on_the_findings_own_line_is_still_open(self):
+        self.assertEqual(len(judging.bug_findings(
+            "1. **[blocking][bug] swallowed errors** — **Resolved, but the fix is incomplete.** Exits 0.")), 1)
+
     def test_a_numbered_bug_finding_is_found_too(self):
         self.assertEqual(judging.bug_findings("1. **[suggestion][bug] y**\n2) [bug] z\n3. plain"),
                          ["1. **[suggestion][bug] y**", "2) [bug] z"])
