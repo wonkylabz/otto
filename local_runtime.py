@@ -746,7 +746,7 @@ class _RepeatGuard:
     """Refuses a call the model already has the answer to, once it is going in circles. The streak
     counts consecutive calls that returned a (tool, args, result) this run has seen; a new call or a
     changed result ends it, and only calls made since then are refused, so a check re-run after an
-    edit always runs. File edits and waits are never refused and end the streak: both change things."""
+    edit always runs. Successful edits and waits are never refused and end the streak: both change things."""
 
     def __init__(self, limit):
         self.limit, self.refused = limit, 0
@@ -760,7 +760,7 @@ class _RepeatGuard:
         return str(name), json.dumps(args, sort_keys=True, default=str)
 
     def refusal(self, name, args):
-        if (self.limit <= 0 or self.streak < self.limit or name in _EDIT_TOOLS or _waits(args)
+        if (self.limit <= 0 or self.streak < self.limit or _waits(args)
                 or self._key(name, args) not in self.calls):
             return None
         self.refused += 1
@@ -1567,7 +1567,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                                      "content": config.STEER_MESSAGE.format(instruction=instruction)})
                     _emit(sink, on_event, {"type": "otto-steer", "text": instruction,
                                            "delivered": True})
-                    repeats.forget()       # "the VPN is up, retry" must be able to retry
+                    repeats.forget()       # the correction may ask for a re-run
             used = _budget_used(_turn, max_turns, started, deadline)
             if wrap_msg is None and used:
                 wrap_msg = {"role": "user", "content": config.WRAP_UP_MESSAGE.format(used=used)}

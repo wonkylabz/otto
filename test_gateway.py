@@ -2100,9 +2100,14 @@ class LocalRuntimeTests(unittest.TestCase):
         with open(path) as f:
             self.assertEqual(f.read(), "x")
 
+    def test_an_identical_failing_edit_is_refused(self):
+        edit = self._tool_call("Edit", {"file_path": os.path.join(self.tmp, "none"),
+                                        "old_string": "a", "new_string": "b"})
+        self.assertIn("not run (repeat", self._loop([edit] * 8)[-1])
+
     def test_a_steer_lifts_the_refusal(self):
         steer = mock.Mock()
-        steer.take.side_effect = [[]] * 7 + [["VPN is up, retry"]] + [[]] * 9
+        steer.take.side_effect = [[]] * 7 + [["Run that check again"]] + [[]] * 9
         self._script([self._bash("echo A")] * 8 + [{"role": "assistant", "content": "**TLDR** — ok"}])
         local_runtime.run_json("x", allowed_tools=config.WRITE_TOOLS, cwd=self.tmp, steer=steer,
                                model_entry=dict(self.MODEL, max_turns=100))
