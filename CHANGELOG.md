@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-21
+
 ### Changed
 
 - **A new chat now opens with a plain "Hi!".** The longer "I'm Otto…" welcome and its three suggestion chips are gone. Reload the page to pick it up.
@@ -877,7 +879,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.2...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.3...HEAD
+[0.18.3]: https://github.com/wonkylabz/otto/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/wonkylabz/otto/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/wonkylabz/otto/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/wonkylabz/otto/compare/v0.17.5...v0.18.0
