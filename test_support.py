@@ -62,6 +62,7 @@ except Exception:  # noqa: BLE001
     _HAS_TEMPORAL = False
 
 _TEMP_PREFIX = "otto-tests-"
+_TEMP_STALE_S = 7 * 86400     # age, not liveness: far past any run, even one suspended for days
 
 
 def _own_temp_dir():
@@ -70,11 +71,14 @@ def _own_temp_dir():
     swept by a later one.
 
     Python's default only, never `TMPDIR`: the Temporal SDK caches its 84MB test server there."""
-    base = tempfile.gettempdir()
-    for e in os.scandir(base):
+    try:
+        entries = list(os.scandir(tempfile.gettempdir()))
+    except OSError:          # writable but not listable: nothing to sweep, still usable
+        entries = []
+    for e in entries:
         try:
             if (e.name.startswith(_TEMP_PREFIX) and e.is_dir(follow_symlinks=False)
-                    and time.time() - e.stat(follow_symlinks=False).st_mtime > 86400):
+                    and time.time() - e.stat(follow_symlinks=False).st_mtime > _TEMP_STALE_S):
                 shutil.rmtree(e.path, ignore_errors=True)
         except OSError:      # another run swept it first
             pass
