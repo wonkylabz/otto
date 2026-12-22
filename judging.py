@@ -842,13 +842,14 @@ def _judge_transcript(kind, request, result, project=None, checks="", scoped=Fal
         return {"verdict": "inconclusive", "critique": spec["empty"]}
     trace(spec["tag"], f"judging {spec['noun']} transcript")
     conv = conventions.judge_block(project, request) if project else None
+    body, note = _eng()._clipped(result, _VERIFY_RESULT_CHARS)
     prompt = (
         spec["intro"] + "\n\n"
         + (conv + "\n\n" if conv else "")
         + (_REVIEW_CONVENTIONS if conv and kind == "review" else "")
         + f"Original request the PR addresses: {request}\n\n"
         + (checks + "\n\n" if checks else "")
-        + f"{spec['label']}:\n{result[:6000]}\n\n"
+        + f"{spec['label']}:\n{body}{note}\n\n"
         "Reply with PASS, FAIL, or INCONCLUSIVE on the first line:\n"
         + spec["verdicts"] + "\n"
         + (_SCOPED_JUDGE if scoped else "")
