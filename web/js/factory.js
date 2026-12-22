@@ -32,10 +32,10 @@ async function loadFactory(){
   if(!document.getElementById("fv-status")){
     host.innerHTML=`<div class="phead"><h1>Factory</h1>
         <p class="sub">Give Otto a repo and a goal. It plans the tickets, builds them, tests them and <b>merges the PRs without asking you</b>.</p></div>
-      <section class="fv-card" id="fv-status" aria-label="Factory status"></section>
+      <section id="fv-status" aria-label="Factory status"></section>
       <div class="fv-cols">
-        <section class="fv-card"><h2>Setup</h2><div id="fv-setup"></div></section>
-        <section class="fv-card fv-activity"><h2>Activity</h2><div id="fv-log"></div></section>
+        <section class="hcard asection"><h3>Setup</h3><div id="fv-setup"></div></section>
+        <section class="hcard asection fv-activity"><h3>Activity</h3><div id="fv-log"></div></section>
       </div>`;
   }
   paintFactory("fv-status", factoryStatusHTML(), bindFactoryStatus);
@@ -57,34 +57,31 @@ function factoryMode(s){
     const r=/^stopped: (.*)$/.exec(s.status||"");
     return {cls:"off", label:"Off", say:r?`Last factory stopped: ${stopWhy(r[1])}.`:"Fill in Setup below to begin."};
   }
-  if(s.held) return {cls:"held", label:"On hold", say:"Set up, but starting nothing. Press Start when you're ready."};
+  if(s.held) return {cls:"warn", label:"On hold", say:"Set up, but starting nothing. Press Start when you're ready."};
   if(s.paused) return s.paused.reason==="claude_auth_expired"
-    ? {cls:"wait", label:"Waiting for Claude login", say:"Log in to Claude again on this machine; it then resumes by itself."}
-    : {cls:"wait", label:"Waiting on Claude limit", say:"It resumes by itself when the usage limit resets."};
-  return {cls:"run", label:"Running", say:"Tickets run and PRs merge with no approval."};
+    ? {cls:"warn", label:"Waiting for Claude login", say:"Log in to Claude again on this machine; it then resumes by itself."}
+    : {cls:"warn", label:"Waiting on Claude limit", say:"It resumes by itself when the usage limit resets."};
+  return {cls:"on", label:"Running", say:"Tickets run and PRs merge with no approval."};
 }
 
 function factoryStatusHTML(){
   const s=FACTORY.state, m=factoryMode(s), on=!!s.enabled;
-  const btns=!on?"":(s.held
-      ? `<button class="btn approve" id="mode-start" title="Start running sprints and tickets now">Start</button>`
-      : `<button class="btn accept" id="mode-hold" title="Stop starting new work. Runs already going finish; settings, budget and counters are kept.">Pause</button>`)
-    +`<button class="btn danger" id="mode-manual">Turn off</button>`;
+  const btns=!on?"":`<button class="addbtn" id="mode-board">View Board</button>`+(s.held
+      ? `<button class="addbtn addnew" id="mode-start" title="Start running sprints and tickets now">Start</button>`
+      : `<button class="addbtn" id="mode-hold" title="Stop starting new work. Runs already going finish; settings, budget and counters are kept.">Pause</button>`)
+    +`<button class="clearbtn" id="mode-manual">Turn off</button>`;
   const known=s.spent_usd!==null && s.spent_usd!==undefined, budget=+s.budget_usd||0;
-  const stat=(n,label,tip)=>`<div title="${esc(tip)}"><b>${esc(""+n)}</b><span>${esc(label)}</span></div>`;
-  const run=!s.started_at?"":`
-    <div class="fv-money"><span><b>${known?"$"+(+s.spent_usd).toFixed(2):"Unknown"}</b> spent of $${esc(""+budget)}</span>
-      <progress max="${budget||1}" value="${known?Math.min(+s.spent_usd,budget):0}" aria-label="Budget spent"></progress></div>
-    <div class="fv-stats">
-      ${stat(s.sprint_n||0,"sprints","A sprint plans the next few tickets")}
-      ${stat(s.merged||0,"PRs merged","Merged after passing review and QA")}
-      ${stat(`${s.idle_sprints||0} of ${s.max_idle_sprints}`,"sprints without a merge","The factory stops itself when this fills up")}
-      ${stat(s.playtest_verdict==="clean"?"Clean":s.playtest_verdict==="defects"?"Defects":"None yet","last playtest","Otto uses the product like a real user after merges")}
+  const tile=(label,val,sub,tip)=>`<div class="kpi" title="${esc(tip)}"><div class="klabel">${label}</div><div class="kval">${esc(""+val)}</div><div class="kdelta">${sub}</div></div>`;
+  const run=!s.started_at?"":`<div class="kpis">
+      ${tile("Spend",known?"$"+(+s.spent_usd).toFixed(2):"Unknown",`of $${esc(""+budget)}<progress max="${budget||1}" value="${known?Math.min(+s.spent_usd,budget):0}" aria-label="Budget spent"></progress>`,"The factory stops when the budget is spent")}
+      ${tile("PRs merged",s.merged||0,"after review and QA","Merged after passing review and QA")}
+      ${tile("Sprints",s.sprint_n||0,"planned so far","A sprint plans the next few tickets")}
+      ${tile("Without a merge",s.idle_sprints||0,`stops at ${esc(""+s.max_idle_sprints)} in a row`,"Sprints in a row with nothing merged; the factory stops itself at the limit")}
+      ${tile("Playtest",s.playtest_verdict==="clean"?"Clean":s.playtest_verdict==="defects"?"Defects":"None yet","latest result","Otto uses the product like a real user after merges")}
     </div>`;
-  const blind=on&&s.blind_ticks?`<p class="fv-warn">Otto couldn't read the board or the spend on the last ${esc(""+s.blind_ticks)} check(s).</p>`:"";
-  return `<div class="fv-top"><span class="fv-state ${m.cls}">${esc(m.label)}</span>
-      <div class="fv-what">${s.repo?`<b>${esc(s.slug||s.repo)}</b>`:""}<span>${esc(m.say)}</span></div>
-      <div class="fv-btns">${on?`<button class="btn decline" id="mode-board">View Board</button>`:""}${btns}</div></div>${blind}${run}`;
+  const blind=on&&s.blind_ticks?`<div class="hwarns"><span class="hwarn">Couldn't read the board or the spend on the last ${esc(""+s.blind_ticks)} check(s)</span></div>`:"";
+  return `<div class="hhead"><h2>${esc(s.slug||s.repo||"No factory yet")} <span class="badge ${m.cls}">${esc(m.label)}</span></h2>${btns?`<span class="h3btns">${btns}</span>`:""}</div>
+    <p class="sub">${esc(m.say)}</p>${blind}${run}`;
 }
 
 function bindFactoryStatus(el){
@@ -115,14 +112,14 @@ function factoryLogHTML(){
     const ev=h.event||"", d=h.detail||"", stop=/^stopped:(.*)$/.exec(ev);
     const name=stop?`Stopped: ${stopWhy(stop[1])}`:(FACTORY_EVENTS[ev]||ev);
     const pr=/^https:\/\/github\.com\/[\w.-]+\/([\w.-]+\/pull\/\d+)$/.exec(d);
-    return `<li><time title="${esc(h.at)}">${esc(shortWhen(h.at))}</time><div><b>${esc(name)}</b>`
+    return `<tr><td class="wrap" title="${esc(h.at)}">${esc(shortWhen(h.at))}</td><td class="wrap"><b>${esc(name)}</b>`
       +(pr?`<a href="${esc(d)}" target="_blank" rel="noopener">${esc(pr[1].replace("/pull/"," #"))}</a>`:d?`<span>${esc(d)}</span>`:"")
-      +`</div></li>`;
+      +`</td></tr>`;
   }).join("");
   const pager=n>FV_PAGE?`<div class="apager"><button class="addbtn" data-fpage="-1"${from?"":" disabled"}>‹ Newer</button>
       <span class="sub">${from+1}–${to} of ${n}</span>
       <button class="addbtn" data-fpage="1"${to<n?"":" disabled"}>Older ›</button></div>`:"";
-  return rows?`<ol class="fv-log">${rows}</ol>${pager}`:`<p class="sub">Nothing yet. Sprints, merges and stops show up here.</p>`;
+  return rows?`<table class="ctable"><thead><tr><th class="c-when">When</th><th>Event</th></tr></thead><tbody>${rows}</tbody></table>${pager}`:`<p class="sub">Nothing yet. Sprints, merges and stops show up here.</p>`;
 }
 
 function bindFactoryLog(el){
@@ -143,21 +140,25 @@ function factorySetupHTML(){
   const mcps=FACTORY.mcps.map(m=>`<label class="mtoggle"><input type="checkbox" class="ff-mcp" value="${esc(m.name)}"${allow.includes(m.name)?" checked":""}> ${esc(m.display)}</label>`).join("");
   const need=factoryNeed();
   return `<form class="aform fv-form" id="fv-form">
-    ${need?`<p class="fv-warn">${esc(need)}</p>`:""}
-    <h3><i>1</i>GitHub board</h3>
+    ${need?`<div class="hwarns"><span class="hwarn">${esc(need)}</span></div>`:""}
+    <div class="uigroup"><h4>1. GitHub board</h4>
     <div id="fv-board"></div>
-    <h3><i>2</i>What to build</h3>
+    </div>
+    <div class="uigroup"><h4>2. What to build</h4>
     <label for="ff-repo">Repo</label>
     <select id="ff-repo" ${on?"disabled":""}>${opts||'<option value="">No repos registered</option>'}</select>
     <span class="sk-help">${on?"Turn the factory off to change the repo.":"An empty repo starts a new project. One with code gets finished or extended."}</span>
     <label for="ff-seed">What should it build?</label>
     <textarea id="ff-seed" class="prosearea" placeholder="A browser roguelike where you play a lighthouse keeper…">${esc(s.seed||"")}</textarea>
     <span class="sk-help">Becomes <code>GOALS.md</code> in the repo. If that file already exists it's kept, so edit it there to change direction.</span>
-    <h3><i>3</i>Spending limit</h3>
+    </div>
+    <div class="uigroup"><h4>3. Spending limit</h4>
     ${num("ff-budget","Total budget (USD)",s.budget_usd||"",1,"The factory stops when it has spent this much.")}
-    <h3><i>4</i>Tools it may use</h3>
+    </div>
+    <div class="uigroup"><h4>4. Tools it may use</h4>
     <span class="sk-help">Nobody approves its actions, so leave mail, chat and home servers off.</span>
     <div class="fv-mcps">${mcps||'<span class="sk-help">No MCP servers enabled.</span>'}</div>
+    </div>
     <details><summary>Advanced</summary><div class="fv-adv">
       ${num("ff-wip","Tickets at once",s.wip||1,1,"1 lets each ticket build on the last merge.")}
       ${num("ff-tickets","New tickets per sprint",s.max_tickets||5,1,"The most one sprint may plan.")}
@@ -179,12 +180,12 @@ const factoryNeed=()=>!FACTORY.temporal?"The factory needs Temporal. Start Otto 
 function paintFactoryBoard(){
   const s=FACTORY.state, on=!!s.enabled, m=/\/(?:orgs|users)\/([^/]+)\/projects\/(\d+)/.exec(FACTORY.board);
   paintFactory("fv-board", FACTORY.board
-    ? `<div class="fv-board"><span class="fv-ok">Connected</span>
+    ? `<div class="fv-board"><span class="badge on">Connected</span>
         <a href="${esc(FACTORY.board)}" target="_blank" rel="noopener">${esc(m?`${m[1]} / project ${m[2]}`:FACTORY.board)}</a>
         ${on?"":`<button type="button" class="addbtn" data-board>Change</button>`}</div>
       <span class="sk-help">${on?"Turn the factory off to change the board.":"The factory plans and tracks its tickets here."}</span>`
-    : `<div class="fv-board"><span class="fv-no">Not connected</span>
-        <button type="button" class="btn approve sm" data-board>Connect board</button>
+    : `<div class="fv-board"><span class="badge warn">Not connected</span>
+        <button type="button" class="addbtn addnew" data-board>Connect board</button>
         <button type="button" class="addbtn" data-guide="github">Show me how</button></div>
       <span class="sk-help">The factory plans and tracks its tickets on a GitHub Projects board. It needs columns for ready, in progress, review, done and blocked.</span>`,
     el=>{ const b=el.querySelector("[data-board]"); if(b) b.addEventListener("click",()=>openFactoryBoard(b)); });
