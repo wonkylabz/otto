@@ -932,8 +932,13 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
         still = ("- [bug] a — resolved, no change needed, but prod is still broken.\n"
                  "- [bug] b — resolved, but no change was made to prod.\n"
                  "- [bug] c — no change needed? Not resolved.\n"
-                 "- [bug] d — not resolved; no change needed upstream.\n")
-        self.assertEqual(len(judging.bug_findings(still)), 4)
+                 "- [bug] d — not resolved; no change needed upstream.\n"
+                 "- [bug] e — fixed in dev; no change in prod.\n"
+                 "- [bug] f — fixed; it does not fix prod.\n"
+                 "- [bug] g — Fixed? No change was made.\n"
+                 "- [bug] h — addressed, not a fix.\n"
+                 "- [bug] i — fixed, not empirically verified.\n")
+        self.assertEqual(len(judging.bug_findings(still)), 9)
 
     # gh-issue-88: titles re-listed as headings, each status in a numbered list further down.
     SPLIT = ("**[suggestion][bug] `sky_services` defaults to `{}` (round 1 finding 6)**\nA plan would …\n\n"
