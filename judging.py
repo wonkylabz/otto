@@ -951,45 +951,30 @@ _NOT_A_QUALIFIER_RE = re.compile(
 _TURNS_RE = re.compile(r"\W*(?:but|however|yet|still|except|though|although)\b", re.I)
 
 
-# …or a bold sentence of its own mid-line: "broke the first apply. **Resolved.** The fix gates it."
-# Bold only: a plain "Fixed." or "Resolved, unlike…" is as often prose about something else.
-_BOLD_RESOLVED = r"\*\*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)(?:\.\*\*|\*\*\.)(?=\s|$)"
-_ALONE_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*" + _BOLD_RESOLVED, re.I)
-_BELOW_RESOLVED_RE = re.compile(r"\n[ \t]*(?![-*+][ \t]|#)[^\w\n*]*" + _BOLD_RESOLVED + r"([^\n]*)", re.I)
-_REMAINS_RE = re.compile(r"\b(?:but|however|yet|still|except|though|although|remains?|another|a\s+second|unchanged|not)\b"
-                         r"|n['\u2019]t\b", re.I)
-# The line `prior_rounds_note` asks for under a finding's title. Its first word decides.
-_STATUS_LINE_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_`]*status[*_`]*:\W*?((?:resolved|fixed|addressed"
-                             r"|open|unresolved|not|partial\w*)\b[^\n]*)", re.I | re.M)
-# "resolved in a.py, b.py is unchanged" and "resolved items are gone" are not a plain RESOLVED.
-_PLAIN_RESOLVED_RE = re.compile(r"(?:resolved|fixed|addressed)\b[ \t]*(?:[^\w\s]|$)", re.I)
-_NEXT_ITEM_RE = re.compile(r"^(?:#|---|\*\*(?!`|status\b)|(?:[-*+]|\d+[.)])[ \t]+(?!\W*status\b))", re.I | re.M)
+# The line `prior_rounds_note` asks for, directly under a finding's title or its `path:line`. Exact
+# on purpose: every looser reading tried closed some open bug, and a missed status costs one round.
+_PATH = r"[*`]*[\w./-]+\.\w+(?::\d[\d,:-]*)?[*`]*"
+_STATUS_LINE_RE = re.compile(r"\s*(?:(?:File:[ \t]*)?" + _PATH + r"(?:(?:[ \t]*[,;&]|[ \t]+and)[ \t]*" + _PATH + r")*[ \t]*\n\s*)?"
+                             r"(?:[-*+][ \t]+)?[*_`]*status[*_`]*:([^\n]*)(?:\n\s*([^\n]*))?", re.I)
+_RESOLVED_VALUE_RE = re.compile(r"[\s*_`\u2705]*resolved[\s*_`.\u2705]*", re.I)
 
 
 def _status_below(after):
-    """The status under a finding's title: True resolved, False open, None when it has none. Read
-    from the lines touching the title, or the first line after a blank; never past the next item,
-    whose status is its own. Pure."""
-    touching = not re.match(r"[ \t]*\n[ \t]*\n", after)
-    block = after.lstrip()
-    block = re.split(r"\n[ \t]*\n" if touching else r"\n", block, maxsplit=1)[0]
-    item = _NEXT_ITEM_RE.search(block)
-    block = block[:item.start()] if item else block
-    m = _STATUS_LINE_RE.search(block)
-    if m:
-        return (bool(_PLAIN_RESOLVED_RE.match(m.group(1))) and _says_resolved(" - " + m.group(1))
-                and not _TURNS_RE.match(block[m.end():]))
-    m = _BELOW_RESOLVED_RE.match(after)
-    return True if m and not _REMAINS_RE.search(m.group(1)) else None
+    """The status line under a finding's title: True for exactly RESOLVED, False for any other
+    status, None when there is none. Pure."""
+    m = _STATUS_LINE_RE.match(after)
+    if not m:
+        return None
+    then = m.group(2) or ""
+    return bool(_RESOLVED_VALUE_RE.fullmatch(m.group(1))) and not (
+        _TURNS_RE.match(then) or re.match(r"\W*status\W*:", then, re.I))
 
 
 def _says_resolved(text):
     """Does this line give its finding an unqualified resolved status? Pure."""
     m = _RESOLVED_RE.search(text)
     if not m:
-        alone = _ALONE_RESOLVED_RE.search(text)
-        return (not _REMAINS_RE.search(text[alone.end():]) if alone
-                else bool(_ENDS_RESOLVED_RE.search(text)))
+        return bool(_ENDS_RESOLVED_RE.search(text))
     sentence, *rest = re.split(r"\.\W*\s", _NOT_A_QUALIFIER_RE.sub("", text[m.end():]), maxsplit=1)
     return not _QUALIFIED_RE.search(sentence) and not (rest and _TURNS_RE.match(rest[0]))
 

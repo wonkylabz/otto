@@ -984,38 +984,30 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
             self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
 
     def test_a_status_line_under_the_title_decides(self):
-        r = "**[suggestion][bug] No timeout**\n%s\nThe client waits forever.\n\nApprove"
-        for status in ("Status: RESOLVED", "**Status:** RESOLVED", "- Status: resolved \u2014 no change needed",
-                       "\nStatus: \u2705 RESOLVED", "\u2705 **Resolved.** The fix adds one."):  # last: gcp#186
+        r = "**[suggestion][bug] No timeout**\n%s\nThe client does not wait forever now.\n\nApprove"
+        for status in ("Status: RESOLVED", "**Status:** RESOLVED", "- Status: resolved.", "`Status: RESOLVED`",
+                       "\nStatus: \u2705 RESOLVED"):
             self.assertEqual(judging.bug_findings(r % status), [], status)
-        for status in ("Status: OPEN", "Status: not resolved", "Status: RESOLVED, but only in dev",
-                       "Status: partially resolved", "Status: OPEN \u2014 fixed for create, update hangs.",
-                       "Status: not resolved \u2014 addressed in a.py, b.py unchanged.",
-                       "Status: partially resolved \u2014 fixed in a.py only.",
-                       "Status: Resolved in a.py, b.py is unchanged.", "Status: RESOLVED\nBut prod still hangs.",
-                       "Fixed-size buffer overflows.", "Fixed, hard-coded sleeps block the loop.",
-                       "Resolved. The old one, that is.", "- **Resolved.** Round 1 finding 2.", "**Resolved.** But prod still hangs.",
-                       "Resolved flag is never cleared.", "- Resolved hosts are cached"):
-            self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
-        for where in ("`a.py:12-14`", "a.py:12-14", "**`a.py:12`**", "`a.py:12` and `b.py:3`", "File: `a.py`"):
+        for where in ("`a.py:12-14`", "a.py:12-14", "**`a.py:12`**", "`a.py:12` and `b/c.py:3`", "File: `a.py`"):
             self.assertEqual(judging.bug_findings(r % f"{where}\nStatus: RESOLVED"), [], where)
-        # A list of OTHER, resolved findings right after a new one never closes it.
-        for other in ("\n**Resolved:**\n- old", "**Resolved:**\n- old", "### Resolved\n- old", "\nFixed.\n- old",
-                      "`a.py:1`\n\nFixed.\n- old"):
-            self.assertEqual(len(judging.bug_findings(r % other)), 1, other)
-        # It outranks the prose, and a neighbour's status is not this finding's.
+        for status in ("OPEN", "OPEN \u2014 fixed for create, update hangs.", "not resolved", "RESOLVED?",
+                       "partially resolved \u2014 fixed in a.py only.", "RESOLVED, but only in dev",
+                       "RESOLVED (create path); update hangs", "resolved/open", "RESOLVED | OPEN",
+                       "resolved in a.py, b.py is unchanged.", "RESOLVED\nStatus: OPEN",
+                       "RESOLVED\nBut prod still hangs."):
+            self.assertEqual(len(judging.bug_findings(r % f"Status: {status}")), 1, status)
         self.assertEqual(len(judging.bug_findings("[bug] a \u2014 fixed.\nStatus: OPEN\n")), 1)
-        for other in ("\n- b", "- b", "**b**", "\nb", "### b"):
-            self.assertEqual(judging.bug_findings(f"[bug] a\nIt hangs.\n{other}\nStatus: RESOLVED\n"), ["[bug] a"], other)
 
-    def test_a_status_sentence_in_the_middle_of_the_line_closes_the_finding(self):
-        # gcp#204: the old defect, then "**Resolved.**", then what the fix did.
-        r = "- **[blocking][bug] `main.tf:26`** \u2014 required always, breaking the apply. %s\n"
-        self.assertEqual(judging.bug_findings(r % "**Resolved.** The fix gates it."), [])
-        for status in ("**Resolved.** But prod still breaks.", "**Not resolved.** It is unchanged.",
-                       "Resolved? No. It is unchanged.", "Partly resolved. It is unchanged.",
-                       "Fixed. The retry around it now loops.", "**Resolved.** A second leak remains."):
-            self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
+    def test_nothing_but_its_own_status_line_closes_a_finding(self):
+        # Each closed an open bug in an earlier draft that read statuses out of nearby prose.
+        for text in ("It hangs.\n- b\nStatus: RESOLVED", "It hangs.\n[suggestion] b\nStatus: RESOLVED",
+                     "**`fetch()` has no timeout**\nStatus: RESOLVED", "   - b\n     Status: RESOLVED",
+                     "Round 1 finding 2: b\nStatus: RESOLVED", "**Resolved:**\n- old", "- **Resolved.** Finding 2.",
+                     "Fixed-size buffer overflows.", "Resolved, unlike rejected, promises leak.",
+                     "**Fixed.** The fix introduces a new race."):
+            self.assertIn("[bug] a", judging.bug_findings(f"[bug] a\n{text}\n"), text)
+        self.assertEqual(len(judging.bug_findings("[bug] Asked for a timeout. **Fixed.** The retry now loops.\n")), 1)
+        self.assertEqual(judging.bug_findings("[bug] a\n[bug] b\nStatus: RESOLVED\n"), ["[bug] a"])
 
     def test_only_a_follow_up_review_is_asked_for_status_lines(self):
         prior = [{"findings": "[bug] a", "fix": "done"}]
