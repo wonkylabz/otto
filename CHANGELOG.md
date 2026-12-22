@@ -13,7 +13,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Changed
 
-- **Factory has its own tab.** It moves out of Admin → Mode. The tab shows whether the factory is off, on hold, running or waiting on Claude, what it has spent, and what it did recently. Setup asks for the repo, the goal, a budget and the MCP servers it may use; the rest is under Advanced. "Back to Manual" is now **Turn off** and asks first, and the FACTORY chip in the header opens the tab. Reload the page to pick it up.
+- **Factory has its own tab.** It moves out of Admin → Mode. The tab shows whether the factory is off, on hold, running or waiting on Claude, what it has spent, and what it did recently. Setup asks for the repo, the goal, a budget and the MCP servers it may use; the rest is under Advanced. "Back to Manual" is now **Turn off** and asks first, and the FACTORY label in the header is replaced by a dot on the tab: solid green while it runs, an amber ring while it is on hold. Reload the page to pick it up.
 
 ## [0.18.4] - 2026-12-22
 

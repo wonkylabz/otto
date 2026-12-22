@@ -143,7 +143,7 @@ PM sprint ─▶ tickets in Ready ─▶ worker builds ─▶ draft PR ─▶ re
 
 - **It is unsafe by design, and the switch is the approval.** Tickets on that repo run without
   a gate, and a PR that passes review **and** QA merges itself. Every other ingress stays
-  Manual, the header shows a FACTORY chip on every tab, and the global Pause still stops it.
+  Manual, the Factory tab wears a dot (solid = running, ring = on hold) you can see from any tab, and the global Pause still stops it.
 - **The seed becomes `GOALS.md`** (product, commands, Definition of Done). An empty repo's
   first ticket scaffolds the project; a repo with code gets an assessment ticket instead, which
   describes what exists and adopts the repo's own run/test/lint commands — never a second

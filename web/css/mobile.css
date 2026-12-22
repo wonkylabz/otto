@@ -47,7 +47,11 @@
   .tabs.moreopen::after { content: ""; position: fixed; inset: 0 0 var(--navh) 0; background: var(--scrim); z-index: -1; }
   .tabs:has(.tab.active:is([data-view=factory],[data-view=events],[data-view=memory],[data-view=knowledge],[data-view=admin])) .tabmore,
   .tabs.moreopen .tabmore { color: var(--accent); }
-  .tabs:not(.moreopen):has(#tabbadge-admin:not([hidden])) .tabmore::after { content: ""; position: absolute;
+  .tabs.moreopen .tab .fdot { margin-left: auto; }
+  .tabs:not(.moreopen):has(#factorydot:not([hidden])) .tabmore::after { content: ""; position: absolute; box-sizing: border-box;
+    top: 6px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .tabs:not(.moreopen):has(#factorydot.held:not([hidden])) .tabmore::after { background: transparent; border: 2px solid var(--warn); }
+  .tabs:not(.moreopen):has(.tab > #tabbadge-admin:not([hidden])) .tabmore::after { content: ""; position: absolute; border: none;
     top: 6px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 
   .toasts { left: 12px; right: 12px; bottom: calc(var(--navh) + 10px); z-index: 160; }

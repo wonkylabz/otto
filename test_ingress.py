@@ -4717,14 +4717,21 @@ class HeaderCounterTests(unittest.TestCase):
         self.assertIn("applyCaps(Object.values(POLICY_STATE.capabilities))", html)
         self.assertNotIn('getElementById("n-caps").textContent=caps.filter', html)
 
-    def test_header_carries_no_capability_chips_and_the_factory_chip_wins_the_pill_rule(self):
-        # The "N capabilities" / "read · write" chips were noise. The FACTORY chip has a title, so
-        # the generic header-pill rule (`.status > span[title]`) repainted it surface-on-surface:
-        # dark ink on a dark pill in the dark themes.
+    def test_header_carries_no_capability_chips(self):
+        # The "N capabilities" / "read · write" chips were noise.
         html = self._html()
         self.assertNotIn('id="n-caps"', html)
         self.assertNotIn('id="n-read"', html)
-        self.assertIn(".status > span[title]:not(.factorychip)", html)
+
+    def test_the_factory_tab_wears_a_state_dot_and_the_header_no_chip(self):
+        # Unattended merging has to show from every tab, so the dot sits on the tab button.
+        html = self._html()
+        self.assertRegex(html, r'data-view="factory">Factory<span id="factorydot"')
+        self.assertNotIn("factorychip", html)
+        fn = html[html.index("function applyFactory(st)"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("dot.hidden=!on", fn)
+        self.assertIn('classList.toggle("held"', fn)
 
     def test_applycaps_also_refreshes_the_admin_badge(self):
         # Otherwise toggling a cap updates the header and leaves the section badge stale.
@@ -7114,7 +7121,7 @@ class LayoutPolishTests(unittest.TestCase):
 
     def test_the_centred_header_never_pushes_pause_off_screen(self):
         """`minmax(0,1fr)` keeps the tabs dead centre by letting the status column shrink below its
-        content, so the FACTORY chip pushed Pause - the one control that must stay reachable - past
+        content, so a wide status group pushed Pause - the one control that must stay reachable - past
         the right edge between 1760 and 1900px. An auto minimum gives up the centre line instead."""
         ui = ui_src()
         wide = ui[ui.index("@media (min-width: 1760px)"):]
@@ -8310,8 +8317,8 @@ class UiAssetLayoutTests(unittest.TestCase):
     # -> 15_295 for the chat-list search box and Clear: sidebar controls, so the shell is where it lives.
     # -> 15_590 for the pipeline rail's collapse button and layout.css's tag (app.css is at its ratchet).
     # -> 15_610 for the QUIET header chip and sweep.js's tag (the attention sweep's own asset).
-    # -> 15_773 for the Factory tab: its button, its view, its stylesheet tag, and a chip that is a button.
-    INDEX_MAX = 15_773
+    # -> 15_760 for the Factory tab: its button, its view, its stylesheet tag, minus the header chip.
+    INDEX_MAX = 15_760
     # app.css is the largest asset. The next two are chat.js (99_837) and admin.js (96_159);
     # both are a tab's worth of behaviour and neither has an obvious seam left, so the ceiling
     # is set by the CSS. Splitting app.css by feature was deliberately left out of the move:

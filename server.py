@@ -1607,7 +1607,7 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
                                         # the pause reaches the header with no extra request.
                                         "estop": estop.status(),
                                         # Same reasoning: one small file read, and the header's
-                                        # FACTORY chip must be visible from every tab.
+                                        # Factory dot must be visible from every tab.
                                         "factory": {k: v for k, v in factory.load().items()
                                                     if k in ("enabled", "repo", "slug", "held")},
                                         # The header's QUIET chip: held-push count +

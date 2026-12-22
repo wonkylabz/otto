@@ -193,5 +193,4 @@ async function saveFactory(form){
   resetFactorySetup();
 }
 
-document.getElementById("factorychip").addEventListener("click",()=>activateTab("factory"));
 poll(()=>document.getElementById("factoryview").hidden?POLL_SKIP:loadFactory(), 15000);

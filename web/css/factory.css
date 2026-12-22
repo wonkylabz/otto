@@ -1,6 +1,9 @@
-/* The Factory tab (factory.js) and its header chip's button reset. */
-button.factorychip { border: none; cursor: pointer; font-family: var(--sans); }
-button.factorychip:hover { filter: brightness(1.08); }
+/* The Factory tab (factory.js) and the state dot on its button: solid = running, ring = on hold. */
+.fdot { width: 9px; height: 9px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--ok); }
+.fdot.held { background: transparent; border: 2px solid var(--warn); }
+.fdot[hidden] { display: none; }
+@media (min-width: 681px) { .tab.active .fdot { background: var(--on-accent); }
+  .tab.active .fdot.held { background: transparent; border-color: var(--on-accent); } }
 .fv-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px 20px; min-width: 0; }
 .fv-card > h2 { margin-bottom: 12px; }
 .fv-cols { display: grid; grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap: 16px; margin-top: 16px; align-items: start; }
