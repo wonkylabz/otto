@@ -5367,6 +5367,12 @@ class MemoryGcHeaderTests(unittest.TestCase):
         self.assertEqual(3, js.count('`<div class="job">'))
         self.assertNotIn('class="event"', js)
 
+    def test_each_fact_in_a_card_reads_as_its_own_row(self):
+        """Hover-only x buttons on one undivided card looked like a single button moving around."""
+        src = ui_src()
+        self.assertRegex(src, r"\.fact \+ \.fact \{ border-top: 1px solid")
+        self.assertNotRegex(src, r"\.factdel \{[^}]*opacity: 0")
+
     def test_deleting_a_row_asks_first(self):
         src = ui_src()
         for sel, path in ((".soldel", "/api/solutions/delete"), (".ruledel", "/api/behaviors/delete")):

@@ -939,16 +939,16 @@
   #memoryview .job :is(.fact, .approach, .rule) { border: none; padding: 3px 0; margin: 0; font-size: calc(13px*var(--fs)); line-height: 1.55; }
   #memoryview .job :is(.approach, .rule) { flex: 1; min-width: 0; }
   #memoryview .job .ftext { text-wrap: pretty; }
+  /* One card holds up to 3 facts, each with its own x: rule them apart and mark the one it acts on. */
+  #memoryview .job .fact { padding: 6px 0; }
+  #memoryview .job .fact + .fact { border-top: 1px solid var(--line); }
+  #memoryview .job .fact:has(.factdel:is(:hover, :focus-visible)) .ftext { color: var(--danger); }
   #memoryview .job .fact { justify-content: space-between; }
   #memoryview .job .jactions { flex: none; }
   #memoryview .gccand { max-width: var(--measure); }
   .fact { font-size: calc(14px*var(--fs)); color: var(--text); padding: 7px 0 7px 14px; border-left: 2px solid var(--accent); margin-bottom: 7px;
     display: flex; align-items: flex-start; gap: 8px; }
   .ftext { flex: 1; min-width: 0; word-break: break-word; }
-  /* the per-fact control only appears on hover — one per fact would otherwise shout on a 90-row list */
-  .factdel { opacity: 0; transition: opacity .12s; }
-  .fact:hover .factdel, .factdel:focus { opacity: 1; }
-  @media (hover: none) { .factdel { opacity: 1; } }
   .esrc { font-size: calc(12px*var(--fs)); color: var(--dim); margin-top: 4px; }
   /* memory GC candidates: the whole row is the click target (not just the checkbox), and an
      unchecked one visibly dims — the row IS the "will this be evicted?" indicator. */
