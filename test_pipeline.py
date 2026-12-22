@@ -996,6 +996,38 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
         for status in ("", "Not resolved.", "It remains open.", "Resolved?", "Only half resolved."):
             self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
 
+    def test_a_status_line_under_the_title_decides(self):
+        r = "**[suggestion][bug] No timeout**\n%s\nThe client does not wait forever now.\n\nApprove"
+        for status in ("Status: RESOLVED", "**Status:** RESOLVED", "- Status: resolved.", "`Status: RESOLVED`",
+                       "\nStatus: \u2705 RESOLVED"):
+            self.assertEqual(judging.bug_findings(r % status), [], status)
+        for where in ("`a.py:12-14`", "a.py:12-14", "**`a.py:12`**", "`a.py:12` and `b/c.py:3`", "File: `a.py`"):
+            self.assertEqual(judging.bug_findings(r % f"{where}\nStatus: RESOLVED"), [], where)
+        for status in ("OPEN", "OPEN \u2014 fixed for create, update hangs.", "not resolved", "RESOLVED?",
+                       "partially resolved \u2014 fixed in a.py only.", "RESOLVED, but only in dev",
+                       "RESOLVED (create path); update hangs", "resolved/open", "RESOLVED | OPEN",
+                       "resolved in a.py, b.py is unchanged.", "RESOLVED\nStatus: OPEN",
+                       "RESOLVED\nBut prod still hangs."):
+            self.assertEqual(len(judging.bug_findings(r % f"Status: {status}")), 1, status)
+        self.assertEqual(len(judging.bug_findings("[bug] a \u2014 fixed.\nStatus: OPEN\n")), 1)
+
+    def test_nothing_but_its_own_status_line_closes_a_finding(self):
+        # Each closed an open bug in an earlier draft that read statuses out of nearby prose.
+        for text in ("It hangs.\n- b\nStatus: RESOLVED", "It hangs.\n[suggestion] b\nStatus: RESOLVED",
+                     "**`fetch()` has no timeout**\nStatus: RESOLVED", "   - b\n     Status: RESOLVED",
+                     "Round 1 finding 2: b\nStatus: RESOLVED", "**Resolved:**\n- old", "- **Resolved.** Finding 2.",
+                     "Fixed-size buffer overflows.", "Resolved, unlike rejected, promises leak.",
+                     "**Fixed.** The fix introduces a new race."):
+            self.assertIn("[bug] a", judging.bug_findings(f"[bug] a\n{text}\n"), text)
+        self.assertEqual(len(judging.bug_findings("[bug] Asked for a timeout. **Fixed.** The retry now loops.\n")), 1)
+        self.assertEqual(judging.bug_findings("[bug] a\n[bug] b\nStatus: RESOLVED\n"), ["[bug] a"])
+
+    def test_only_a_follow_up_review_is_asked_for_status_lines(self):
+        prior = [{"findings": "[bug] a", "fix": "done"}]
+        self.assertIn("exactly `Status: RESOLVED` or `Status: OPEN`", judging.prior_rounds_note("review", prior))
+        self.assertNotIn("Status:", judging.prior_rounds_note("QA", prior))
+        self.assertNotIn("Status:", judging.review_request("https://x/pull/1", "r", "a request"))
+
     def test_a_qualified_status_on_the_findings_own_line_is_still_open(self):
         self.assertEqual(len(judging.bug_findings(
             "1. **[blocking][bug] swallowed errors** — **Resolved, but the fix is incomplete.** Exits 0.")), 1)
