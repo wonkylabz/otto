@@ -47,7 +47,7 @@ _STATS_PATH = os.path.join(config.DATA_DIR, "gateway-stats.json")
 # Claude-only label — the no-ladder point stands, so pick a weak model here deliberately.
 # "supervise" is the shadow-mode run supervisor (issue #143) — mid-attempt checkpoints over
 # the live execution stream; local-capable like verify (load() backfills it into old configs).
-# "memory_gc" is the on-demand memory garbage collector (`memory.gc_preview`), which is TWO
+# "memory_gc" is the memory garbage collector (`memory.gc_preview`), which is TWO
 # model calls, neither of which used to be a tier: the batched KEEP/STALE/VERIFY classifier rode
 # "verify" (so downshifting the JUDGE silently downshifted what decides which memories die), and
 # the live tool-verification turn was hardcoded to `_default_claude` — the same invisible-default

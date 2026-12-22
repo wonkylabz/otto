@@ -76,7 +76,7 @@ PHASES = {
     "memory": "Extracts durable facts after a run. Cheap.",
     "verify": "The judge: passes or fails each attempt. A weak judge passes bad work or fails good work.",
     "supervise": "Watches a run mid-flight and can steer or kill it.",
-    "memory_gc": "The on-demand memory cleaner — the one pass that deletes memory.",
+    "memory_gc": "The memory cleaner: decides which stored facts, approaches and rules are deleted. Runs twice a day.",
     "triage": "The attention sweep's judge: decides which new items are worth pinging you about, and writes the digest brief. Cheap, a few calls a day.",
     "execution": "Does the actual work, with tools. This is the phase where a model's turn budget matters.",
     "fallback": "The Claude model any run lands on when its own pick can't serve it (a dead local endpoint, or a resumed Claude session). Claude only.",

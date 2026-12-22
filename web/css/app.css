@@ -906,14 +906,10 @@
 
   /* memory */
   .memhead { display: flex; align-items: baseline; gap: 22px; margin: 0 0 22px; flex-wrap: wrap; }
-  /* GC lives in the page header: the bin starts a scan, the count opens the review modal */
+  /* GC status in the page header; in review mode the count opens the review modal */
   .phead .gcctl { margin-left: auto; flex: none; align-self: center; min-height: 36px; display: inline-flex; align-items: center; gap: 6px; }
   .phead .gcctl + .pside { margin-left: 0; align-self: center; line-height: 1; padding-top: calc(2px*var(--fs)); }
-  .gcbin { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; color: var(--text-2); background: transparent;
-    border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; }
-  .gcbin svg { width: 22px; height: 22px; }
-  .gcbin:hover { color: var(--danger); border-color: var(--danger); }
-  .gccount { font: 600 calc(11px*var(--fs))/1 inherit; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; cursor: pointer; }
+  .gccount { font: inherit; font-weight: 600; font-size: calc(12px*var(--fs)); line-height: 1; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; cursor: pointer; }
   .gccount.has { color: var(--warn); border-color: var(--warn); }
   .memstat { font-size: calc(12px*var(--fs)); color: var(--dim); }
   .memstat b { color: var(--text); font-weight: 600; font-size: calc(16px*var(--fs)); }

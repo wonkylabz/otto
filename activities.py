@@ -1751,6 +1751,14 @@ def run_sweep(payload: dict) -> dict:
 
 
 @activity.defn
+@_heartbeats("memory gc")
+def run_memory_gc(payload: dict) -> dict:
+    """One tick of the memory garbage collector (memory_gc.run): a no-op unless a clean-up is due."""
+    import memory_gc
+    return memory_gc.run()
+
+
+@activity.defn
 def flush_digest(payload: dict) -> dict:
     """Send the pushes quiet hours / the daily digest held, once due. Starts no run, so it does
     not consult the global pause: a held notice is information, never work."""

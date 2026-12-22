@@ -137,6 +137,8 @@ const SETTING_HELP={
   max_review_rounds:["Post-PR review fix rounds","Times unaddressed review findings are folded back into a fix on the same branch."],
   max_plan_revisions:["Plan revision rounds","Times you can send feedback on the approval-gate plan preview before it re-plans. 0 hides the option."],
   plan_comment:["Approved plan onto the PR","Post the approved plan as a comment on the draft PR the run opens, so the reviewer sees what was approved next to the diff it produced. A point-in-time record, one per PR, never a committed file. Off posts nothing and changes nothing else about the gate."],
+  memory_gc_every_h:["Memory GC — hours between clean-ups","How often the garbage collector re-checks every stored fact, approach and rule. 12 = twice a day. Checked hourly. 0 = off."],
+  memory_gc_mode:["Memory GC mode","evict: delete what it flags as stale or no longer true; Audit keeps the text. review: delete nothing until you confirm it on the Memory tab."],
   memory_gc_batch_size:["Memory GC batch size","How many stored facts/approaches/rules the garbage collector classifies per LLM call."],
   memory_gc_max_verify:["Memory GC verify cap","Max real claude -p tool-verification turns one GC run spends on current-state claims; the rest wait for next time."],
   route_confirmations:["Router confirmations","Times the router re-samples a WRITE pick before it stands — a write route arms the approval gate and the Opus plan preview, and claude -p has no temperature, so one sample is a coin flip. The majority wins; a READ pick never re-samples. 1 = old behaviour."],
@@ -177,7 +179,7 @@ const SETTING_GROUPS=[
                             "max_qa_rounds","max_review_rounds"]],
   ["Local-model latch",    ["cap_local_latch_fails","cap_local_latch_ttl_s"]],
   ["Notifications",        ["quiet_start_h","quiet_end_h","digest_hour","digest_summarize"]],
-  ["Memory & knowledge",   ["memory_gc_batch_size","memory_gc_max_verify","knowledge_inject_chars"]],
+  ["Memory & knowledge",   ["memory_gc_every_h","memory_gc_mode","memory_gc_batch_size","memory_gc_max_verify","knowledge_inject_chars"]],
 ];
 
 /* ---------------------------------------------------------------------------------------------
@@ -408,7 +410,7 @@ function modelsSection(m){
     ["Mem","Memory — distils durable facts & solutions from a finished run to inject into later ones"],
     ["Ver","Verify — judges whether an attempt actually satisfied the request; a fail drives retry/escalate"],
     ["Sup","Supervise — watches a run live mid-attempt and can kill & steer one going off-course"],
-    ["GC","Memory GC — the on-demand memory scan (Memory tab): classifies every stored fact/solution/rule KEEP/STALE/VERIFY, then re-checks the VERIFY ones live with read-only tools. This is the model that decides which memories are proposed for deletion; the live check needs Claude, so a local pick there falls back to the Fall model"],
+    ["GC","Memory GC — the scheduled memory clean-up: classifies every stored fact/solution/rule KEEP/STALE/VERIFY, then re-checks the VERIFY ones live with read-only tools. This is the model that decides which memories are deleted; the live check needs Claude, so a local pick there falls back to the Fall model"],
     ["Tri","Triage — the attention sweep (Events tab): labels each new item from your sources ping, digest or ignore, once per sweep, and writes the digest brief when that is on. Cheap; a local model is fine"],
     ["Exec","Execution — runs the capability itself. Claude runs claude -p (full skills/agents/MCP); a local model runs Otto's own runtime instead — no Claude, no MCP, no escalation"],
     ["Fall","Fallback — the Claude model a run lands on when its own pick can't serve it: a local model that fails or has no tool calls, or a resumed Claude session. Claude models only"],

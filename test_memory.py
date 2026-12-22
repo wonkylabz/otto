@@ -518,9 +518,9 @@ class MemoryGcParseTests(unittest.TestCase):
 
 
 class MemoryGcTests(unittest.TestCase):
-    """Integration-shaped tests for the on-demand GC pass (engine.gc_preview/gc_evict): a batched
-    classifier flags STALE/VERIFY candidates, VERIFY items get a bounded real tool-verification
-    call, and only a human-confirmed subset is ever actually deleted."""
+    """Integration-shaped tests for the GC pass (engine.gc_preview/gc_evict): a batched classifier
+    flags STALE/VERIFY candidates, VERIFY items get a bounded real tool-verification call, and
+    only what is handed to gc_evict is deleted."""
 
     def setUp(self):
         tmp = tempfile.mkdtemp(prefix="otto-gc-")
@@ -608,7 +608,7 @@ class MemoryGcTests(unittest.TestCase):
 
     def test_preview_returns_nothing_scanned_with_an_empty_store(self):
         out = engine.gc_preview()
-        self.assertEqual(out, {"candidates": [], "scanned": 0, "verify_skipped": 0})
+        self.assertEqual((out["candidates"], out["scanned"], out["verify_skipped"]), ([], 0, 0))
 
     def test_preview_runs_multiple_batches_concurrently_and_keeps_verdicts_aligned(self):
         """A store bigger than one batch must fan out across a thread pool (issue: a real ~220-item
@@ -696,10 +696,117 @@ class MemoryGcTests(unittest.TestCase):
         self.assertEqual(n, 1)
         self.assertEqual(engine.memory_events(every=True), [])
 
+    def test_a_capped_verify_reaches_every_item_over_several_runs(self):
+        """The cap used to take the same first items every run, so the rest were never checked."""
+        for i in range(3):
+            engine.add_behavior(f"standing rule number {i}")
+        engine.gateway.complete = lambda task, prompt: "\n".join(
+            f"{i + 1}: VERIFY - claim" for i in range(3))
+        seen = []
+
+        def fake_claude(prompt, **k):
+            seen.append(re.search(r"rule number (\d)", prompt).group(1))
+            return {"result": "TRUE\nstill so", "is_error": False}
+        engine._claude = fake_claude
+        orig_setting = config.setting
+        config.setting = lambda name: 1 if name == "memory_gc_max_verify" else orig_setting(name)
+        self.addCleanup(setattr, config, "setting", orig_setting)
+        checked = {}
+        for _ in range(3):
+            checked = engine.gc_preview(checked)["checked"]
+        self.assertEqual(sorted(seen), ["0", "1", "2"])
+        engine.delete_behavior(engine.behaviors()[0]["id"])
+        self.assertEqual(len(engine.gc_preview(checked)["checked"]), 2)   # a gone item is pruned
+
+    def test_evict_skips_an_item_edited_since_the_scan(self):
+        rule = engine.add_behavior("old wording")
+        cand = {"store": "behavior", "id": rule["id"], "text": "old wording"}
+        engine.update_behavior(rule["id"], "new wording")
+        self.assertEqual(engine.gc_evict([cand]), 0)
+        self.assertEqual([b["rule"] for b in engine.behaviors()], ["new wording"])
+
     def test_evict_with_no_candidates_writes_no_audit_row(self):
         n = engine.gc_evict([])
         self.assertEqual(n, 0)
         self.assertEqual(list(engine.iter_audit_entries()), [])
+
+
+class MemoryGcJobTests(unittest.TestCase):
+    """memory_gc.py: the system job that runs the scan unattended and evicts what it flags."""
+
+    H = 3600
+
+    def setUp(self):
+        import estop
+        import memory_gc
+        self.gc = memory_gc
+        tmp = tempfile.mkdtemp(prefix="otto-gcjob-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        self.settings = {}
+        orig = config.setting
+        for obj, name, val in (
+                (engine, "_DB", os.path.join(tmp, "otto.db")),
+                (memory_gc, "STATE", os.path.join(tmp, "memory-gc.json")),
+                (estop, "blocked", lambda c: False),
+                (config, "setting", lambda n: self.settings.get(n, orig(n))),
+                (engine.gateway, "complete", lambda task, prompt: "1: STALE - superseded")):
+            self.addCleanup(setattr, obj, name, getattr(obj, name))
+            setattr(obj, name, val)
+        engine.add_behavior("a stale rule")
+
+    def test_the_defaults_are_twice_a_day_and_evict(self):
+        self.assertEqual((config.MEMORY_GC_EVERY_H, config.MEMORY_GC_MODE), (12.0, "evict"))
+
+    def test_is_due(self):
+        due = lambda ago_s, every=12: self.gc.is_due(10**9, every, 10**9 - ago_s, self.H)  # noqa: E731
+        self.assertTrue(self.gc.is_due(10**9, 12, None, self.H))
+        self.assertTrue(due(12 * self.H - 5))      # a tick a few seconds early is not 13h
+        self.assertFalse(due(11 * self.H))
+        self.assertFalse(due(99 * self.H, every=0))
+
+    def test_evict_mode_deletes_and_then_waits_for_the_next_slot(self):
+        out = self.gc.run(now=10**9)
+        self.assertEqual((out["evicted"], out["pending"]), (1, 0))
+        self.assertEqual(engine.behaviors(), [])
+        self.assertEqual(self.gc.run(now=10**9 + self.H), {"due": False})
+        self.assertEqual(self.gc.status()["last"]["evicted"], 1)
+
+    def test_review_mode_parks_candidates_until_a_human_evicts(self):
+        self.settings["memory_gc_mode"] = "review"
+        self.gc.run(now=10**9)
+        self.assertEqual(len(engine.behaviors()), 1)
+        pending = self.gc.status()["pending"]
+        self.assertEqual([c["text"] for c in pending], ["a stale rule"])
+        self.assertEqual(self.gc.evict(pending), 1)
+        self.assertEqual((engine.behaviors(), self.gc.status()["pending"]), ([], []))
+
+    def test_an_unusable_mode_never_deletes(self):
+        self.settings["memory_gc_mode"] = "of"
+        self.gc.run(now=10**9)
+        self.assertEqual(len(engine.behaviors()), 1)
+
+    def test_a_scan_nobody_answered_is_an_error_and_retries_next_tick(self):
+        def down(task, prompt):
+            raise OSError("tier down")
+        engine.gateway.complete = down
+        self.assertIn("error", self.gc.run(now=10**9))
+        engine.gateway.complete = lambda task, prompt: "1: STALE - superseded"
+        self.assertEqual(self.gc.run(now=10**9 + self.H)["evicted"], 1)
+
+    def test_off_and_the_global_pause_both_hold_it(self):
+        import estop
+        self.settings["memory_gc_every_h"] = 0
+        self.assertEqual(self.gc.run(now=10**9), {"due": False})
+        self.settings.clear()
+        estop.blocked = lambda c: True
+        self.assertEqual(self.gc.run(now=10**9), {"paused": True})
+        self.assertEqual(len(engine.behaviors()), 1)
+
+    def test_it_is_a_system_schedule_and_the_server_creates_it(self):
+        import scheduler
+        self.assertFalse(self.gc.SCHED_ID.startswith((scheduler.ID_PREFIX, "rb-")))
+        self.assertIn("memory_gc.reconcile_schedule()", _read_src("server.py"))
+        self.assertEqual(_read_src("worker.py").count("MemoryGcWorkflow"), 2)
 
 
 class SolutionsTests(unittest.TestCase):
