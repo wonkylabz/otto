@@ -30,9 +30,9 @@
   .tab[data-view=schedules] { order: 3; } .tab[data-view=audit] { order: 4; } .tabmore { order: 5; }
   .tabbadge { position: absolute; top: 2px; left: calc(50% + 7px); margin: 0; }
 
-  /* More: the other four views as a menu above the bar */
-  .tab:is([data-view=events],[data-view=memory],[data-view=knowledge],[data-view=admin]) { display: none; }
-  .tabs.moreopen .tab:is([data-view=events],[data-view=memory],[data-view=knowledge],[data-view=admin]) {
+  /* More: the other five views as a menu above the bar */
+  .tab:is([data-view=factory],[data-view=events],[data-view=memory],[data-view=knowledge],[data-view=admin]) { display: none; }
+  .tabs.moreopen .tab:is([data-view=factory],[data-view=events],[data-view=memory],[data-view=knowledge],[data-view=admin]) {
     display: flex; position: fixed; right: 10px; width: 210px; height: 50px; min-height: 0;
     flex-direction: row; justify-content: flex-start; gap: 12px; padding: 0 16px; font-size: calc(15px*var(--fs));
     color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 0; }
@@ -40,13 +40,18 @@
   .tabs.moreopen .tab[data-view=admin]     { bottom: calc(var(--navh) + 10px); border-radius: 0 0 var(--r-lg) var(--r-lg); }
   .tabs.moreopen .tab[data-view=knowledge] { bottom: calc(var(--navh) + 59px); border-bottom: none; }
   .tabs.moreopen .tab[data-view=memory]    { bottom: calc(var(--navh) + 108px); border-bottom: none; }
-  .tabs.moreopen .tab[data-view=events]    { bottom: calc(var(--navh) + 157px); border-bottom: none;
+  .tabs.moreopen .tab[data-view=events]    { bottom: calc(var(--navh) + 157px); border-bottom: none; }
+  .tabs.moreopen .tab[data-view=factory]   { bottom: calc(var(--navh) + 206px); border-bottom: none;
     border-radius: var(--r-lg) var(--r-lg) 0 0; }
   .tabs.moreopen .tab .tabbadge { position: static; margin-left: auto; }
   .tabs.moreopen::after { content: ""; position: fixed; inset: 0 0 var(--navh) 0; background: var(--scrim); z-index: -1; }
-  .tabs:has(.tab.active:is([data-view=events],[data-view=memory],[data-view=knowledge],[data-view=admin])) .tabmore,
+  .tabs:has(.tab.active:is([data-view=factory],[data-view=events],[data-view=memory],[data-view=knowledge],[data-view=admin])) .tabmore,
   .tabs.moreopen .tabmore { color: var(--accent); }
-  .tabs:not(.moreopen):has(#tabbadge-admin:not([hidden])) .tabmore::after { content: ""; position: absolute;
+  .tabs.moreopen .tab .fdot { margin-left: auto; }
+  .tabs:not(.moreopen):has(#factorydot:not([hidden])) .tabmore::after { content: ""; position: absolute; box-sizing: border-box;
+    top: 6px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .tabs:not(.moreopen):has(#factorydot.held:not([hidden])) .tabmore::after { background: transparent; border: 2px solid var(--warn); }
+  .tabs:not(.moreopen):has(.tab > #tabbadge-admin:not([hidden])) .tabmore::after { content: ""; position: absolute; border: none;
     top: 6px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 
   .toasts { left: 12px; right: 12px; bottom: calc(var(--navh) + 10px); z-index: 160; }

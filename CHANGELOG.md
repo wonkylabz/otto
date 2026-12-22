@@ -14,6 +14,13 @@ changelog that restates it is a second copy of `git log`.
 ### Changed
 
 - **The Memory tab now looks like the other tabs.** Facts, approaches and rules use the same section headers and cards as Events and Jobs, with "Clear" and "+ Add rule" in the header. The garbage collector's bin is bigger and easier to click. Deleting an approach or a rule now asks first. Reload the page to pick it up.
+- **Factory has its own tab.** It moves out of Admin → Mode. The tab shows whether the factory is off, on hold, running or waiting on Claude, what it has spent, and a paged log of what it did. Setup starts with the GitHub board (the same settings as Events → Board queue, locked while the factory is on), then asks for the repo, the goal, a budget and the MCP servers it may use; the rest is under Advanced. Reload the page to pick it up.
+- **"Back to Manual" is now "Turn off", and asks first.** Use Pause to stop for a while: turning the factory off and on again starts a new one with fresh counters.
+- **The FACTORY label in the header is now a dot on the Factory tab**, visible from every tab: solid green while it runs, an amber ring while it is on hold.
+
+### Fixed
+
+- **Saving the board settings no longer resets the ones the form doesn't show.** A `qa_label` or `approval_default` set by hand in `data/board.json` went back to its default on every save from Events → Board queue. Reload the page to pick it up.
 
 ## [0.18.4] - 2026-12-22
 

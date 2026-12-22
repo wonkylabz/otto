@@ -4717,14 +4717,21 @@ class HeaderCounterTests(unittest.TestCase):
         self.assertIn("applyCaps(Object.values(POLICY_STATE.capabilities))", html)
         self.assertNotIn('getElementById("n-caps").textContent=caps.filter', html)
 
-    def test_header_carries_no_capability_chips_and_the_factory_chip_wins_the_pill_rule(self):
-        # The "N capabilities" / "read · write" chips were noise. The FACTORY chip has a title, so
-        # the generic header-pill rule (`.status > span[title]`) repainted it surface-on-surface:
-        # dark ink on a dark pill in the dark themes.
+    def test_header_carries_no_capability_chips(self):
+        # The "N capabilities" / "read · write" chips were noise.
         html = self._html()
         self.assertNotIn('id="n-caps"', html)
         self.assertNotIn('id="n-read"', html)
-        self.assertIn(".status > span[title]:not(.factorychip)", html)
+
+    def test_the_factory_tab_wears_a_state_dot_and_the_header_no_chip(self):
+        # Unattended merging has to show from every tab, so the dot sits on the tab button.
+        html = self._html()
+        self.assertRegex(html, r'data-view="factory">Factory<span id="factorydot"')
+        self.assertNotIn("factorychip", html)
+        fn = html[html.index("function applyFactory(st)"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("dot.hidden=!on", fn)
+        self.assertIn('classList.toggle("held"', fn)
 
     def test_applycaps_also_refreshes_the_admin_badge(self):
         # Otherwise toggling a cap updates the header and leaves the section badge stale.
@@ -7138,7 +7145,7 @@ class LayoutPolishTests(unittest.TestCase):
 
     def test_the_centred_header_never_pushes_pause_off_screen(self):
         """`minmax(0,1fr)` keeps the tabs dead centre by letting the status column shrink below its
-        content, so the FACTORY chip pushed Pause - the one control that must stay reachable - past
+        content, so a wide status group pushed Pause - the one control that must stay reachable - past
         the right edge between 1760 and 1900px. An auto minimum gives up the centre line instead."""
         ui = ui_src()
         wide = ui[ui.index("@media (min-width: 1760px)"):]
@@ -8334,7 +8341,8 @@ class UiAssetLayoutTests(unittest.TestCase):
     # -> 15_295 for the chat-list search box and Clear: sidebar controls, so the shell is where it lives.
     # -> 15_590 for the pipeline rail's collapse button and layout.css's tag (app.css is at its ratchet).
     # -> 15_610 for the QUIET header chip and sweep.js's tag (the attention sweep's own asset).
-    INDEX_MAX = 15_610
+    # -> 15_760 for the Factory tab: its button, its view, its stylesheet tag, minus the header chip.
+    INDEX_MAX = 15_760
     # app.css is the largest asset. The next two are chat.js (99_837) and admin.js (96_159);
     # both are a tab's worth of behaviour and neither has an obvious seam left, so the ceiling
     # is set by the CSS. Splitting app.css by feature was deliberately left out of the move:
@@ -10459,6 +10467,59 @@ class FactoryModeTests(unittest.TestCase):
         self.assertIn("/api/factory/start", server._POST_ROUTES)
         self.assertIn("/api/factory/hold", server._POST_ROUTES)
 
+    def test_the_factory_is_a_tab_and_no_longer_an_admin_section(self):
+        from test_support import ui_src
+        ui = ui_src()
+        self.assertIn('data-view="factory"', ui)
+        self.assertIn('id="factoryview"', ui)
+        self.assertIn('if(v==="factory") loadFactory()', ui)
+        self.assertNotIn("factory-section", ui)
+
+    def test_a_poll_never_repaints_a_setup_form_with_unsaved_edits(self):
+        from test_support import ui_src
+        self.assertIn('if(!FACTORY_DIRTY && !FACTORY_BUSY) paintFactory("fv-setup"', ui_src())
+
+    def test_setup_opens_the_board_form_on_fresh_config_and_locks_it_while_on(self):
+        """The Events card may never have loaded, so its form would save blanks; and turning the
+        factory off restores the board config from before, undoing any edit made while on."""
+        from test_support import ui_src
+        ui = ui_src()
+        fn = ui[ui.index("async function openFactoryBoard"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertLess(fn.index("BOARD_CFG=d.config"), fn.index("showBoardForm()"))
+        self.assertLess(fn.index("showBoardForm()"), fn.index("afterFormModal(loadFactory)"))
+        self.assertIn('${on?"":`<button type="button" class="addbtn" data-board>', ui)
+
+    def test_the_board_form_keeps_config_keys_it_has_no_field_for(self):
+        from test_support import ui_src
+        form = ui_src().split("function showBoardForm()")[1]
+        self.assertIn("const config={...c, enabled:", form[:form.index("\n}\n")])
+
+    def test_setup_never_leaves_refusals_to_native_validation(self):
+        """A native check on a field inside the closed Advanced block refuses the save with no
+        message at all, and `step=1` refused a stored $12.50 budget."""
+        from test_support import ui_src
+        self.assertRegex(ui_src(), r'<form class="aform fv-form"[^>]* novalidate>')
+
+    def test_an_edit_open_when_the_factory_stops_is_rebuilt_not_left_stale(self):
+        from test_support import ui_src
+        ui = ui_src()
+        self.assertIn("form.dataset.on!==String(!!FACTORY.state.enabled)) carryFactoryEdits(form)", ui)
+
+    def test_the_activity_log_is_paged(self):
+        from test_support import ui_src
+        ui = ui_src()
+        fn = ui[ui.index("function factoryLogHTML()"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("all.slice(from,to)", fn)
+        self.assertIn('class="apager"', fn)
+
+    def test_turning_the_factory_off_asks_first(self):
+        from test_support import ui_src
+        ui = ui_src()
+        off = ui[ui.index('bind("mode-manual"'):]
+        self.assertLess(off.index("askConfirm("), off.index('"/api/factory/disable"'))
+
     def test_enable_without_a_sprint_schedule_is_refused_and_undone(self):
         import board
         import delivery
@@ -11239,15 +11300,15 @@ class FactoryModeTests(unittest.TestCase):
 
     def test_the_factory_form_says_its_save_is_in_flight(self):
         """The save takes seconds (it wires the board and the schedule); a merely greyed-out
-        button read as a hang. The label must come back on a refusal, and a form cancelled
-        mid-save must not close whatever modal is open by the time the save lands."""
+        button read as a hang. The label must come back on a refusal, and a refused save must
+        return before the reset that would discard what was typed."""
         src = ui_src()
-        form = src[src.index("function showFactoryForm"):]
+        form = src[src.index("async function saveFactory"):]
         form = form[:form.index("\n}\n")]
         spin, post = form.index('class="spin"></span>Saving'), form.index('postForm("/api/factory/enable"')
         self.assertLess(spin, post)
         self.assertLess(post, form.index("btn.textContent=label"))
-        self.assertIn("if(btn.isConnected) closeFormModal()", form)
+        self.assertLess(form.index("if(!ok) return"), form.index("resetFactorySetup()"))
         rule = src[src.index(".btn .spin {"):]
         self.assertIn("currentColor", rule[:rule.index("}")])
 

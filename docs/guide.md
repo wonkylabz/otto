@@ -131,7 +131,7 @@ checkout. Otto pushes a branch, opens a draft PR, and tears the clone down after
 
 ## Factory mode
 
-Admin → Mode → **Start factory** points one registered repo and the GitHub board at a
+The **Factory** tab points one registered repo and the GitHub board at a
 self-driving build loop, seeded with an idea — or, for a repo that already has code, with what
 to finish or add:
 
@@ -141,9 +141,11 @@ PM sprint ─▶ tickets in Ready ─▶ worker builds ─▶ draft PR ─▶ re
     └──────────── playtest of main ◀──────────── queue drained ◀──────────────────────────┘
 ```
 
+- **Setup starts with the board.** Connect or change it there or in Events → Board queue; both edit
+  the same settings. It is locked while the factory is on.
 - **It is unsafe by design, and the switch is the approval.** Tickets on that repo run without
   a gate, and a PR that passes review **and** QA merges itself. Every other ingress stays
-  Manual, the header shows a FACTORY chip on every tab, and the global Pause still stops it.
+  Manual, the Factory tab wears a dot (solid = running, ring = on hold) you can see from any tab, and the global Pause still stops it.
 - **The seed becomes `GOALS.md`** (product, commands, Definition of Done). An empty repo's
   first ticket scaffolds the project; a repo with code gets an assessment ticket instead, which
   describes what exists and adopts the repo's own run/test/lint commands — never a second
@@ -158,9 +160,9 @@ PM sprint ─▶ tickets in Ready ─▶ worker builds ─▶ draft PR ─▶ re
 - **It stops itself, loudly**: on its budget, after N sprints merging nothing, or on DONE — each
   with a push notification. A spent Claude usage limit *pauses* it instead, and it resumes on
   its own once Claude answers again.
-- **MCP servers are an allowlist**: factory runs get only the servers you tick in its form, so
+- **MCP servers are an allowlist**: factory runs get only the servers you tick in its Setup, so
   your mail, chat and home servers stay out of an unattended, pre-approved loop.
-- Back to **Manual** restores the board settings Factory changed; runs already going finish.
+- **Pause** stops new work and keeps everything; **Turn off** restores the board settings Factory changed; runs already going finish.
 
 ## How it works (file ≈ layer)
 
