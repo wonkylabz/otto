@@ -713,9 +713,11 @@ def _gc_classify_batch(batch):
         "reason.\n" + _eng()._DATA_FENCE_PREAMBLE +
         f"\n\nItems:\n{_eng()._fenced(listing)}",
     )
-    if not any(_GC_LINE.match(line) for line in (text or "").splitlines()):
-        raise ValueError("no verdict line in the reply")   # counted as unclassified, not as clean
     out = _parse_gc_classification(text, len(batch))
+    answered = {int(m.group(1)) for m in map(_GC_LINE.match, (text or "").splitlines()) if m}
+    for i, o in enumerate(out, 1):
+        if i not in answered:
+            o["failed"] = True      # kept, but counted as unclassified rather than as clean
     counts = collections.Counter(o["verdict"] for o in out)
     gateway.decided("memory_gc", " ".join(f"{k}:{counts[k]}" for k in ("KEEP", "STALE", "VERIFY")))
     return out
@@ -769,6 +771,7 @@ def _gc_verify_live(item):
         "Do not write a plan; the reply is the verdict.\n" + _eng()._DATA_FENCE_PREAMBLE +
         f"\n\n{_eng()._fenced(about)}")
     out = _eng()._claude(prompt, allowed_tools=config.PLAN_TOOLS, permission_mode="plan",
+                         disallowed_tools=config.PLAN_DISALLOWED_TOOLS,
                          model=gateway.memory_gc_model_id(), cwd=cwd, timeout=300,
                          setting_sources=None if ns else "user")
     if out.get("is_error"):

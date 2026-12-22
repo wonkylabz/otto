@@ -155,7 +155,7 @@ function gcCtl(){
   return `<span class="memstat" title="Garbage collector: checked ${l.scanned} item(s), every ${GC.every_h}h. The removed text is in Audit. Change it in Admin → Runtime settings.">last clean-up ${when} · ${did}${l.unclassified?` · ${l.unclassified} not checked`:""}</span>`;
 }
 function showGcModal(){
-  const c=openFormModal("<b>Garbage collector</b><br>flagged as stale or no longer true &mdash; nothing is deleted until you evict");
+  const c=openFormModal("<b>Garbage collector</b><br>flagged as stale or no longer true &mdash; nothing is deleted until you evict. What you untick is kept and not flagged again.");
   document.querySelector("#formModal .modalBox").classList.add("wideModalBox");
   const l=GC.last||{};
   const meta=`Scanned ${l.scanned||0} item(s)`+(l.verify_skipped?`, ${l.verify_skipped} left for next run (verification cap)`:"")+".";

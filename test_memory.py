@@ -743,6 +743,12 @@ class MemoryGcTests(unittest.TestCase):
         out = engine.gc_preview()
         self.assertEqual((out["candidates"], out["unclassified"]), ([], 1))
 
+    def test_a_reply_that_stops_early_counts_the_rest_as_unclassified(self):
+        engine.add_behavior("rule one")
+        engine.add_behavior("rule two")
+        engine.gateway.complete = lambda task, prompt: "1: KEEP - fine"
+        self.assertEqual(engine.gc_preview()["unclassified"], 1)
+
     def test_nothing_is_deleted_when_the_audit_row_cannot_be_written(self):
         rule = engine.add_behavior("a rule")
 
