@@ -44,6 +44,12 @@ if [ "${1:-}" = "login" ]; then
   exec "$PY" api_auth.py
 fi
 
+# `./run.sh why <ticket>` — what happened to it, across every run it spawned. Reads local state only.
+if [ "${1:-}" = "why" ]; then
+  shift
+  exec "$PY" runstory.py "$@"
+fi
+
 pids=()
 cleanup(){ for p in "${pids[@]:-}"; do kill "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT

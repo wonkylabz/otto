@@ -233,6 +233,17 @@ def content_entries_for(wid):
     return _rows_for("audit_content", wid)
 
 
+def wids_under(prefix):
+    """Every audited run id that is `prefix` or starts with `prefix-`, via the workflow index."""
+    conn = _audit_conn()
+    try:
+        return [r[0] for r in conn.execute(
+            "SELECT DISTINCT workflow FROM audit WHERE workflow = ? OR "
+            "(workflow > ? AND workflow < ?)", (prefix, prefix + "-", prefix + "."))]
+    finally:
+        conn.close()
+
+
 def run_tallies(wids, conn=None):
     """`{runs, appr, cost}` over these runs, DERIVED from the trail — a chat's footer counters.
 
@@ -856,7 +867,8 @@ def record_terminal(wid, request, cap, reason, detail="", repo=None, times=None)
         entry["times"] = times
     _append_audit(entry)
     _append_content(wid, at, request=request, result=detail)
-    trace("TERMINAL", f"{wid} needs-human: {reason}")
+    why = " ".join(str(detail or "").split())[:200]
+    trace("TERMINAL", f"{wid} needs-human: {reason}{' — ' + why if why else ''}")
 
 
 def run_origin(wid):

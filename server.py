@@ -55,6 +55,7 @@ import pr_review
 import registry
 import repos
 import runbooks
+import runstory
 import scheduler
 import slack
 import slack_socket
@@ -598,6 +599,7 @@ def _run_detail(wid):
     return {"found": True, "wid": wid, "request": request, "cap": cap, "risk": risk,
             "repo": repo, "needs_human": needs_human, "terminal": terminal,
             "attempts": attempts, "result": final, "times": times,
+            "story": runstory.story(wid),
             "stage_order": list(audit.STAGE_ORDER)}
 
 

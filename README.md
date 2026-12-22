@@ -37,6 +37,8 @@ request goes through the same pipeline:
 - **Verified, not just finished.** A judge checks each attempt, feeds the critique back into
   the retry, and escalates the model on the last rung. A stuck or exhausted run lands on the
   **Needs-you** board — nothing fails silently.
+- **One story per ticket.** A ticket's reviews, QA rounds, fixes and re-runs read as one
+  timeline with the cause first, in the UI or with `./run.sh why 159`.
 - **Durable.** Runs are Temporal workflows: they survive restarts, and approvals and
   clarifications are signals, not polling.
 - **Code changes run in an isolated clone**, push a branch, open a draft PR, and get reviewed
@@ -101,14 +103,45 @@ unconfigured; `systemd/install.sh` / `launchd/install.sh` (re)install just the s
 
 | Tab | What it is |
 |---|---|
-| **Chat** | the front door, and the Needs-you board for anything parked |
+| **Chat** | the front door, the Needs-you board for anything parked, and workstreams that group every chat about one ticket or PR |
 | **Jobs** | runbooks — a saved request on a cron or on demand, optionally posted to Slack |
-| **Events** | the unattended ingresses: webhooks, Slack, GitHub PR reviews |
-| **Board** | live and recent runs with stage, model and cost |
+| **Events** | the unattended ingresses (webhooks, Slack, board queue, GitHub PR reviews) and the attention sweep |
+| **Board** | live and recent runs with stage, model and cost; **Debug** opens the ticket's whole timeline |
 | **Factory** | a self-driving build loop on one repo: setup, spend and activity |
-| **Memory** / **Knowledge** | facts Otto learned from past runs; documents you add for retrieval |
-| **Audit** | immutable record of every action, including declined writes |
-| **Admin** | capabilities, backends, models, MCP, repos, settings |
+| **Memory** / **Knowledge** | facts, approaches and rules Otto learned, cleaned up automatically twice a day; documents you add for retrieval |
+| **Audit** | immutable record of every action, including declined writes, plus health trends and timings |
+| **Admin** | capabilities, backends, models and a model benchmark, MCP, repos, settings |
+
+## When a run goes wrong
+
+```bash
+./run.sh why 159          # an issue number, an issue URL or any run id
+```
+
+```
+gh-issue-159-acme-web  (4 runs, $1.92)
+
+NOW: needs a human: merge failed  [run, 2026-12-22 15:52]
+     GraphQL: Pull Request has merge conflicts (mergePullRequest)
+
+2026-12-22 15:12  ✓ run: pass  (12m40s, claude-opus-5-6)
+2026-12-22 15:21  ✗ review 1: fail  (1m45s, claude-opus-5-6)
+                    [blocking][bug] the new role is never bound
+2026-12-22 15:38  · review fix 1: done  (9m02s, claude-opus-5-6)
+2026-12-22 15:44  ✓ review 2: pass  (1m10s, claude-opus-5-6)
+2026-12-22 15:52  ! run: merge_failed
+```
+
+The same timeline is behind **Debug** on a board card. For trends rather than one ticket, use
+Audit → Health or `./.venv/bin/python insights.py --since 7d`.
+
+## Notifications
+
+Approvals, questions and stuck runs push to your phone through ntfy. All of these are optional:
+
+- **Quiet hours and a daily digest** hold the pushes you don't need to act on and send them as one.
+- **Attention sweep** reads your GitHub notifications and chosen Slack channels every few hours
+  and pings only what matters to you, in your own words. It never replies or starts a run.
 
 ## Five ways in
 
