@@ -26,10 +26,8 @@ body.mascot-offstage .mascot { display: none; }
 #eventsview .jstatus:has(.warn) { color: var(--text-2); }
 #eventsview .jstatus .warn { font-weight: 600; }
 
-/* ---- Memory: the source sits under its fact; row controls are a real target ---- */
-#memoryview .event { grid-template-columns: minmax(0, var(--measure)); }
-#memoryview .event > .esrc { grid-column: 1; grid-row: auto; margin: 0 0 4px 16px; }
-.soldel, .ruledel, .ruleedit, .factdel { min-height: 24px; padding: 3px 8px; font-size: calc(12px*var(--fs)); }
+/* ---- Knowledge: row controls are a real target ---- */
+.ruledel:not(.remove) { min-height: 24px; padding: 3px 8px; font-size: calc(12px*var(--fs)); }
 
 /* ---- Audit: bars read against the panel; nothing under 11px ---- */
 .ctable th, .scorechip, .stocktag, .bchip.stage, .themename .cur, .latchclear, .capmcp { font-size: calc(11px*var(--fs)); }

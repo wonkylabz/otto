@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- **The Memory tab now looks like the other tabs.** Facts, approaches and rules use the same section headers and cards as Events and Jobs, with "Clear" and "+ Add rule" in the header. The garbage collector's bin is bigger and easier to click. Deleting an approach or a rule now asks first. Reload the page to pick it up.
+
 ## [0.18.4] - 2026-12-22
 
 ### Fixed

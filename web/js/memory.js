@@ -84,9 +84,9 @@ function memRender(key){
     /* One "forget" per FACT, not per row: a run stores up to 3 facts together, so the handle is
        the row id + that fact's text (see engine.delete_fact). Clearing the store was the only
        option before, which meant one wrong fact cost every right one. */
-    const list=memPaint("facts",e=>`<div class="event">
-      ${(e.facts||[]).map(f=>`<div class="fact"><span class="ftext">${esc(factText(f))}</span><button class="factdel" data-id="${esc(String(e.id||""))}" data-fact="${esc(f)}" title="forget this one fact">forget</button></div>`).join("")}
-      <div class="esrc">learned from <b>${esc(memSrc(e))}</b> · <span title="${esc(e.at||'')}">${esc(shortWhen(e.at))}</span> · &ldquo;${esc((e.request||'').slice(0,70))}&rdquo;</div>
+    const list=memPaint("facts",e=>`<div class="job">
+      ${(e.facts||[]).map(f=>`<div class="fact"><span class="ftext">${esc(factText(f))}</span><button class="remove factdel" data-id="${esc(String(e.id||""))}" data-fact="${esc(f)}" title="forget this one fact" aria-label="forget this one fact">&times;</button></div>`).join("")}
+      <div class="jstatus">learned from <b>${esc(memSrc(e))}</b> · <span title="${esc(e.at||'')}">${esc(shortWhen(e.at))}</span> · &ldquo;${esc((e.request||'').slice(0,70))}&rdquo;</div>
     </div>`,"Nothing matches.");
     if(list) list.querySelectorAll(".factdel").forEach(b=>b.addEventListener("click",async()=>{
       if(!await askConfirm("Forget this fact?\n\n"+b.dataset.fact,{ok:"Forget",danger:true})) return;
@@ -95,26 +95,28 @@ function memRender(key){
       loadMemory();
     }));
   } else if(key==="sols"){
-    const list=memPaint("sols",s=>`<div class="event">
-      <div class="approach">${renderMD(s.approach||"")}</div>
-      <div class="esrc">approach from <b>${esc(memSrc(s))}</b> · <span title="${esc(s.at||'')}">${esc(shortWhen(s.at))}</span> · &ldquo;${esc((s.request||'').slice(0,70))}&rdquo;
-        <button class="soldel" data-id="${esc(s.id||'')}">delete</button></div>
+    const list=memPaint("sols",s=>`<div class="job">
+      <div class="jtop"><div class="approach">${renderMD(s.approach||"")}</div>
+        <div class="jactions"><button class="remove soldel" data-id="${esc(s.id||'')}" title="delete this approach" aria-label="delete this approach">&times;</button></div></div>
+      <div class="jstatus">approach from <b>${esc(memSrc(s))}</b> · <span title="${esc(s.at||'')}">${esc(shortWhen(s.at))}</span> · &ldquo;${esc((s.request||'').slice(0,70))}&rdquo;</div>
     </div>`,"Nothing matches.");
     if(list) memClamp(list);
     if(list) list.querySelectorAll(".soldel").forEach(b=>b.addEventListener("click",async()=>{
+      if(!await askConfirm("Delete this approach?",{ok:"Delete",danger:true})) return;
       await postOr("/api/solutions/delete",{id:b.dataset.id},"deleting that approach");
       loadMemory();
     }));
   } else {
-    const list=memPaint("rules",b=>`<div class="event">
-      <div class="rule">${renderMD(b.rule||"")}</div>
-      <div class="esrc"><span class="rscope">${esc(memSrc(b))}</span> · <span title="${esc(b.at||'')}">${esc(shortWhen(b.at))}</span>
-        <button class="ruleedit" data-id="${esc(b.id||'')}" data-rule="${esc(b.rule||'')}">edit</button>
-        <button class="ruledel" data-id="${esc(b.id||'')}">delete</button></div>
+    const list=memPaint("rules",b=>`<div class="job">
+      <div class="jtop"><div class="rule">${renderMD(b.rule||"")}</div>
+        <div class="jactions"><button class="addbtn ruleedit" data-id="${esc(b.id||'')}" data-rule="${esc(b.rule||'')}">edit</button>
+          <button class="remove ruledel" data-id="${esc(b.id||'')}" title="delete this rule" aria-label="delete this rule">&times;</button></div></div>
+      <div class="jstatus">applies to <b>${esc(memSrc(b))}</b> · <span title="${esc(b.at||'')}">${esc(shortWhen(b.at))}</span></div>
     </div>`,"Nothing matches.");
     if(list){
       memClamp(list);
       list.querySelectorAll(".ruledel").forEach(b=>b.addEventListener("click",async()=>{
+        if(!await askConfirm("Delete this rule?",{ok:"Delete",danger:true})) return;
         await postOr("/api/behaviors/delete",{id:b.dataset.id},"deleting that rule");
         loadMemory();
       }));
@@ -129,11 +131,11 @@ function memRender(key){
 /* `countTitle` exists because the badge does NOT always count rows: one memory row holds up to
    3 facts (each with its own "forget" button), so the facts badge counts FACTS — matching the
    page header — while sols/rules genuinely count rows. */
-function memSection(key,title,lede,count,body,open,countTitle){
-  return `<section class="memsec${open?"":" collapsed"}" data-sect="${key}">
-    <div class="phead sec memtoggle" title="collapse / expand"><span class="gcaret">&#9662;</span>
-      <h2>${title}</h2><p class="sub">${lede}</p><span class="sectcount" title="${countTitle||"rows in this list"}">${count}</span></div>
-    <div class="memsec-body">${body}</div></section>`;
+function memSection(key,title,lede,count,action,body,open,countTitle){
+  return `<section class="asection coll${open?"":" collapsed"}" data-sect="${key}">
+    <h3><span class="secttoggle" title="collapse / expand"><span class="gcaret">&#9662;</span>${title}<span class="sectcount" title="${countTitle||"rows in this list"}">${count}</span></span>
+      ${action}</h3>
+    <div class="asection-body"><p class="sub">${lede}</p>${body}</div></section>`;
 }
 
 /* One eviction candidate: which store it came from, the flagged text, why, and a checkbox
@@ -283,16 +285,16 @@ async function loadMemory(){
       <span class="gcctl" id="gc-ctl">${gcCtl()}</span>
       <span class="pside memstat"><b>${data.facts_total||0}</b> facts · <b>${sdata.count||0}</b> approaches · <b>${bdata.count||0}</b> rules</span></div>
     ${memSection("facts","Learned facts","Distilled from finished runs, injected as context on the next one.",data.facts_total||0,
-      `<div class="memhead"><button class="clearbtn" id="mem-clear" style="margin-left:0">Clear facts</button></div>
-       ${memTools("facts","Search facts, requests or capability…","every capability")}
+      `<button class="clearbtn" id="mem-clear">Clear facts</button>`,
+      `${memTools("facts","Search facts, requests or capability…","every capability")}
        <div id="facts-list"></div>`, openState.facts, "facts stored")}
     ${memSection("sols","Solved-task approaches","Methods from verified runs, replayed as worked examples on similar requests.",sdata.count||0,
-      `<div class="memhead"><button class="clearbtn" id="sol-clear" style="margin-left:0">Clear approaches</button></div>
-       ${memTools("sols","Search approaches…","every capability")}
+      `<button class="clearbtn" id="sol-clear">Clear approaches</button>`,
+      `${memTools("sols","Search approaches…","every capability")}
        <div id="sols-list"></div>`, openState.sols)}
     ${memSection("rules","Behaviour rules","Directives injected into runs, globally or per capability. Advisory: never changes the gate or tools.",bdata.count||0,
-      `<div class="memhead"><button class="addbtn addnew" id="bx-add" style="margin-left:0">+ Add rule</button></div>
-      ${memTools("rules","Search rules…","every scope")}
+      `<button class="addbtn addnew" id="bx-add">+ Add rule</button>`,
+      `${memTools("rules","Search rules…","every scope")}
       <div id="rules-list"></div>`, openState.rules)}`;
   ["facts","sols","rules"].forEach(k=>{
     memRender(k);
@@ -301,9 +303,10 @@ async function loadMemory(){
     if(q) q.addEventListener("input",redraw);
     if(src) src.addEventListener("change",redraw);
   });
-  el.querySelectorAll(".memtoggle").forEach(t=>t.addEventListener("click",()=>{
-    const sec=t.closest(".memsec"), open=!sec.classList.toggle("collapsed");
-    if(open) memClamp(sec.querySelector(".memsec-body"));
+  enhanceToggles(el,".secttoggle",".asection","collapsed");
+  el.querySelectorAll(".secttoggle").forEach(t=>t.addEventListener("click",()=>{
+    const sec=t.closest(".asection"), open=!sec.classList.toggle("collapsed");
+    if(open) memClamp(sec.querySelector(".asection-body"));
     let st={}; try { st=JSON.parse(localStorage.getItem(MEM_SECTS))||{}; } catch(e){}
     if(open) st[sec.dataset.sect]=1; else delete st[sec.dataset.sect];
     try { localStorage.setItem(MEM_SECTS,JSON.stringify(st)); } catch(e){}
