@@ -5350,6 +5350,43 @@ class MemoryGcHeaderTests(unittest.TestCase):
         head = src[src.index("<h1>Persistent memory</h1>"):]
         self.assertLess(head.index('id="gc-ctl"'), head.index('class="pside memstat"'))
 
+    def test_the_bin_is_a_full_size_target(self):
+        src = ui_src()
+        box = re.search(r"\.gcbin \{([^}]*)\}", src).group(1)
+        icon = re.search(r"\.gcbin svg \{([^}]*)\}", src).group(1)
+        self.assertGreaterEqual(int(re.search(r"width: (\d+)px", box).group(1)), 36)
+        self.assertGreaterEqual(int(re.search(r"width: (\d+)px", icon).group(1)), 22)
+
+    def test_memory_uses_the_shared_section_and_card(self):
+        """A bespoke header or row here is how the tab drifted from every other one."""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "web", "js", "memory.js"), encoding="utf-8") as f:
+            js = f.read()
+        self.assertIn('class="asection coll', js)
+        self.assertIn('enhanceToggles(el,".secttoggle",".asection","collapsed")', js)
+        self.assertEqual(3, js.count('`<div class="job">'))
+        self.assertNotIn('class="event"', js)
+
+    def test_each_fact_in_a_card_reads_as_its_own_row(self):
+        """Hover-only x buttons on one undivided card looked like a single button moving around."""
+        src = ui_src()
+        self.assertRegex(src, r"\.fact \+ \.fact \{ border-top: 1px solid")
+        self.assertNotRegex(src, r"\.factdel \{[^}]*opacity: 0")
+
+    def test_the_remove_buttons_are_a_real_target(self):
+        """The shared `.remove` is a bare 13x16 glyph; these ones delete stored memory."""
+        sizes = re.findall(r"#memoryview \.job \.remove \{[^}]*?width: (\d+)px; height: (\d+)px", ui_src())
+        self.assertEqual(2, len(sizes), "one desktop rule and one phone rule")
+        for w, h in sizes:
+            self.assertGreaterEqual(min(int(w), int(h)), 24)
+
+    def test_deleting_a_row_asks_first(self):
+        src = ui_src()
+        for sel, path in ((".soldel", "/api/solutions/delete"), (".ruledel", "/api/behaviors/delete")):
+            end = src.index(f'postOr("{path}"')
+            start = src.rindex(f'querySelectorAll("{sel}")', 0, end)
+            self.assertIn("askConfirm(", src[start:end], sel)
+
     def test_the_count_opens_the_shared_modal_and_only_it_evicts(self):
         src = ui_src()
         body = src[src.index("function showGcModal("):src.index("function gcTick(")]

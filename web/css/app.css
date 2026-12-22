@@ -622,16 +622,6 @@
      `.secttoggle` is flex:1, which does the same job. */
   .phead .sectcount { margin-left: auto; flex: none; align-self: center; }
   .phead.sec { margin-top: 26px; padding-top: 13px; border-top: 1px solid var(--line); }
-  /* Memory tab: one collapsible section per store, so the tab opens on facts instead of on all
-     three stores concatenated. The caret sits in the header row itself. */
-  .phead.memtoggle { cursor: pointer; align-items: center; }   /* the caret centers against the
-    whole title+subtitle block, not just its first line — matters once the subtitle wraps to two
-    lines (baseline alignment, the .phead default, only matches the FIRST line's baseline) */
-  .phead .gcaret { color: var(--accent); font-size: calc(12px*var(--fs)); transition: transform .15s; }
-  .phead.memtoggle:hover h2 { color: var(--accent); }
-  .memsec.collapsed .memsec-body { display: none; }
-  .memsec.collapsed .phead .gcaret { transform: rotate(-90deg); }
-  .memsec .memhead { margin: 12px 0 0; }
   .memcount { margin-left: 2px; white-space: nowrap; }
   .memmore { display: block; margin: 4px 0 18px; padding: 6px 0; }
   .memmore:hover { color: var(--accent); }
@@ -639,7 +629,7 @@
      chunks — clamp to ~4 lines and expand the one you're reading, same fade as a board card. */
   .approach.clamped, .rule.clamped { max-height: 88px; overflow: hidden; cursor: pointer;
     -webkit-mask-image: linear-gradient(180deg,#000 64%,transparent); mask-image: linear-gradient(180deg,#000 64%,transparent); }
-  .approach.clamped:hover, .rule.clamped:hover { border-left-color: var(--accent); }
+  .approach.clamped:hover, .rule.clamped:hover { color: var(--accent); }
   /* stored bodies are model-written markdown — render it rather than showing the ** and 1. */
   .approach p, .rule p { margin: 0 0 6px; }
   .approach p:last-child, .rule p:last-child { margin-bottom: 0; }
@@ -917,11 +907,12 @@
   /* memory */
   .memhead { display: flex; align-items: baseline; gap: 22px; margin: 0 0 22px; flex-wrap: wrap; }
   /* GC lives in the page header: the bin starts a scan, the count opens the review modal */
-  .phead .gcctl { margin-left: auto; flex: none; align-self: center; display: inline-flex; align-items: center; gap: 6px; }
-  .phead .gcctl + .pside { margin-left: 0; }
-  .gcbin { background: transparent; border: none; color: var(--dim); cursor: pointer; padding: 4px; line-height: 0; border-radius: var(--r-sm); }
-  .gcbin svg { width: 17px; height: 17px; }
-  .gcbin:hover { color: var(--danger); background: var(--surface-2); }
+  .phead .gcctl { margin-left: auto; flex: none; align-self: center; min-height: 36px; display: inline-flex; align-items: center; gap: 6px; }
+  .phead .gcctl + .pside { margin-left: 0; align-self: center; line-height: 1; padding-top: calc(2px*var(--fs)); }
+  .gcbin { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; color: var(--text-2); background: transparent;
+    border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; }
+  .gcbin svg { width: 22px; height: 22px; }
+  .gcbin:hover { color: var(--danger); border-color: var(--danger); }
   .gccount { font: 600 calc(11px*var(--fs))/1 inherit; color: var(--dim); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 8px; cursor: pointer; }
   .gccount.has { color: var(--warn); border-color: var(--warn); }
   .memstat { font-size: calc(12px*var(--fs)); color: var(--dim); }
@@ -942,19 +933,22 @@
   .event .ereply { font-family: var(--mono); font-size: calc(12px*var(--fs)); color: var(--text-2); white-space: pre-wrap; word-break: break-word;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 9px 12px; max-height: 140px; overflow: auto; }
   .memempty { color: var(--dim); font-size: calc(13px*var(--fs)); }
-  #memoryview .event { display: grid; grid-template-columns: minmax(0, var(--measure)) minmax(0, 1fr);
-    column-gap: 30px; align-items: start; }
-  #memoryview .event > .fact, #memoryview .event > .approach, #memoryview .event > .rule { grid-column: 1; }
-  #memoryview .event > .esrc { grid-column: 2; grid-row: 1 / -1; margin-top: 0; align-self: start; }
+  /* Memory rows are the .job card of Events and Jobs. */
+  #memoryview .asection-body > .sub { margin: 10px 0; }
+  #memoryview .job .jtop { align-items: flex-start; }
+  #memoryview .job :is(.fact, .approach, .rule) { border: none; padding: 6px 0; margin: 0; font-size: calc(13px*var(--fs)); line-height: 1.55; }
+  #memoryview .job :is(.approach, .rule) { flex: 1; min-width: 0; }
+  #memoryview .job .ftext { text-wrap: pretty; }
+  /* One card holds up to 3 facts, each with its own x: rule them apart and mark the one it acts on. */
+  #memoryview .job .fact + .fact { border-top: 1px solid var(--line); }
+  #memoryview .job .fact:has(.factdel:is(:hover, :focus-visible)) .ftext { color: var(--danger); }
+  #memoryview .job .fact { justify-content: space-between; }
+  #memoryview .job .jactions { flex: none; }
+  #memoryview .job .remove { display: grid; place-items: center; width: 28px; height: 28px; margin: -3px -7px -3px 0; padding: 0; }
   #memoryview .gccand { max-width: var(--measure); }
-  @media (max-width: 1100px) { #memoryview .event { grid-template-columns: minmax(0,1fr); }
-    #memoryview .event > .esrc { grid-column: 1; grid-row: auto; margin-top: 4px; } }
   .fact { font-size: calc(14px*var(--fs)); color: var(--text); padding: 7px 0 7px 14px; border-left: 2px solid var(--accent); margin-bottom: 7px;
     display: flex; align-items: flex-start; gap: 8px; }
   .ftext { flex: 1; min-width: 0; word-break: break-word; }
-  /* the per-fact control only appears on hover — one per fact would otherwise shout on a 90-row list */
-  .factdel { opacity: 0; transition: opacity .12s; flex: 0 0 auto; }
-  .fact:hover .factdel, .factdel:focus { opacity: 1; }
   .esrc { font-size: calc(12px*var(--fs)); color: var(--dim); margin-top: 4px; }
   /* memory GC candidates: the whole row is the click target (not just the checkbox), and an
      unchecked one visibly dims — the row IS the "will this be evicted?" indicator. */
@@ -966,9 +960,9 @@
   .gccand.gcunchecked { opacity: .5; }
   .approach { font-size: calc(13.5px*var(--fs)); color: var(--text); padding: 7px 0 7px 14px; border-left: 2px solid var(--warn);
     margin-bottom: 7px; white-space: pre-wrap; word-break: break-word; }
-  .soldel, .ruledel, .ruleedit, .factdel { font-size: calc(11px*var(--fs)); color: var(--dim); background: transparent;
+  .ruledel:not(.remove) { font-size: calc(11px*var(--fs)); color: var(--dim); background: transparent;
     border: none; cursor: pointer; padding: 0 0 0 8px; text-decoration: underline; }
-  .soldel:hover, .ruledel:hover, .ruleedit:hover, .factdel:hover { color: var(--danger); }
+  .ruledel:hover { color: var(--danger); }
   /* behaviour rules (issue #68) */
   .rule { font-size: calc(13.5px*var(--fs)); color: var(--text); padding: 7px 0 7px 14px; border-left: 2px solid var(--warn);
     margin-bottom: 7px; white-space: pre-wrap; word-break: break-word; }
