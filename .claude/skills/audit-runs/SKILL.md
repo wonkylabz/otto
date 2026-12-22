@@ -45,9 +45,15 @@ derived store deserves a recompute-and-compare check there.
 | `data/audit.log` / `data/audit-content.log` | Pre-SQLite history, frozen; only on old installs | JSON lines |
 | `/api/needs-you`, `/api/stats` (scorecard + `false_fails`), `/api/costs` | Live views, if the server is up | JSON |
 
-**Open the DB read-only**: `sqlite3 -readonly data/otto.db "…"`. If that says `unable to open
-database file`, the WAL index (`otto.db-shm`) does not exist yet — a read-only handle cannot
-create it; use `insights.py --json` instead of opening it writable.
+**Open the DB read-only**, through Python (the `sqlite3` CLI is often not installed):
+
+```bash
+q() { ./.venv/bin/python -c 'import sqlite3,sys
+for r in sqlite3.connect("file:data/otto.db?mode=ro", uri=True).execute(sys.argv[1]): print(*r, sep=" | ")' "$1"; }
+```
+
+If that says `unable to open database file`, the WAL index (`otto.db-shm`) does not exist yet — a
+read-only handle cannot create it; use `insights.py --json` instead of opening it writable.
 
 The `audit` table is the index; it never explains WHY. `"verified": false` can be a wrong answer,
 a context-window crash or a supervisor kill — `verdict_source` says who decided, and the critique
@@ -57,13 +63,14 @@ in `audit_content` or the transcript says why.
 
 1. **Scope the window.** Use the aggregate above, then list the runs behind a cause:
    ```bash
-   sqlite3 -readonly data/otto.db "SELECT workflow, at, json_extract(data,'$.reason') FROM audit
+   q "SELECT workflow, at, json_extract(data,'$.reason') FROM audit
      WHERE json_extract(data,'$.outcome')='needs_human' AND at >= date('now','localtime','-7 days') ORDER BY id DESC"
-   sqlite3 -readonly data/otto.db "SELECT data FROM audit WHERE workflow = '<wid>'"
-   sqlite3 -readonly data/otto.db "SELECT tier, decision, ok, error FROM tier_calls WHERE wid = '<wid>'"
+   ./run.sh why <wid or issue number> --calls     # the ticket's every run, cause first
+   q "SELECT data FROM audit WHERE workflow = '<wid>'"          # the raw rows, if you need them
    ```
+   Start from `why`: a review, QA or fix round is its OWN run id, so one id's rows miss the rest.
    `at` is LOCAL time, so the window needs `'localtime'` (SQLite's `now` is UTC).
-   The last one answers "why did it route there / why did the judge fail it" for one run.
+   `--calls` answers "why did it route there / why did the judge fail it" for one run.
 
 2. **Flag the interesting outcomes.** Not every `verified: false` is a bug — a repo-mode run with
    an open PR is advisory-only by design (`.claude/rules/repo-work.md`, "Terminal state").

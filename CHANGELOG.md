@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Added
+
+- **See a ticket's whole story in one place.** A ticket's reviews, QA rounds, fixes and re-runs are separate runs, and Debug showed only the one you opened, so a card could read "verify pass" while the round that failed was somewhere else. Debug now starts with where the ticket stands and why, then lists every run in order; click one to open it. `./run.sh why 159` prints the same from a terminal (an issue number, an issue URL or any run id). The worker's `[TERMINAL]` log line now names the cause too. Restart the server and the worker, and reload the page, to pick it up.
+
 ### Changed
 
 - **Otto now cleans its own memory, twice a day, and deletes what it finds.** The garbage collector used to run only when you clicked the bin on the Memory tab, and waited for you to confirm. It now runs by itself, removes facts, approaches and rules that are stale or no longer true, and the Memory tab shows what the last clean-up did. The bin is gone. The removed text stays in Audit. The first clean-up runs within an hour of the upgrade. To keep confirming by hand, set Admin → Runtime settings → Memory GC mode to `review` (what you untick there is never flagged again); to change how often it runs, set the hours between clean-ups (`0` = off). Each clean-up spends model calls on your whole memory store. Restart the server and the worker to pick it up.

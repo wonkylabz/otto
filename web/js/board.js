@@ -641,6 +641,19 @@ async function openRunDebug(wid, capLabel, ui){
     return true;
   }, 3000);
 }
+// Every run of the same ticket (reviews, QA, fixes, re-runs), oldest first; a row opens that run.
+function _dbgStoryHtml(st, wid){
+  if(!st||st.wids.length<2) return "";
+  const cls={pass:"pass",fail:"fail",needs_human:"fail",denied:"fail"};
+  const words=s=>s.closing&&s.reason?s.reason:s.state;
+  const h=st.headline;
+  return `<div class="dbgsec">whole ticket · ${st.wids.length} runs${st.cost_usd?` · $${st.cost_usd.toFixed(2)}`:''}</div>
+    <div class="dbgnow"><b>Now: ${esc(h.text)}</b> (${esc(h.label)})${h.detail?`<br>${esc(h.detail)}`:''}</div>
+    <div class="dbgstory">`+st.steps.map(s=>
+      `<button type="button" class="dbgstep${s.wid===wid?' on':''}" data-dbgwid="${esc(s.wid)}" title="${esc(s.detail||s.wid)}">
+        <span class="when">${esc((s.at||"").slice(5,16).replace("T"," "))}</span><span class="what">${esc(s.label)}</span>
+        <span class="dbgverd ${cls[s.state]||"none"}">${esc(words(s).replaceAll("_"," "))}</span></button>`).join("")+`</div>`;
+}
 function _dbgRender(body, r, openSet, ended){
   if(r.found&&ended) r.attempts.forEach(a=>{ a.live=false; });
   if(!r.found){ body.innerHTML=`<p class="sub">No audit record found for this run yet.</p>`; return; }
@@ -675,12 +688,14 @@ function _dbgRender(body, r, openSet, ended){
   body.classList.toggle("dbgthink", _dbgThinkingOn());
   body.innerHTML=(hint?`<div class="modalHint">⚠ ${esc(hint)}</div>`:'')
     +`<div class="dbgmeta">${meta.join(" &nbsp;·&nbsp; ")}</div>`
+    +_dbgStoryHtml(r.story, r.wid)
     +_dbgStagesHtml(r.times, r.stage_order)
     +(r.request?`<div class="dbgsec">request</div><div class="dbgresult" style="margin-bottom:14px">${esc((r.request||'').slice(0,2000))}</div>`:'')
     +(r.terminal&&r.terminal.detail?`<div class="dbgsec">terminal detail</div><div class="dbgresult" style="margin-bottom:14px">${esc((r.terminal.detail||'').slice(0,2000))}</div>`:'')
     +(atts||`<p class="sub">No attempts recorded yet — the run is still in flight, or it ended before executing.</p>`);
   body.querySelectorAll("[data-dbgtoggle]").forEach(h=>h.addEventListener("click",()=>h.closest(".dbgatt").classList.toggle("open")));
   enhanceToggles(body,"[data-dbgtoggle]",".dbgatt","open");
+  body.querySelectorAll("[data-dbgwid]").forEach(b=>b.addEventListener("click",()=>openRunDebug(b.dataset.dbgwid,null,null)));
   const th=body.querySelector("[data-dbgthink]");
   if(th) th.addEventListener("change",()=>{
     try { localStorage.setItem("ottoDbgThinking", th.checked?"1":"0"); } catch(e){}

@@ -255,6 +255,13 @@
   .dbgthtoggle { cursor: pointer; white-space: nowrap; } .dbgthtoggle input { vertical-align: middle; }
   .dbgresult { font-family: var(--mono); font-size: calc(12px*var(--fs)); line-height: 1.6; white-space: pre-wrap;
     overflow-wrap: anywhere; color: var(--text-2); }
+  .dbgnow { font-size: calc(13px*var(--fs)); line-height: 1.5; overflow-wrap: anywhere; margin-bottom: 8px; }
+  .dbgstory { border: 1px solid var(--line); border-radius: var(--r-md); margin-bottom: 14px; overflow: hidden; }
+  .dbgstep { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 12px; border: 0; border-radius: 0;
+    background: transparent; color: var(--text); font: inherit; font-size: calc(12px*var(--fs)); text-align: left; cursor: pointer; }
+  .dbgstep + .dbgstep { border-top: 1px solid var(--line); }
+  .dbgstep:hover, .dbgstep.on { background: var(--surface-2); }
+  .dbgstep .when { color: var(--dim); font-family: var(--mono); white-space: nowrap; } .dbgstep .what { flex: 1; min-width: 0; }
   .bdebug { cursor: pointer; }
 
   /* "thinking" indicator — shows in the chat stream while the backend works

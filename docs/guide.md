@@ -24,6 +24,20 @@ http://localhost:8233. Temporal is required: `server.py` refuses to start withou
 keeps a cookie for a year. A browser that can't open it (a phone over a tunnel) can paste
 `data/.api/token` into the login screen instead.
 
+### What happened to a run
+
+`./run.sh why <what>` prints a ticket's whole story: where it stands now and why, then every run
+it spawned in order (reviews, QA, fixes, delegates, re-runs). `<what>` is an issue number, an
+issue URL or any run id. It reads Otto's own records, so it works with the service stopped.
+
+- `--calls` adds the routing and judge calls behind each step.
+- `--json` prints the same data for a script. Call `./.venv/bin/python runstory.py` directly for
+  that: `run.sh` prints a line of its own first when there is a `.env`.
+- A run that is still going, or died without a verdict, shows as `no result`.
+- A chat task retried from Needs-you gets a new run id, so it reads as a separate story.
+
+**Debug** on a board card or an Audit row shows the same timeline; click a row to open that run.
+
 ### Setup help
 
 `./install.sh --guided` runs `setup_wizard.py`, which walks what `python3 doctor.py` reports
@@ -179,6 +193,7 @@ PM sprint ─▶ tickets in Ready ─▶ worker builds ─▶ draft PR ─▶ re
 | Run supervisor | `supervisor.py` | cheap mid-run checkpoints over the live stream; shadow by default, can steer or kill |
 | Repo work | `workspace.py`, `repos.py`, `chats.py` | isolated clones, branches, draft PRs, review/QA loops |
 | Guardrails | `policy.py`, `file_safety.py`, `mcp_client.py`, `privacy.py` | per-risk tool grants, path deny rules, MCP gating, egress scrubbing |
+| Debugging | `runstory.py`, `insights.py`, `datahealth.py` | one ticket's story, trends over a window, stored data that drifted |
 | Memory + audit | `memory.py`, `knowledge.py`, `audit.py` → `data/otto.db` | facts, solutions, behaviors, embedded docs, and an immutable audit trail |
 
 `CLAUDE.md` and `.claude/rules/*.md` are the maintainer's guide to editing each layer.

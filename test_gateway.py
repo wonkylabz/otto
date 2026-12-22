@@ -3,6 +3,7 @@
 Shared fixtures and the reason this suite is split by layer: test_support.py.
 """
 import ast
+import contextlib
 import glob
 import importlib
 import inspect
@@ -6349,6 +6350,98 @@ class TierCallLedgerTests(unittest.TestCase):
         self.assertIn("tier_calls", names)
 
 
+class RunStoryTests(unittest.TestCase):
+    """runstory: one ticket's runs joined back together from the trail and the transcripts."""
+
+    def setUp(self):
+        import claude_cli
+        import runstory
+        self.rs, self.claude_cli = runstory, claude_cli
+        self.d = tempfile.mkdtemp(prefix="otto-story-")
+        self._o = (engine._DB, claude_cli.TRANSCRIPTS)
+        engine._DB = os.path.join(self.d, "otto.db")
+        claude_cli.TRANSCRIPTS = os.path.join(self.d, "transcripts")
+        os.makedirs(claude_cli.TRANSCRIPTS)
+        self.cap = registry.Capability("agent", "worker", "d")
+
+    def tearDown(self):
+        engine._DB, self.claude_cli.TRANSCRIPTS = self._o
+        shutil.rmtree(self.d, ignore_errors=True)
+
+    def _ran(self, wid, verified=True, attempt=1, **kw):
+        engine._audit(wid, "t", self.cap, "out", 0.5, attempt=attempt, verified=verified, **kw)
+
+    def _transcript(self, wid, attempt):
+        open(os.path.join(self.claude_cli.TRANSCRIPTS, f"{wid}-a{attempt}.jsonl"), "w").close()
+
+    def test_any_run_of_a_ticket_finds_all_of_them(self):
+        root = "gh-issue-7-o-r"
+        wids = [root, f"{root}-chkqa0", f"{root}-fix0", f"{root}-qa0", f"{root}-r1",
+                f"{root}-r1-revre0", f"{root}-rev0", f"{root}-revfix0"]
+        for w in wids:
+            self._ran(w)
+        for w in wids:
+            self.assertEqual(self.rs.family(w), (root, wids))
+
+    def test_a_look_alike_id_is_not_family(self):
+        """Ids carry repo names and sprint numbers, so a suffix's shape alone proves nothing."""
+        for w in ("gh-issue-7-o-app", "gh-issue-7-o-app-admin", "gh-issue-7-o-store-s3",
+                  "factory-2026-s1", "factory-2026-s2"):
+            self._ran(w)
+            self.assertEqual(self.rs.family(w), (w, [w]))
+
+    def test_the_headline_is_the_cause_and_a_rerun_supersedes_it(self):
+        root = "gh-issue-8-o-r"
+        self._ran(root)
+        self._ran(f"{root}-qa0")
+        engine.record_terminal(root, "t", self.cap.name, "merge_failed", detail="has\nmerge conflicts")
+        h = self.rs.story(root)["headline"]
+        self.assertEqual((h["text"], h["detail"]),
+                         ("needs a human: merge failed", "has merge conflicts"))
+        self._ran(f"{root}-r1")
+        h = self.rs.story(root)["headline"]
+        self.assertEqual((h["text"], h["label"]), ("last step passed", "re-run 1"))
+
+    def test_a_closing_row_sorts_after_the_verdict_of_the_same_second(self):
+        root = "gh-issue-9-o-r"
+        engine.record_terminal(root, "t", self.cap.name, "qa_fail", detail="broken")
+        self._ran(f"{root}-qa0", verified=False, critique="broken")
+        with contextlib.closing(storage.sqlite_connect(engine._DB)) as conn, conn:
+            conn.execute("UPDATE audit SET data = json_set(data, '$.at', '2026-01-01T00:00:00')")
+        self.assertEqual([s["state"] for s in self.rs.story(root)["steps"]], ["fail", "needs_human"])
+
+    def test_an_attempt_with_no_audit_row_is_reported_not_dropped(self):
+        self._ran("web-a1b2", verified=False)
+        self._transcript("web-a1b2", 1)
+        self._transcript("web-a1b2", 2)
+        self.assertEqual([(s["attempt"], s["state"]) for s in self.rs.story("web-a1b2")["steps"]],
+                         [(1, "fail"), (2, "no_result")])
+
+    def test_what_a_person_types(self):
+        for w in ("gh-issue-7-o-r", "gh-issue-7-o-r-rev0", "gh-issue-71-o-r", "gh-issue-7-o-other"):
+            self._ran(w)
+        both = ["gh-issue-7-o-other", "gh-issue-7-o-r"]
+        self.assertEqual(self.rs.resolve("7"), both)
+        self.assertEqual(self.rs.resolve("#7"), both)
+        self.assertEqual(self.rs.resolve("https://github.com/o/r/issues/7"), ["gh-issue-7-o-r"])
+        self.assertEqual(self.rs.resolve("gh-issue-7-o-r-rev0"), ["gh-issue-7-o-r"])
+        self.assertEqual(self.rs.resolve("99"), [])
+
+    def test_the_terminal_trace_line_names_the_cause(self):
+        import audit
+        with mock.patch.object(audit, "trace") as t:
+            engine.record_terminal("web-t1", "r", self.cap.name, "merge_failed", detail="a\nconflict")
+        self.assertIn("merge_failed — a conflict", t.call_args[0][1])
+
+    def test_a_token_cut_by_the_trace_limit_is_redacted_first(self):
+        import audit
+        token = "ghp_" + "A1b2C3d4E5" * 4
+        with mock.patch.object(audit, "trace") as t:
+            engine.record_terminal("web-t2", "r", self.cap.name, "merge_failed",
+                                   detail="x" * 189 + " " + token)
+        self.assertNotIn("ghp_A1", t.call_args[0][1])
+
+
 class RunDetailTests(unittest.TestCase):
     """server._run_detail: assembles one run's per-attempt metadata + verify critique (content
     log) + compacted transcript for the debug drawer (#96), from files only (no Temporal)."""
@@ -6405,6 +6498,17 @@ class RunDetailTests(unittest.TestCase):
     def test_unknown_wid(self):
         import server
         self.assertFalse(server._run_detail("web-nope")["found"])
+
+    def test_the_drawer_carries_the_whole_ticket_not_just_the_opened_run(self):
+        import server
+        cap = registry.Capability("agent", "x", "d")
+        engine._audit("gh-issue-5-o-r", "t", cap, "ok", 0.1, attempt=1, verified=True)
+        engine._audit("gh-issue-5-o-r-qa0", "t", cap, "no", 0.2, attempt=1, verified=False,
+                      critique="tests fail")
+        for wid in ("gh-issue-5-o-r", "gh-issue-5-o-r-qa0"):
+            st = server._run_detail(wid)["story"]
+            self.assertEqual(st["wids"], ["gh-issue-5-o-r", "gh-issue-5-o-r-qa0"])
+            self.assertEqual(st["headline"]["detail"], "tests fail")
 
     def _live_transcript(self, wid, attempt, *events):
         with open(os.path.join(self.claude_cli.TRANSCRIPTS, f"{wid}-a{attempt}.jsonl"), "a") as f:
