@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import urllib.request
 import chats
 import config
@@ -59,6 +60,31 @@ try:                                       # the Temporal layer — absent under
     _HAS_TEMPORAL = True
 except Exception:  # noqa: BLE001
     _HAS_TEMPORAL = False
+
+_TEMP_PREFIX = "otto-tests-"
+
+
+def _own_temp_dir():
+    """Send every temp file this process makes to one directory, removed when it exits: a full run
+    left 351 behind, and 28,000 filled the shared /tmp quota. A run killed too hard to clean up is
+    swept by a later one.
+
+    Python's default only, never `TMPDIR`: the Temporal SDK caches its 84MB test server there."""
+    base = tempfile.gettempdir()
+    for e in os.scandir(base):
+        try:
+            if (e.name.startswith(_TEMP_PREFIX) and e.is_dir(follow_symlinks=False)
+                    and time.time() - e.stat(follow_symlinks=False).st_mtime > 86400):
+                shutil.rmtree(e.path, ignore_errors=True)
+        except OSError:      # another run swept it first
+            pass
+    root, owner = tempfile.mkdtemp(prefix=_TEMP_PREFIX), os.getpid()
+    # A forked child inherits this handler and must not delete its parent's files.
+    atexit.register(lambda: os.getpid() == owner and shutil.rmtree(root, ignore_errors=True))
+    tempfile.tempdir = root
+
+
+_own_temp_dir()
 
 # Every live-state path Otto derives from `config.DATA_DIR`, as (module, attribute, relative
 # name). The suite stands ONE temp directory in for `data/` and re-derives all of them from it,
@@ -154,8 +180,6 @@ def redirect_live_state():
 
     Returns the temp directory, for a test that wants to inspect what was written."""
     home = tempfile.mkdtemp(prefix="otto-home-")
-    # Removed when the process exits: every module and some tests make one, and 90 piled up in /tmp.
-    atexit.register(shutil.rmtree, home, ignore_errors=True)
     root = os.path.join(home, "data")
     os.makedirs(root, exist_ok=True)
     # config.DATA_DIR itself, because not every path is a module constant: the per-run MCP config
@@ -188,7 +212,6 @@ _RECORD_STORES = ("otto.db", "transcripts", "logs", "gateway-stats.json", "local
 def redirect_records():
     """Re-point only the record sinks at a temp dir, leaving every config store live."""
     home = tempfile.mkdtemp(prefix="otto-records-")
-    atexit.register(shutil.rmtree, home, ignore_errors=True)
     for mod, attr, rel in _DATA_STORES:
         if rel in _RECORD_STORES and mod != "bench_store":   # results must outlive the run
             setattr(sys.modules[mod], attr, os.path.join(home, rel))
