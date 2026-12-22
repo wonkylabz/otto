@@ -1199,17 +1199,16 @@ function applyEstop(st){
   if(why) why.textContent=(st&&st.reason)?`— ${st.reason}`:"";
 }
 
-/* The FACTORY chip (factory.js owns the Admin side). Here, beside applyEstop, because board.js
-   calls both on its very first health tick — at load, before any later script has run. */
+/* The dot on the Factory tab (factory.js owns the view): unattended merging must show from every
+   tab. Here, beside applyEstop, because board.js calls both on its very first health tick. */
 function applyFactory(st){
-  const chip=document.getElementById("factorychip");
-  if(!chip) return;
-  const on=!!(st&&st.enabled);
-  chip.hidden=!on;
-  if(on) chip.title=st.held
-    ? `Factory mode is ON HOLD for ${st.slug||st.repo}: configured, starting nothing. Admin → Mode → Start.`
-    : `Factory mode is ON for ${st.slug||st.repo}: its tickets run, and its PRs merge, `
-      +`with no human approval. Admin → Mode to pause or stop it.`;
+  const dot=document.getElementById("factorydot"), on=!!(st&&st.enabled);
+  dot.hidden=!on;
+  dot.classList.toggle("held",on&&!!st.held);
+  const say=!on?"":st.held?`On hold: ${st.slug||st.repo} is set up, starting nothing`
+    :`Running: ${st.slug||st.repo} tickets run and PRs merge with no approval`;
+  dot.setAttribute("aria-label",say);
+  dot.closest(".tab").title=say;
 }
 
 /* The held-pushes chip. Two different states: quiet hours are on NOW, or pushes are merely waiting

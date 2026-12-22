@@ -105,9 +105,10 @@ unconfigured; `systemd/install.sh` / `launchd/install.sh` (re)install just the s
 | **Jobs** | runbooks — a saved request on a cron or on demand, optionally posted to Slack |
 | **Events** | the unattended ingresses: webhooks, Slack, GitHub PR reviews |
 | **Board** | live and recent runs with stage, model and cost |
+| **Factory** | a self-driving build loop on one repo: setup, spend and activity |
 | **Memory** / **Knowledge** | facts Otto learned from past runs; documents you add for retrieval |
 | **Audit** | immutable record of every action, including declined writes |
-| **Admin** | capabilities, backends, models, MCP, repos, settings, factory mode |
+| **Admin** | capabilities, backends, models, MCP, repos, settings |
 
 ## Five ways in
 

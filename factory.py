@@ -1258,7 +1258,7 @@ async def _reconcile(state, trigger):
 
 
 def status():
-    """State for the Admin card: the stored state minus the board snapshot, plus spend."""
+    """State for the Factory tab: the stored state minus the board snapshot, plus spend."""
     s = load()
     s.pop("prev_board", None)
     s["spent_usd"] = spent(s)

@@ -1,0 +1,41 @@
+/* The Factory tab (factory.js) and the state dot on its button: solid = running, ring = on hold. */
+.fdot { width: 9px; height: 9px; flex: none; box-sizing: border-box; border-radius: 50%; background: var(--ok); }
+.fdot.held { background: transparent; border: 2px solid var(--warn); }
+.fdot[hidden] { display: none; }
+@media (min-width: 681px) { .tab.active .fdot { background: var(--on-accent); }
+  .tab.active .fdot.held { background: transparent; border-color: var(--on-accent); } }
+/* Everything else is the app's own: Audit's .hhead/.kpi/.hcard, .badge, .uigroup, .aform, .ctable. */
+#fv-status .hhead { margin-bottom: 4px; }
+#fv-status .sub { margin-bottom: 10px; }
+#fv-status .h3btns button { margin: 0; }
+#fv-status .kpi { animation: none; }   /* repainted by a poll, so the tiles must not re-enter */
+.kdelta progress { display: block; width: 100%; height: 4px; margin-top: 5px; appearance: none; border: none;
+  border-radius: 2px; overflow: hidden; background: var(--line); }
+.kdelta progress::-webkit-progress-bar { background: var(--line); }
+.kdelta progress::-webkit-progress-value { background: var(--accent); }
+.kdelta progress::-moz-progress-bar { background: var(--accent); }
+.fv-cols { display: grid; grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap: 8px; }
+.fv-cols > .hcard { margin: 0; }
+.fv-cols > .hcard > h3 { padding-top: 2px; }
+.fv-form { background: none; border: none; padding: 4px 0 0; margin: 0; }
+.fv-form .uigroup { display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; }
+.fv-form .uigroup > h4 { margin: 0; font-size: calc(11px*var(--fs)); color: var(--dim); }   /* .hcard h4 outranks it */
+.fv-form .uigroup > div:not([class]) { display: flex; flex-direction: column; gap: 10px; }
+.fv-form textarea.prosearea { min-height: 130px; }
+.fv-board { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; font-size: calc(13px*var(--fs)); }
+.fv-board a, #fv-log td a { color: var(--accent); }
+.fv-mcps { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.aform.fv-form .mtoggle { margin: 0; font-size: calc(13px*var(--fs)); font-weight: 400; color: var(--text); }
+.fv-form summary { cursor: pointer; }
+.aform.fv-form details > .fv-adv { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin-top: 12px; }
+.fv-adv > div { display: flex; flex-direction: column; gap: 10px; }
+/* Same height as Setup, the pager on the bottom edge whatever the page holds. */
+.fv-activity { display: flex; flex-direction: column; }
+#fv-log { flex: 1; display: flex; flex-direction: column; }
+#fv-log td { font-size: calc(13px*var(--fs)); }
+#fv-log .c-when { width: 104px; }
+#fv-log td b { display: block; font-weight: 600; }
+#fv-log td span { color: var(--text-2); overflow-wrap: anywhere; }
+#fv-log .apager { margin: auto 0 0; padding-top: 12px; }
+#fv-log .apager .sub { margin: 0; }
+@media (max-width: 900px) { .fv-cols { grid-template-columns: minmax(0,1fr); } }

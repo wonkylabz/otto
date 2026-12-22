@@ -839,7 +839,7 @@ function showBoardForm(){
     document.getElementById("bf-labelcap").value.split("\n").map(s=>s.trim()).filter(Boolean).forEach(line=>{
       const eq=line.indexOf("="); if(eq>0) label_cap[line.slice(0,eq).trim()]=line.slice(eq+1).trim();
     });
-    const config={enabled:document.getElementById("bf-enabled").checked, project,
+    const config={...c, enabled:document.getElementById("bf-enabled").checked, project,
       poll_seconds:Math.max(30,+document.getElementById("bf-poll").value||120),
       status_field:val("bf-field")||"Status",
       columns:{ready:val("bf-ready")||"Ready", active:val("bf-active")||"In Progress",

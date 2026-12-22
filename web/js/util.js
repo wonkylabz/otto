@@ -61,7 +61,7 @@ function byData(root, attr, value, sel){
 
 /* Admin's collapsible sections: the title toggles its .asection.coll, and which ones you left
    open is remembered, so Admin doesn't re-collapse everything on every reload. Shared because a
-   section rendered on its own (factory.js's Mode) lands after Admin's wiring ran. */
+   section rendered on its own (bench.js) lands after Admin's wiring ran. */
 const SECTS="otto.admin.sections";
 function sectsRead(){ try{ return JSON.parse(localStorage.getItem(SECTS))||{}; }catch(e){ return {}; } }
 function sectsWrite(st){ try{ localStorage.setItem(SECTS,JSON.stringify(st)); }catch(e){} }
