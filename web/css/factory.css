@@ -1,0 +1,55 @@
+/* The Factory tab (factory.js) and its header chip's button reset. */
+button.factorychip { border: none; cursor: pointer; font-family: var(--sans); }
+button.factorychip:hover { filter: brightness(1.08); }
+.fv-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 18px 20px; min-width: 0; }
+.fv-card > h2 { margin-bottom: 12px; }
+.fv-cols { display: grid; grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap: 16px; margin-top: 16px; align-items: start; }
+.fv-top { display: flex; align-items: center; flex-wrap: wrap; gap: 12px 16px; }
+.fv-state { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px;
+  font-size: calc(14px*var(--fs)); font-weight: 700; white-space: nowrap; color: var(--text-2); background: var(--surface-2); }
+.fv-state::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.fv-state.run { color: var(--ok); background: var(--ok-soft); }
+.fv-state.held, .fv-state.wait { color: var(--warn); background: var(--warn-soft); }
+.fv-what { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: calc(13px*var(--fs)); color: var(--text-2); }
+.fv-what b { color: var(--text); font-size: calc(15px*var(--fs)); overflow-wrap: anywhere; }
+.fv-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.fv-money { margin-top: 18px; font-size: calc(13px*var(--fs)); color: var(--text-2); }
+.fv-money b { color: var(--text); font-size: calc(16px*var(--fs)); }
+.fv-money progress { display: block; width: 100%; height: 10px; margin-top: 7px; appearance: none; border: none;
+  border-radius: 999px; overflow: hidden; background: var(--surface-2); }
+.fv-money progress::-webkit-progress-bar { background: var(--surface-2); }
+.fv-money progress::-webkit-progress-value { background: var(--accent); }
+.fv-money progress::-moz-progress-bar { background: var(--accent); }
+.fv-stats { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; margin-top: 16px; }
+.fv-stats b { display: block; font-size: calc(18px*var(--fs)); }
+.fv-stats span { font-size: calc(12px*var(--fs)); color: var(--dim); }
+.adminview .fv-warn { margin: 12px 0 0; padding: 9px 12px; border-radius: var(--r-sm); font-size: calc(13px*var(--fs));
+  color: var(--warn); background: var(--warn-soft); }
+.fv-form { background: none; border: none; padding: 0; margin: 0; }
+.adminview .fv-form .fv-warn { margin: 0; }
+.fv-form h3 { display: flex; align-items: center; gap: 9px; margin: 14px 0 2px; font-size: calc(14px*var(--fs)); }
+.fv-form h3:first-child { margin-top: 0; }
+.fv-form h3 i { display: grid; place-items: center; width: 22px; height: 22px; flex: none; border-radius: 50%; font-style: normal;
+  font-size: calc(12px*var(--fs)); color: var(--accent); background: var(--accent-soft); }
+.fv-form > div:not([class]) { display: flex; flex-direction: column; gap: 10px; }
+.fv-form textarea.prosearea { min-height: 130px; }
+.fv-mcps { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.fv-form .mtoggle { margin: 0; color: var(--text); }
+.fv-form summary { cursor: pointer; margin: 8px 0 0; }
+.aform.fv-form details > .fv-adv { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; margin-top: 12px; }
+.fv-adv > div { display: flex; flex-direction: column; gap: 10px; }
+.fv-log { list-style: none; margin: 0; padding: 0; }
+.fv-log li { display: grid; grid-template-columns: 92px minmax(0,1fr); gap: 10px; padding: 9px 0; border-top: 1px solid var(--line);
+  font-size: calc(13px*var(--fs)); }
+.fv-log li:first-child { border-top: none; padding-top: 0; }
+.fv-log time { color: var(--dim); font-size: calc(12px*var(--fs)); }
+.fv-log b { display: block; font-weight: 600; }
+.fv-log span { color: var(--text-2); overflow-wrap: anywhere; }
+.fv-log a { color: var(--accent); }
+@media (max-width: 900px) { .fv-cols { grid-template-columns: minmax(0,1fr); } }
+@media (max-width: 680px) {
+  .fv-card { padding: 16px; }
+  .fv-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .fv-btns, .fv-btns .btn { flex: 1 1 auto; }
+  .fv-btns .btn { min-height: 44px; }
+}

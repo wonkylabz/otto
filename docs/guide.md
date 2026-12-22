@@ -131,7 +131,7 @@ checkout. Otto pushes a branch, opens a draft PR, and tears the clone down after
 
 ## Factory mode
 
-Admin → Mode → **Start factory** points one registered repo and the GitHub board at a
+The **Factory** tab points one registered repo and the GitHub board at a
 self-driving build loop, seeded with an idea — or, for a repo that already has code, with what
 to finish or add:
 
@@ -158,9 +158,9 @@ PM sprint ─▶ tickets in Ready ─▶ worker builds ─▶ draft PR ─▶ re
 - **It stops itself, loudly**: on its budget, after N sprints merging nothing, or on DONE — each
   with a push notification. A spent Claude usage limit *pauses* it instead, and it resumes on
   its own once Claude answers again.
-- **MCP servers are an allowlist**: factory runs get only the servers you tick in its form, so
+- **MCP servers are an allowlist**: factory runs get only the servers you tick in its Setup, so
   your mail, chat and home servers stay out of an unattended, pre-approved loop.
-- Back to **Manual** restores the board settings Factory changed; runs already going finish.
+- **Pause** stops new work and keeps everything; **Turn off** restores the board settings Factory changed; runs already going finish.
 
 ## How it works (file ≈ layer)
 

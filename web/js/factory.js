@@ -1,120 +1,197 @@
 "use strict";
-/* Factory mode (factory.py) — Admin → Mode, plus the header chip.
-
-   Two modes. MANUAL is everything Otto has always done. FACTORY points ONE registered repo and the
-   GitHub board at a self-driving loop: a PM sprint readies tickets, the worker builds them, review
-   and QA iterate, and a PR that passes both merges itself. Switching it on is the approval for all
-   of that, so the header says so from every tab (chat.js's applyFactory, riding /api/health). */
+/* The Factory tab (factory.py): one repo and the GitHub board as a self-driving loop. Status and
+   activity repaint on a poll; Setup repaints only while it has no unsaved edits. */
 let FACTORY={state:{}, repos:[], board:"", temporal:false, mcps:[]};
+let FACTORY_DIRTY=false, FACTORY_BUSY=false, FACTORY_SEQ=0;
+
+const FACTORY_EVENTS={enabled:"Setup saved", started:"Started", on_hold:"Paused by you", merged:"PR merged",
+  sprint:"Sprint started", playtest:"Playtest", playtest_skipped:"Playtest skipped", done_refused:"Not finished yet",
+  sprint_blocked:"Sprint blocked", unshipped:"Tickets reopened", blind:"Couldn't read progress",
+  paused:"Waiting on Claude", resumed:"Resumed", resume_deferred:"Resume delayed", held:"Tickets moved to Blocked"};
+const FACTORY_STOPS={manual:"turned off by you", budget:"budget spent", stalled:"too many sprints without a merge",
+  done:"the product is done", schedule_failed:"the schedule could not be created"};
+const stopWhy=r=>FACTORY_STOPS[r]||r;
 
 async function loadFactory(){
-  const host=document.getElementById("factory-section");
-  if(!host) return;
+  const host=document.getElementById("factoryview"), seq=++FACTORY_SEQ;
+  if(!document.getElementById("fv-status")) host.innerHTML=spinHTML();
   let d;
-  try { d=await getJSON("/api/factory"); }
-  catch(e){ host.innerHTML=`<p class="err">Couldn't load factory mode (${esc(e.message)}).</p>`; return; }
+  try {
+    const r=await fetchT("/api/factory");
+    d=await r.json();
+    if(!r.ok) throw new Error(d.error||"HTTP "+r.status);
+  } catch(e){
+    if(seq===FACTORY_SEQ && !document.getElementById("fv-status"))
+      host.innerHTML=`<p class="err">Couldn't load the factory (${esc(e.message)}).</p>`;
+    return false;
+  }
+  if(seq!==FACTORY_SEQ) return;      // an older read must not repaint over a newer one
   FACTORY={state:d.state||{}, repos:d.repos||[], board:d.board||"", temporal:!!d.temporal, mcps:d.mcps||[]};
-  const s=FACTORY.state, on=!!s.enabled;
-  applyFactory(s);
-  const spent=(s.spent_usd===null||s.spent_usd===undefined)?"?":`$${(+s.spent_usd).toFixed(2)}`;
-  const status=on
-    ? `<b>${esc(s.slug||s.repo)}</b> · sprint ${esc(""+(s.sprint_n||0))} · merged ${esc(""+(s.merged||0))}`
-      +` · spent ${esc(spent)} of $${esc(""+s.budget_usd)} · WIP ${esc(""+s.wip)}`
-      +` · idle ${esc(""+(s.idle_sprints||0))}/${esc(""+s.max_idle_sprints)}`
-      +(s.held?` · <b>on hold</b> — press Start to run`:"")
-      +(s.paused?` · <b>paused</b> (${esc(s.paused.reason||"")}) — resumes by itself`:"")
-    : (s.status && s.status!=="manual" ? `last factory: <b>${esc(s.status)}</b>` : `every write waits for a human, as configured per capability`);
-  const hist=(s.history||[]).length;
-  const tip=FACTORY.temporal?'Self-driving build loop on one repo: tickets run and PRs merge with no approval':'needs Temporal (run via ./run.sh)';
-  const btns=on
-    ? (s.held
-        ? `<button class="addbtn" id="mode-start" title="Start running sprints and tickets now">Start</button>`
-        : `<button class="addbtn" id="mode-hold" title="Stop starting new sprints and tickets. Runs already going finish; settings, budget and counters are kept.">Pause</button>`)
-      +`<button class="addbtn" id="mode-log" title="what the factory did, newest first">Log</button>
-       <button class="addbtn" id="mode-edit" title="change the budget, WIP and cadence">Edit</button>
-       <button class="addbtn addnew" id="mode-manual" title="Stops the sprint schedule and restores the board settings Factory changed. Runs already going finish.">Back to Manual</button>`
-    : (hist?`<button class="addbtn" id="mode-log" title="what the last factory did, newest first">Log</button>`:'')
-      +`<button class="addbtn addnew" id="mode-factory" ${FACTORY.temporal?'':'disabled'} title="${tip}">Start factory</button>`;
-  host.innerHTML=`<div class="asection coll collapsed" data-sect="mode"><h3><span class="secttoggle" title="collapse / expand">
-      <span class="gcaret">&#9662;</span>Mode<span class="sectcount">${on?'factory':'manual'}</span></span>
-    <span class="h3btns">${btns}</span></h3>
-    <div class="asection-body"><p class="sub" style="margin:0">${status}</p></div></div>`;
-  wireSections(host);
-  const bind=(id,fn)=>{ const b=document.getElementById(id); if(b) b.addEventListener("click",fn); };
-  bind("mode-factory",showFactoryForm);
-  bind("mode-edit",showFactoryForm);
-  bind("mode-log",showFactoryLog);
+  applyFactory(FACTORY.state);
+  if(!document.getElementById("fv-status")){
+    host.innerHTML=`<div class="phead"><h1>Factory</h1>
+        <p class="sub">Give Otto a repo and a goal. It plans the tickets, builds them, tests them and <b>merges the PRs without asking you</b>.</p></div>
+      <section class="fv-card" id="fv-status" aria-label="Factory status"></section>
+      <div class="fv-cols">
+        <section class="fv-card"><h2>Setup</h2><div id="fv-setup"></div></section>
+        <section class="fv-card"><h2>Activity</h2><div id="fv-log"></div></section>
+      </div>`;
+  }
+  paintFactory("fv-status", factoryStatusHTML(), bindFactoryStatus);
+  paintFactory("fv-log", factoryLogHTML());
+  if(!FACTORY_DIRTY && !FACTORY_BUSY) paintFactory("fv-setup", factorySetupHTML(), bindFactorySetup);
+}
+
+/* Only when the markup moved: a poll must not drop focus or a hover for nothing. */
+function paintFactory(id, html, bind){
+  const el=document.getElementById(id);
+  if(el._painted===html) return;
+  el._painted=html; el.innerHTML=html;
+  if(bind) bind(el);
+}
+
+function factoryMode(s){
+  if(!s.enabled){
+    const r=/^stopped: (.*)$/.exec(s.status||"");
+    return {cls:"off", label:"Off", say:r?`Last factory stopped: ${stopWhy(r[1])}.`:"Fill in Setup below to begin."};
+  }
+  if(s.held) return {cls:"held", label:"On hold", say:"Set up, but starting nothing. Press Start when you're ready."};
+  if(s.paused) return s.paused.reason==="claude_auth_expired"
+    ? {cls:"wait", label:"Waiting for Claude login", say:"Log in to Claude again on this machine; it then resumes by itself."}
+    : {cls:"wait", label:"Waiting on Claude limit", say:"It resumes by itself when the usage limit resets."};
+  return {cls:"run", label:"Running", say:"Tickets run and PRs merge with no approval."};
+}
+
+function factoryStatusHTML(){
+  const s=FACTORY.state, m=factoryMode(s), on=!!s.enabled;
+  const btns=!on?"":(s.held
+      ? `<button class="btn approve" id="mode-start" title="Start running sprints and tickets now">Start</button>`
+      : `<button class="btn accept" id="mode-hold" title="Stop starting new work. Runs already going finish; settings, budget and counters are kept.">Pause</button>`)
+    +`<button class="btn danger" id="mode-manual">Turn off</button>`;
+  const known=s.spent_usd!==null && s.spent_usd!==undefined, budget=+s.budget_usd||0;
+  const stat=(n,label,tip)=>`<div title="${esc(tip)}"><b>${esc(""+n)}</b><span>${esc(label)}</span></div>`;
+  const run=!s.started_at?"":`
+    <div class="fv-money"><span><b>${known?"$"+(+s.spent_usd).toFixed(2):"Unknown"}</b> spent of $${esc(""+budget)}</span>
+      <progress max="${budget||1}" value="${known?Math.min(+s.spent_usd,budget):0}" aria-label="Budget spent"></progress></div>
+    <div class="fv-stats">
+      ${stat(s.sprint_n||0,"sprints","A sprint plans the next few tickets")}
+      ${stat(s.merged||0,"PRs merged","Merged after passing review and QA")}
+      ${stat(`${s.idle_sprints||0} of ${s.max_idle_sprints}`,"sprints without a merge","The factory stops itself when this fills up")}
+      ${stat(s.playtest_verdict==="clean"?"Clean":s.playtest_verdict==="defects"?"Defects":"None yet","last playtest","Otto uses the product like a real user after merges")}
+    </div>`;
+  const blind=on&&s.blind_ticks?`<p class="fv-warn">Otto couldn't read the board or the spend on the last ${esc(""+s.blind_ticks)} check(s).</p>`:"";
+  return `<div class="fv-top"><span class="fv-state ${m.cls}">${esc(m.label)}</span>
+      <div class="fv-what">${s.repo?`<b>${esc(s.slug||s.repo)}</b>`:""}<span>${esc(m.say)}</span></div>
+      <div class="fv-btns">${on?`<button class="btn decline" id="mode-board">View Board</button>`:""}${btns}</div></div>${blind}${run}`;
+}
+
+function bindFactoryStatus(el){
+  const bind=(id,fn)=>{ const b=el.querySelector("#"+id);
+    if(b) b.addEventListener("click",async()=>{ b.disabled=true; try{ await fn(); } finally{ b.disabled=false; } }); };
+  bind("mode-board",()=>activateTab("board"));
   bind("mode-start",async()=>{
     let r;
     try { r=await postJSON("/api/factory/start",{}); }
     catch(e){ toast("starting the factory failed: "+e.message); return; }
     if(r&&r.state&&r.state.warning) toast(r.state.warning);
-    loadFactory();
+    await loadFactory();
   });
   bind("mode-hold",async()=>{
-    if(await postOr("/api/factory/hold",{},"pausing the factory")) loadFactory();
+    if(await postOr("/api/factory/hold",{},"pausing the factory")) await loadFactory();
   });
   bind("mode-manual",async()=>{
-    if(await postOr("/api/factory/disable",{},"switching to Manual")) loadFactory();
+    if(!await askConfirm("Turn the factory off?\n\nIt stops for good and your board settings go back to how they were. Turning it on again starts a new factory with fresh counters. Runs already going finish.\n\nTo stop for a while, use Pause instead.",{ok:"Turn off",danger:true})) return;
+    if(await postOr("/api/factory/disable",{},"turning the factory off")) await loadFactory();
   });
 }
 
-function showFactoryLog(){
-  const f=openFormModal("<b>Factory log</b>");
-  const rows=(FACTORY.state.history||[]).map(h=>
-    `<tr><td><b>${esc(h.event)}</b><br><span class="sub" title="${esc(h.at)}">${esc(shortWhen(h.at))}</span></td>`
-    +`<td>${esc(h.detail||"")}</td></tr>`).join("");
-  f.innerHTML=`<table class="ctable"><thead><tr><th>Event</th><th>Detail</th></tr></thead>
-    <tbody>${rows}</tbody></table>`;
+function factoryLogHTML(){
+  const rows=(FACTORY.state.history||[]).map(h=>{
+    const ev=h.event||"", d=h.detail||"", stop=/^stopped:(.*)$/.exec(ev);
+    const name=stop?`Stopped: ${stopWhy(stop[1])}`:(FACTORY_EVENTS[ev]||ev);
+    const pr=/^https:\/\/github\.com\/[\w.-]+\/([\w.-]+\/pull\/\d+)$/.exec(d);
+    return `<li><time title="${esc(h.at)}">${esc(shortWhen(h.at))}</time><div><b>${esc(name)}</b>`
+      +(pr?`<a href="${esc(d)}" target="_blank" rel="noopener">${esc(pr[1].replace("/pull/"," #"))}</a>`:d?`<span>${esc(d)}</span>`:"")
+      +`</div></li>`;
+  }).join("");
+  return rows?`<ol class="fv-log">${rows}</ol>`:`<p class="sub">Nothing yet. Sprints, merges and stops show up here.</p>`;
 }
 
-function showFactoryForm(){
-  const s=FACTORY.state, on=!!s.enabled;
-  const f=openFormModal("<b>Factory mode</b><br>a self-driving build loop on one repo — no approvals, PRs merge themselves");
-  const opts=FACTORY.repos.map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join("");
-  f.innerHTML=`<div class="aform">
-    <p class="sub">Unsafe by design: every ticket on this repo runs <b>without approval</b>, and a PR that passes review <b>and</b> QA is
-      <b>merged automatically</b>. Saving leaves it <b>on hold</b> &mdash; press Start when the rest is wired up. The board${FACTORY.board?` (<a href="${esc(FACTORY.board)}" target="_blank" rel="noopener">open</a>)`:''} must already be configured. The global Pause still stops it.</p>
-    <label>Repo &mdash; a registered repo the factory owns: empty to start a project, or with code to finish one</label>
-    <select id="ff-repo" ${on?'disabled':''}>${opts||'<option value="">(register a repo in Project repos first)</option>'}</select>
-    <label>Seed &mdash; the idea, or for a repo with code what to finish or add; written to <code>GOALS.md</code> with a Definition of Done the PM refines</label>
-    <textarea id="ff-seed" class="codearea" placeholder="A browser roguelike where you play a lighthouse keeper…"></textarea>
-    <span class="sk-help">Required. An existing <code>GOALS.md</code> is kept as-is — edit that file any time to steer the line.</span>
-    <div class="frow">
-      <div><label>Budget (USD, whole factory)</label><input id="ff-budget" type="number" min="1" step="1"></div>
-      <div><label>Tickets in progress at once</label><input id="ff-wip" type="number" min="1"></div>
-    </div>
-    <div class="frow">
-      <div><label>Sprint check (seconds)</label><input id="ff-every" type="number" min="300"></div>
-      <div><label>Stop after N sprints with no merge</label><input id="ff-idle" type="number" min="1"></div>
-    </div>
-    <label>New tickets per sprint</label><input id="ff-tickets" type="number" min="1">
-    <label>MCP servers the factory may use</label>
-    <span class="sk-help">Its runs are unattended and pre-approved, so every server is OFF unless ticked &mdash; keep mail, chat and home servers out. Manual runs are unaffected.</span>
-    <div style="display:flex;flex-wrap:wrap;gap:6px 16px">${FACTORY.mcps.map(m=>`<label class="mtoggle"><input type="checkbox" class="ff-mcp" value="${esc(m.name)}"${(s.mcp_allow||[]).includes(m.name)?' checked':''}> ${esc(m.display)} <span class="sub">${esc(m.source)}</span></label>`).join("")||'<span class="sub">no MCP servers enabled</span>'}</div>
-    <div class="ferr" id="ff-err"></div>
-    <div class="factions"><button class="btn approve" id="ff-save">${on?'Save':'Save (on hold)'}</button><button class="btn decline" id="ff-cancel">Cancel</button></div>
-  </div>`;
-  if(s.repo) document.getElementById("ff-repo").value=s.repo;
-  document.getElementById("ff-seed").value=s.seed||"";
-  document.getElementById("ff-budget").value=s.budget_usd||"";
-  document.getElementById("ff-wip").value=s.wip||1;
-  document.getElementById("ff-every").value=s.sprint_every_s||1800;
-  document.getElementById("ff-idle").value=s.max_idle_sprints||3;
-  document.getElementById("ff-tickets").value=s.max_tickets||5;
-  document.getElementById("ff-cancel").onclick=closeFormModal;
-  document.getElementById("ff-save").onclick=async()=>{
-    const btn=document.getElementById("ff-save");
-    if(!document.getElementById("ff-seed").value.trim()){
-      document.getElementById("ff-err").textContent="write the seed — the idea the factory builds"; return; }
-    const label=btn.textContent;
-    btn.disabled=true; btn.innerHTML='<span class="spin"></span>Saving…';
-    const body={repo:val("ff-repo")||s.repo, seed:document.getElementById("ff-seed").value,
-      budget_usd:+val("ff-budget")||0, wip:+val("ff-wip")||1, sprint_every_s:+val("ff-every")||1800,
-      max_idle_sprints:+val("ff-idle")||3, max_tickets:+val("ff-tickets")||5,
-      mcp_allow:[...f.querySelectorAll(".ff-mcp:checked")].map(c=>c.value)};
-    const ok=await postForm("/api/factory/enable", body, document.getElementById("ff-err"));
-    btn.disabled=false; btn.textContent=label;
-    if(ok){ if(btn.isConnected) closeFormModal(); loadFactory(); }
-  };
+function factorySetupHTML(){
+  const s=FACTORY.state, on=!!s.enabled, allow=s.mcp_allow||[];
+  const names=s.repo&&!FACTORY.repos.includes(s.repo)?[s.repo,...FACTORY.repos]:FACTORY.repos;
+  const opts=names.map(r=>`<option value="${esc(r)}"${r===s.repo?" selected":""}>${esc(r)}</option>`).join("");
+  const num=(id,label,v,min,tip)=>`<div><label for="${id}">${label}</label><input id="${id}" type="number" min="${min}" step="1" value="${esc(""+v)}">
+      <span class="sk-help">${tip}</span></div>`;
+  const mcps=FACTORY.mcps.map(m=>`<label class="mtoggle"><input type="checkbox" class="ff-mcp" value="${esc(m.name)}"${allow.includes(m.name)?" checked":""}> ${esc(m.display)}</label>`).join("");
+  const need=!FACTORY.temporal?"The factory needs Temporal. Start Otto with ./run.sh."
+    :!FACTORY.board?"Connect a GitHub board first: Events → Board queue."
+    :!names.length?"Register a repo first: Admin → Project repos.":"";
+  return `<form class="aform fv-form" id="fv-form">
+    ${need?`<p class="fv-warn">${esc(need)}</p>`:""}
+    <h3><i>1</i>What to build</h3>
+    <label for="ff-repo">Repo</label>
+    <select id="ff-repo" ${on?"disabled":""}>${opts||'<option value="">No repos registered</option>'}</select>
+    <span class="sk-help">${on?"Turn the factory off to change the repo.":"An empty repo starts a new project. One with code gets finished or extended."}</span>
+    <label for="ff-seed">What should it build?</label>
+    <textarea id="ff-seed" class="prosearea" placeholder="A browser roguelike where you play a lighthouse keeper…">${esc(s.seed||"")}</textarea>
+    <span class="sk-help">Becomes <code>GOALS.md</code> in the repo. If that file already exists it's kept, so edit it there to change direction.</span>
+    <h3><i>2</i>Spending limit</h3>
+    ${num("ff-budget","Total budget (USD)",s.budget_usd||"",1,"The factory stops when it has spent this much.")}
+    <h3><i>3</i>Tools it may use</h3>
+    <span class="sk-help">Nobody approves its actions, so leave mail, chat and home servers off.</span>
+    <div class="fv-mcps">${mcps||'<span class="sk-help">No MCP servers enabled.</span>'}</div>
+    <details><summary>Advanced</summary><div class="fv-adv">
+      ${num("ff-wip","Tickets at once",s.wip||1,1,"1 lets each ticket build on the last merge.")}
+      ${num("ff-tickets","New tickets per sprint",s.max_tickets||5,1,"The most one sprint may plan.")}
+      ${num("ff-every","Check for work every (minutes)",Math.round((s.sprint_every_s||1800)/60),5,"How often it looks for a sprint to start.")}
+      ${num("ff-idle","Give up after",s.max_idle_sprints||3,1,"Sprints in a row with nothing merged.")}
+    </div></details>
+    <div class="ferr" id="ff-err" role="alert"></div>
+    <div class="factions"><button type="submit" class="btn approve" id="ff-save"${on||need?" disabled":""}>${on?"Save changes":"Save setup"}</button>
+      <button type="button" class="btn decline" id="ff-reset" hidden>Discard changes</button></div>
+    ${on?"":'<span class="sk-help">Saving starts nothing. The factory waits on hold until you press Start.</span>'}
+  </form>`;
 }
+
+function bindFactorySetup(el){
+  const form=el.querySelector("form"), save=el.querySelector("#ff-save"), reset=el.querySelector("#ff-reset");
+  const blocked=save.disabled && !FACTORY.state.enabled;
+  form.addEventListener("input",()=>{ FACTORY_DIRTY=true; reset.hidden=false; if(!blocked) save.disabled=false; });
+  reset.addEventListener("click",resetFactorySetup);
+  form.addEventListener("submit",e=>{ e.preventDefault(); if(!save.disabled) saveFactory(form); });
+}
+
+function resetFactorySetup(){
+  FACTORY_DIRTY=false;
+  const el=document.getElementById("fv-setup"), open=el.querySelector("details").open;
+  el._painted=null;
+  paintFactory("fv-setup", factorySetupHTML(), bindFactorySetup);
+  el.querySelector("details").open=open;
+}
+
+async function saveFactory(form){
+  const s=FACTORY.state, err=document.getElementById("ff-err"), btn=document.getElementById("ff-save");
+  err.textContent="";
+  if(!val("ff-seed")){ err.textContent="Say what the factory should build."; return; }
+  if(!(+val("ff-budget")>0)){ err.textContent="Set a budget above $0."; return; }
+  // The API keeps seconds; an interval left alone goes back exactly as stored.
+  const mins=+val("ff-every")||30, was=s.sprint_every_s||1800;
+  const body={repo:val("ff-repo")||s.repo, seed:document.getElementById("ff-seed").value,
+    budget_usd:+val("ff-budget"), wip:+val("ff-wip")||1, sprint_every_s:mins===Math.round(was/60)?was:mins*60,
+    max_idle_sprints:+val("ff-idle")||3, max_tickets:+val("ff-tickets")||5,
+    mcp_allow:[...form.querySelectorAll(".ff-mcp:checked")].map(c=>c.value)};
+  const label=btn.textContent, locked=[...form.elements].filter(x=>!x.disabled);
+  FACTORY_BUSY=true; locked.forEach(x=>{ x.disabled=true; });
+  btn.innerHTML='<span class="spin"></span>Saving…';
+  const ok=await postForm("/api/factory/enable", body, err);
+  FACTORY_BUSY=false; locked.forEach(x=>{ x.disabled=false; });
+  btn.textContent=label;
+  if(!ok) return;
+  toast("Factory setup saved","ok");
+  await loadFactory();
+  resetFactorySetup();
+}
+
+document.getElementById("factorychip").addEventListener("click",()=>activateTab("factory"));
+poll(()=>document.getElementById("factoryview").hidden?POLL_SKIP:loadFactory(), 15000);

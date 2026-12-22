@@ -6,7 +6,7 @@ let MCP_ISSUES=0;      // broken enabled MCP servers, kept so the badge can be r
 let SECRETS=null;      // config.secret_status() — presence + source per secret, NEVER a value
 let AUDIT_FILTER={wid:"",cap:"",verified:""};
 function activateTab(v){
-  const views={chat:"chatview",memory:"memoryview",knowledge:"knowledgeview",audit:"auditview",board:"boardview",schedules:"schedulesview",events:"eventsview",admin:"adminview"};
+  const views={chat:"chatview",memory:"memoryview",knowledge:"knowledgeview",audit:"auditview",board:"boardview",factory:"factoryview",schedules:"schedulesview",events:"eventsview",admin:"adminview"};
   if(!views[v]) v="chat";
   document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active", x.dataset.view===v));
   for(const [view,id] of Object.entries(views)) document.getElementById(id).hidden = view!==v;
@@ -16,6 +16,7 @@ function activateTab(v){
   if(v==="knowledge") loadKnowledge();
   if(v==="audit") loadAudit();
   if(v==="board") loadBoard();
+  if(v==="factory") loadFactory();
   if(v==="schedules") loadJobs();
   if(v==="events") loadEvents();
   if(typeof mascotPlace==="function") mascotPlace();   // his spot depends on the tab

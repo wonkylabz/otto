@@ -1199,7 +1199,7 @@ function applyEstop(st){
   if(why) why.textContent=(st&&st.reason)?`— ${st.reason}`:"";
 }
 
-/* The FACTORY chip (factory.js owns the Admin side). Here, beside applyEstop, because board.js
+/* The FACTORY chip (factory.js owns its tab). Here, beside applyEstop, because board.js
    calls both on its very first health tick — at load, before any later script has run. */
 function applyFactory(st){
   const chip=document.getElementById("factorychip");
@@ -1207,9 +1207,9 @@ function applyFactory(st){
   const on=!!(st&&st.enabled);
   chip.hidden=!on;
   if(on) chip.title=st.held
-    ? `Factory mode is ON HOLD for ${st.slug||st.repo}: configured, starting nothing. Admin → Mode → Start.`
+    ? `Factory mode is ON HOLD for ${st.slug||st.repo}: set up, starting nothing. Click to open.`
     : `Factory mode is ON for ${st.slug||st.repo}: its tickets run, and its PRs merge, `
-      +`with no human approval. Admin → Mode to pause or stop it.`;
+      +`with no human approval. Click to open.`;
 }
 
 /* The held-pushes chip. Two different states: quiet hours are on NOW, or pushes are merely waiting

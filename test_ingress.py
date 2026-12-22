@@ -8310,7 +8310,8 @@ class UiAssetLayoutTests(unittest.TestCase):
     # -> 15_295 for the chat-list search box and Clear: sidebar controls, so the shell is where it lives.
     # -> 15_590 for the pipeline rail's collapse button and layout.css's tag (app.css is at its ratchet).
     # -> 15_610 for the QUIET header chip and sweep.js's tag (the attention sweep's own asset).
-    INDEX_MAX = 15_610
+    # -> 15_773 for the Factory tab: its button, its view, its stylesheet tag, and a chip that is a button.
+    INDEX_MAX = 15_773
     # app.css is the largest asset. The next two are chat.js (99_837) and admin.js (96_159);
     # both are a tab's worth of behaviour and neither has an obvious seam left, so the ceiling
     # is set by the CSS. Splitting app.css by feature was deliberately left out of the move:
@@ -10435,6 +10436,24 @@ class FactoryModeTests(unittest.TestCase):
         self.assertIn("/api/factory/start", server._POST_ROUTES)
         self.assertIn("/api/factory/hold", server._POST_ROUTES)
 
+    def test_the_factory_is_a_tab_and_no_longer_an_admin_section(self):
+        from test_support import ui_src
+        ui = ui_src()
+        self.assertIn('data-view="factory"', ui)
+        self.assertIn('id="factoryview"', ui)
+        self.assertIn('if(v==="factory") loadFactory()', ui)
+        self.assertNotIn("factory-section", ui)
+
+    def test_a_poll_never_repaints_a_setup_form_with_unsaved_edits(self):
+        from test_support import ui_src
+        self.assertIn('if(!FACTORY_DIRTY && !FACTORY_BUSY) paintFactory("fv-setup"', ui_src())
+
+    def test_turning_the_factory_off_asks_first(self):
+        from test_support import ui_src
+        ui = ui_src()
+        off = ui[ui.index('bind("mode-manual"'):]
+        self.assertLess(off.index("askConfirm("), off.index('"/api/factory/disable"'))
+
     def test_enable_without_a_sprint_schedule_is_refused_and_undone(self):
         import board
         import delivery
@@ -11215,15 +11234,15 @@ class FactoryModeTests(unittest.TestCase):
 
     def test_the_factory_form_says_its_save_is_in_flight(self):
         """The save takes seconds (it wires the board and the schedule); a merely greyed-out
-        button read as a hang. The label must come back on a refusal, and a form cancelled
-        mid-save must not close whatever modal is open by the time the save lands."""
+        button read as a hang. The label must come back on a refusal, and a refused save must
+        return before the reset that would discard what was typed."""
         src = ui_src()
-        form = src[src.index("function showFactoryForm"):]
+        form = src[src.index("async function saveFactory"):]
         form = form[:form.index("\n}\n")]
         spin, post = form.index('class="spin"></span>Saving'), form.index('postForm("/api/factory/enable"')
         self.assertLess(spin, post)
         self.assertLess(post, form.index("btn.textContent=label"))
-        self.assertIn("if(btn.isConnected) closeFormModal()", form)
+        self.assertLess(form.index("if(!ok) return"), form.index("resetFactorySetup()"))
         rule = src[src.index(".btn .spin {"):]
         self.assertIn("currentColor", rule[:rule.index("}")])
 

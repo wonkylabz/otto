@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="/css/insights.css">
 <link rel="stylesheet" href="/css/bench.css">
 <link rel="stylesheet" href="/css/layout.css">
+<link rel="stylesheet" href="/css/factory.css">
 <link rel="stylesheet" href="/css/mobile.css">
 <link rel="stylesheet" href="/css/motion.css">
 <script src="/js/theme-boot.js"></script>
@@ -61,6 +62,7 @@
     <button class="tab" data-view="schedules">Jobs</button>
     <button class="tab" data-view="events">Events</button>
     <button class="tab" data-view="board">Board<span id="tabbadge-board" class="tabbadge" hidden></span></button>
+    <button class="tab" data-view="factory">Factory</button>
     <button class="tab" data-view="memory">Memory</button>
     <button class="tab" data-view="knowledge">Knowledge</button>
     <button class="tab" data-view="audit">Audit</button>
@@ -68,7 +70,7 @@
     <button class="tabmore" id="tab-more" aria-expanded="false">More</button>
   </nav>
   <div class="status">
-    <span class="factorychip" id="factorychip" hidden>FACTORY</span>
+    <button class="factorychip" id="factorychip" hidden>FACTORY</button>
     <span class="quietchip" id="quietchip" hidden></span>
     <button class="obbtn" id="ob-start" title="Re-run onboarding: how you use Otto, a cost profile, what to connect, and a tour">Setup</button>
     <button class="estop updbtn" id="update" title="Check for a new version of Otto">Update</button>
@@ -189,6 +191,7 @@
   <div class="adminview" id="knowledgeview" hidden></div>
   <div class="adminview" id="auditview" hidden></div>
   <div class="adminview" id="boardview" hidden></div>
+  <div class="adminview" id="factoryview" hidden></div>
   <div class="adminview" id="schedulesview" hidden></div>
   <div class="adminview" id="eventsview" hidden></div>
   <div class="adminview" id="adminview" hidden></div>

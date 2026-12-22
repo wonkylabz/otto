@@ -76,7 +76,7 @@ class IngressRoutes:
 
     def _post_factory_disable(self, body):
         """POST /api/factory/disable — back to Manual; restores the board config it changed."""
-        state = factory.disable("manual", "switched to Manual in Admin")
+        state = factory.disable("manual", "from the Factory tab")
         state.pop("prev_board", None)
         self._send(200, json.dumps({"ok": True, "state": state}))
 
