@@ -4042,7 +4042,7 @@ class RuleEnforcementTests(unittest.TestCase):
         "ingress.md:First sight of a channel isn't its first message",
         "ingress.md:Per-step caps resolve up front or the plan never starts",
         "ingress.md:The store keeps a cap NAME, never its risk",
-        # --- memory-privacy.md (17) ---
+        # --- memory-privacy.md (16) ---
         "memory-privacy.md:A READ run has no cwd anchor and can pick the wrong sibling clone",
         "memory-privacy.md:A cap that prescribes its own output format outranks _TLDR_SHAPE",
         "memory-privacy.md:A conversational run can choose to say nothing",
@@ -4055,7 +4055,6 @@ class RuleEnforcementTests(unittest.TestCase):
         "memory-privacy.md:Extraction rejects narration",
         "memory-privacy.md:Facts are dated and explicitly not authoritative",
         "memory-privacy.md:GC is two staged passes",
-        "memory-privacy.md:Memory GC",
         "memory-privacy.md:Stale secondary sources are the standing failure mode for question-sha",
         "memory-privacy.md:The assistant cap's prompt and the memory-context header must agree",
         "memory-privacy.md:Who reads the result picks the contract",

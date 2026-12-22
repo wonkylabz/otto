@@ -12,6 +12,7 @@ import chats
 import datahealth
 import engine
 import knowledge
+import memory_gc
 import temporal_client as tc
 import workstreams
 
@@ -135,13 +136,9 @@ class MemoryRoutes:
         self._send(200, json.dumps(
             engine.suggest_behavior_rule(body.get("message", ""), body.get("cap"))))
 
-    def _post_memory_gc_run(self, body):
-        """POST /api/memory/gc/run"""
-        self._send(200, json.dumps(engine.gc_start()))
-
     def _post_memory_gc_evict(self, body):
         """POST /api/memory/gc/evict"""
-        n = engine.gc_evict(body.get("candidates") or [])
+        n = memory_gc.resolve(body.get("candidates") or [], body.get("keep") or [])
         self._send(200, json.dumps({"ok": True, "evicted": n}))
 
     def _post_knowledge_add(self, body):

@@ -48,6 +48,7 @@ import datahealth
 import insights
 import knowledge
 import mcp_client
+import memory_gc
 import onboarding
 import policy
 import pr_review
@@ -1664,10 +1665,7 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
             rules = engine.behaviors()
             self._send(200, json.dumps({"behaviors": rules, "count": len(rules)}))
         elif self.path == "/api/memory/gc/status":
-            # Polled by the Memory tab to reattach to a scan already running server-side — e.g.
-            # after a page refresh, since gc/run no longer blocks the request for the scan's
-            # whole duration.
-            self._send(200, json.dumps(engine.gc_status()))
+            self._send(200, json.dumps(memory_gc.status()))
         elif self.path == "/api/knowledge":
             # Imported reference docs (issue #67) — RAG-retrieved + injected on fresh runs.
             docs = knowledge.documents()
@@ -2295,7 +2293,6 @@ _POST_ROUTES = {
     "/api/memory/clear": Handler._post_memory_clear,
     "/api/memory/delete": Handler._post_memory_delete,
     "/api/memory/gc/evict": Handler._post_memory_gc_evict,
-    "/api/memory/gc/run": Handler._post_memory_gc_run,
     "/api/models": Handler._post_models,
     "/api/models/capexec": Handler._post_models_capexec,
     "/api/models/caplocal": Handler._post_models_caplocal,
@@ -2397,6 +2394,7 @@ def main():
     # out-of-"otto-*"-namespace reasoning as the board poll id.
     print(f"Reaper: {board.reconcile_reaper_schedule()}", flush=True)
     print(f"Push digest: {digest.reconcile_schedule()}", flush=True)
+    print(f"Memory GC: {memory_gc.reconcile_schedule()}", flush=True)
     print(f"Attention sweep: {sweep.reconcile_schedule()}", flush=True)
     # Slack auto-answer poll schedule — same out-of-"otto-*"-namespace reasoning.
     print(f"Slack listener: {slack.reconcile_schedule()}", flush=True)

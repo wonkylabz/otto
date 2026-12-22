@@ -74,6 +74,7 @@ _DATA_STORES = (
     ("config", "DB_PATH", "otto.db"),
     ("conventions", "_STORE", "conventions.json"),
     ("delivery", "_STATE", "notify-state.json"),
+    ("memory_gc", "STATE", "memory-gc.json"),
     ("digest", "QUEUE", "digest-queue.json"),
     ("sweep", "_CFG", "sweep.json"),
     ("sweep", "_STATE", "sweep-state.json"),

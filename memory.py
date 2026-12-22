@@ -10,9 +10,10 @@ engine._DB cover these stores too.
 import collections
 import concurrent.futures
 import datetime
+import hashlib
 import json
+import os
 import re
-import threading
 import time
 import uuid
 
@@ -638,12 +639,11 @@ def suggest_behavior_rule(message, cap_name=None):
 # --- memory garbage collection: evict facts/solutions/rules that are no longer true ----------
 # All three stores only ever grow (facts unboundedly; solutions/rules are bounded by count, not
 # by whether they're still correct) and nothing marks an entry stale when the world it described
-# changes. This is an on-demand maintenance pass, triggered ONLY by an explicit Admin button —
-# never scheduled, never run inside a normal task. `gc_preview` only PROPOSES candidates; nothing
-# is deleted until a human reviews the list and calls `gc_evict` with what they picked (same
-# approval-gate philosophy as everything else destructive in Otto).
+# changes. `gc_preview` only PROPOSES candidates; `memory_gc.py` runs it on a schedule and decides
+# whether they are evicted or parked for a human (Admin → Runtime settings).
 
-def _gc_items():
+
+def gc_items():
     """Every evictable memory item, normalized to one shape: {store, id, namespace, text,
     context, at}. `id`+`namespace` are exactly the handle `delete_fact` needs to remove ONE fact
     out of the (possibly multi-fact) event row it lives in; solutions/rules are one-row-per-item
@@ -664,6 +664,9 @@ def _gc_items():
     return items
 
 
+_GC_LINE = re.compile(r"\s*(\d+)\s*[:.)]\s*(KEEP|STALE|VERIFY)\b\s*[-:]?\s*(.*)", re.I)
+
+
 def _parse_gc_classification(text, n):
     """Parse the batch classifier's reply into a list of n {verdict, reason} dicts, one per item
     (KEEP/STALE/VERIFY). Pure (unit-testable). Expects one line per item: '<index>: <VERDICT> -
@@ -672,7 +675,7 @@ def _parse_gc_classification(text, n):
     partial reply defaults to keeping everything rather than evicting on a parse failure."""
     out = [{"verdict": "KEEP", "reason": ""} for _ in range(n)]
     for line in (text or "").splitlines():
-        m = re.match(r"\s*(\d+)\s*[:.)]\s*(KEEP|STALE|VERIFY)\b\s*[-:]?\s*(.*)", line, re.I)
+        m = _GC_LINE.match(line)
         if not m:
             continue
         idx = int(m.group(1)) - 1
@@ -711,6 +714,10 @@ def _gc_classify_batch(batch):
         f"\n\nItems:\n{_eng()._fenced(listing)}",
     )
     out = _parse_gc_classification(text, len(batch))
+    answered = {int(m.group(1)) for m in map(_GC_LINE.match, (text or "").splitlines()) if m}
+    for i, o in enumerate(out, 1):
+        if i not in answered:
+            o["failed"] = True      # kept, but counted as unclassified rather than as clean
     counts = collections.Counter(o["verdict"] for o in out)
     gateway.decided("memory_gc", " ".join(f"{k}:{counts[k]}" for k in ("KEEP", "STALE", "VERIFY")))
     return out
@@ -740,21 +747,33 @@ def _gc_project_paths():
 
 
 def _gc_verify_live(item):
-    """Real tool-verification for one VERIFY-flagged item: a bounded `claude -p` turn with
-    read-only tools, checking the claim against the actual system instead of reasoning from its
-    wording — on the `memory_gc` tier (`gateway.memory_gc_model_id`), not an invisible default. Returns (still_true, reason) — still_true is None on a timeout/run error/inconclusive
-    answer, never treated as false (a maintenance pass that can't reach ground truth must leave
-    the item alone, not guess)."""
-    cwd = _gc_project_paths().get(item.get("namespace")) if item.get("namespace") else None
+    """Check one VERIFY-flagged item against the actual system: a bounded `claude -p` turn on the
+    `memory_gc` tier. Returns (still_true, reason); None means "could not tell", and keeps the item.
+
+    Runs unattended on text distilled from tickets and Slack, hence plan mode: `READ_TOOLS` carries
+    an unscoped Bash that can write. An item whose project is no longer registered is kept, and a
+    global one runs from home: from the inherited cwd, "this repo" would be judged against Otto's."""
+    ns = item.get("namespace")
+    cwd = _gc_project_paths().get(ns) if ns else os.path.expanduser("~")
+    if not cwd:
+        return None, f"project '{ns}' is not registered, nothing to check it against"
+    about = (f"project: {ns or 'none, not tied to one repo'}\nlearned: {item.get('at') or 'unknown'}\n"
+             f"learned from: {(item.get('context') or 'unknown')[:200]}\n\nClaim:\n{item.get('text', '')}")
     prompt = (
-        "Check whether the claim below about the CURRENT state of this system/repo is still true "
+        "Check whether the claim below about the CURRENT state of a system/repo is still true "
         "RIGHT NOW. Use your tools (read the repo, check config/files, run read-only commands) to "
         "verify — do not just reason from the wording. Reply on the first line with exactly one "
-        "word, TRUE or FALSE (TRUE = still accurate today, FALSE = no longer accurate), then a "
-        "one-line reason.\n" + _eng()._DATA_FENCE_PREAMBLE +
-        f"\n\nClaim:\n{_eng()._fenced(item.get('text', ''))}")
-    out = _eng()._claude(prompt, allowed_tools=config.READ_TOOLS, model=gateway.memory_gc_model_id(),
-                         cwd=cwd, timeout=300, setting_sources=_eng()._setting_sources(cwd))
+        "word, then a one-line reason:\n"
+        "TRUE - still accurate today.\n"
+        "FALSE - you found direct evidence that contradicts it.\n"
+        "UNKNOWN - you could not reach the system it is about, are not sure which system it means, "
+        "or found nothing either way. Not finding something is UNKNOWN, not FALSE.\n"
+        "Do not write a plan; the reply is the verdict.\n" + _eng()._DATA_FENCE_PREAMBLE +
+        f"\n\n{_eng()._fenced(about)}")
+    out = _eng()._claude(prompt, allowed_tools=config.PLAN_TOOLS, permission_mode="plan",
+                         disallowed_tools=config.PLAN_DISALLOWED_TOOLS,
+                         model=gateway.memory_gc_model_id(), cwd=cwd, timeout=300,
+                         setting_sources=None if ns else "user")
     if out.get("is_error"):
         return None, "verification run failed"
     return _parse_gc_verify(out.get("result", "") or "")
@@ -773,7 +792,7 @@ def _gc_classify_batch_safe(batch):
         return _gc_classify_batch(batch)
     except Exception as e:
         trace("MEMORY", f"gc classify batch of {len(batch)} failed ({e}) — keeping all of them")
-        return [{"verdict": "KEEP", "reason": ""} for _ in batch]
+        return [{"verdict": "KEEP", "reason": "", "failed": True} for _ in batch]
 
 
 def _gc_verify_live_safe(item):
@@ -785,19 +804,28 @@ def _gc_verify_live_safe(item):
         return None, f"verification failed: {e}"
 
 
-def gc_preview():
+def gc_key(item):
+    return hashlib.sha256(f"{item['store']}|{item['id']}|{item['text']}".encode()).hexdigest()[:16]
+
+
+def gc_preview(checked=None):
     """Scan every stored fact/solution/behaviour rule and propose eviction candidates:
     [{store, id, namespace, text, context, at, reason}]. Read-only — this never deletes anything
-    itself, `gc_evict` does that and only on explicit confirmation. Two stages: a cheap batched
+    itself, `gc_evict` does that. Two stages: a cheap batched
     classifier first (KEEP/STALE/VERIFY across everything scanned, batches run CONCURRENTLY —
     each is a real `claude -p` turn, and a store with a couple hundred items is otherwise many
     minutes of them chained one after another), then a BOUNDED number of real tool-verification
     runs for whatever needed VERIFY (also concurrent, same reasoning), capped by
     `memory_gc_max_verify` — a maintenance pass, not an open-ended sweep; anything past the cap is
-    left for the next run, reported via `verify_skipped`, never silently dropped."""
-    items = _gc_items()
+    left for the next run, reported via `verify_skipped`, never silently dropped.
+
+    `checked` ({item key: when it was last live-checked}) comes back updated: least recently
+    checked goes first, or every run would spend its cap on the same items and never reach the
+    rest. `unclassified` counts items whose classifier call failed, so "nothing flagged" can be
+    told apart from "nothing looked"."""
+    items = gc_items()
     if not items:
-        return {"candidates": [], "scanned": 0, "verify_skipped": 0}
+        return {"candidates": [], "scanned": 0, "verify_skipped": 0, "unclassified": 0, "checked": {}}
     batch_size = max(1, config.setting("memory_gc_batch_size"))
     batches = [items[i:i + batch_size] for i in range(0, len(items), batch_size)]
     if len(batches) == 1:
@@ -815,7 +843,11 @@ def gc_preview():
             to_verify.append(item)
     max_verify = max(0, config.setting("memory_gc_max_verify"))
     verify_skipped = max(0, len(to_verify) - max_verify)
+    live = {gc_key(i) for i in items}
+    checked = {k: t for k, t in (checked or {}).items() if k in live}
+    to_verify.sort(key=lambda i: checked.get(gc_key(i), 0))
     to_run = to_verify[:max_verify]
+    checked.update({gc_key(i): time.time() for i in to_run})
     if to_run:
         if len(to_run) == 1:
             verify_results = [_gc_verify_live_safe(to_run[0])]
@@ -827,71 +859,33 @@ def gc_preview():
                 candidates.append({**item, "reason": reason or "no longer true (verified live)"})
     trace("MEMORY", f"gc scanned {len(items)} item(s), {len(candidates)} eviction candidate(s)"
           + (f", {verify_skipped} VERIFY item(s) skipped this round" if verify_skipped else ""))
-    return {"candidates": candidates, "scanned": len(items), "verify_skipped": verify_skipped}
-
-
-_gc_state_lock = threading.Lock()
-_gc_state = {"running": False, "started_at": None, "result": None}
-
-
-def gc_status():
-    """Whether a GC scan is currently in flight, server-side — the browser's own GC_RUNNING flag
-    used to be the only record of this, so refreshing the page mid-scan (a real multi-minute
-    `claude -p` pass) silently dropped back to the idle button while the scan kept running
-    unwatched. This is what a reload polls to reattach instead."""
-    with _gc_state_lock:
-        return dict(_gc_state)
-
-
-def gc_start():
-    """Kick off `gc_preview` in a background thread and return immediately — `gc_preview` blocking
-    the whole HTTP request for its real duration is what left no server-side trace for a refresh
-    to find. Refuses to start a second scan while one is already running instead of racing two."""
-    with _gc_state_lock:
-        if _gc_state["running"]:
-            return {"started": False}
-        _gc_state["running"] = True
-        _gc_state["started_at"] = time.time()
-        _gc_state["result"] = None
-
-    def _run():
-        try:
-            result = gc_preview()
-        except Exception as e:  # noqa: BLE001 — surfaced to the UI, not a crashed background thread
-            result = {"error": str(e), "candidates": [], "scanned": 0, "verify_skipped": 0}
-        with _gc_state_lock:
-            _gc_state["running"] = False
-            _gc_state["result"] = result
-
-    threading.Thread(target=_run, daemon=True, name="gc-scan").start()
-    return {"started": True}
+    return {"candidates": candidates, "scanned": len(items), "verify_skipped": verify_skipped,
+            "unclassified": sum(1 for v in verdicts if v.get("failed")), "checked": checked}
 
 
 def gc_evict(candidates):
-    """Delete confirmed GC candidates — a human reviewed `gc_preview`'s list and picked which to
-    remove — and audit the action as one row. Facts go through `delete_fact(..., every=True)`:
+    """Delete GC candidates and audit the action as one row. Only an item still stored with the
+    text the scan judged is deleted: a rule edited while the scan ran is not what it flagged. Facts go through `delete_fact(..., every=True)`:
     `gc_preview` scans every namespace, not just the global store, so the default-scoped delete
     the Memory tab's per-fact button uses would silently no-op on a project-namespaced fact.
     Returns how many were actually removed."""
-    removed = []
-    for c in candidates or []:
-        store = c.get("store")
-        if store == "fact":
-            if delete_fact(c.get("id"), c.get("text", ""), every=True):
-                removed.append(c)
-        elif store == "solution":
-            delete_solution(c.get("id"))
-            removed.append(c)
-        elif store == "behavior":
-            delete_behavior(c.get("id"))
-            removed.append(c)
-    if removed:
-        at = datetime.datetime.now().isoformat(timespec="seconds")
-        wid = _eng()._next_wid()
-        entry = {"at": at, "workflow": wid, "capability": "gc:memory", "risk": "write",
-                  "outcome": "ran", "cost_usd": 0, "evicted": len(removed)}
-        _append_audit(entry)
-        _append_content(wid, at, request="memory garbage collection",
-                         result=f"Evicted {len(removed)} item(s).", detail=removed)
-        trace("MEMORY", f"gc evicted {len(removed)} item(s)")
+    stored = {gc_key(i) for i in gc_items()} if candidates else ()
+    removed = [c for c in candidates or [] if gc_key(c) in stored]
+    if not removed:
+        return 0
+    # Audited BEFORE deleting: the trail holds the only copy of the text once this returns.
+    at = datetime.datetime.now().isoformat(timespec="seconds")
+    wid = _eng()._next_wid()
+    _append_audit({"at": at, "workflow": wid, "capability": "gc:memory", "risk": "write",
+                   "outcome": "ran", "cost_usd": 0, "evicted": len(removed)})
+    _append_content(wid, at, request="memory garbage collection",
+                    result=f"Evicted {len(removed)} item(s).", detail=removed)
+    for c in removed:
+        if c["store"] == "fact":
+            delete_fact(c["id"], c["text"], every=True)
+        elif c["store"] == "solution":
+            delete_solution(c["id"])
+        else:
+            delete_behavior(c["id"])
+    trace("MEMORY", f"gc evicted {len(removed)} item(s)")
     return len(removed)

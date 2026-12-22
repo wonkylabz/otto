@@ -6,7 +6,7 @@
 let _jobs=[], JOB_CAPS=[];
 let _triggering={};   // job id -> true while a manual run is in flight (for the spinner)
 /* The id being dragged, and the guard that stops `pollTrigger`'s silent refresh re-rendering
-   the list out from under a drag in progress — same reason GC_RUNNING/CONV_BUSY live outside
+   the list out from under a drag in progress — same reason CONV_BUSY lives outside
    their renders (see the UI conventions). */
 let _dragJob=null, _dropped=false;
 

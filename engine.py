@@ -71,7 +71,7 @@ from memory import (_SOLUTIONS_MAX, _BEHAVIORS_MAX, _extract_facts, _extract_sol
                     clear_solutions, applicable_behaviors, behaviors, add_behavior,  # noqa: F401
                     update_behavior, delete_behavior, suggest_behavior_rule,  # noqa: F401
                     _parse_rule_suggestion, _parse_gc_classification, _parse_gc_verify,  # noqa: F401
-                    gc_preview, gc_status, gc_start, gc_evict)  # noqa: F401
+                    gc_preview, gc_evict)  # noqa: F401
 
 # Every engine-owned store lives in ONE WAL-mode SQLite db (issue #103), not JSON — these are the
 # hot append paths, and a whole-file read-modify-write (storage.mutate_json) doesn't scale for

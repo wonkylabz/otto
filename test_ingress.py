@@ -5341,8 +5341,8 @@ class MemoryGcHeaderTests(unittest.TestCase):
     """The garbage collector is a header control, and its review happens in the shared modal.
 
     It used to be a fourth collapsible section whose badge read 0 until a scan ran, so it looked
-    like a fourth (empty) store. Now: a bin beside the store counts starts the scan, and the count
-    it leaves is the only door to the candidates."""
+    like a fourth (empty) store. The scan is a system job (memory_gc.py), so the header only says
+    what the last one did; in review mode its count is the only door to the candidates."""
 
     def test_the_gc_is_a_header_control_not_a_section(self):
         src = ui_src()
@@ -5350,12 +5350,10 @@ class MemoryGcHeaderTests(unittest.TestCase):
         head = src[src.index("<h1>Persistent memory</h1>"):]
         self.assertLess(head.index('id="gc-ctl"'), head.index('class="pside memstat"'))
 
-    def test_the_bin_is_a_full_size_target(self):
+    def test_nothing_in_the_page_starts_a_scan(self):
         src = ui_src()
-        box = re.search(r"\.gcbin \{([^}]*)\}", src).group(1)
-        icon = re.search(r"\.gcbin svg \{([^}]*)\}", src).group(1)
-        self.assertGreaterEqual(int(re.search(r"width: (\d+)px", box).group(1)), 36)
-        self.assertGreaterEqual(int(re.search(r"width: (\d+)px", icon).group(1)), 22)
+        for gone in ("gc-run", "gcbin", "/api/memory/gc/run"):
+            self.assertNotIn(gone, src)
 
     def test_memory_uses_the_shared_section_and_card(self):
         """A bespoke header or row here is how the tab drifted from every other one."""
@@ -5389,17 +5387,16 @@ class MemoryGcHeaderTests(unittest.TestCase):
 
     def test_the_count_opens_the_shared_modal_and_only_it_evicts(self):
         src = ui_src()
-        body = src[src.index("function showGcModal("):src.index("function gcTick(")]
+        body = src[src.index("function showGcModal("):src.index("function gcSetAll(")]
         self.assertIn("openFormModal(", body)
         self.assertIn('id="gc-evict"', body)
         self.assertEqual(src.count('id="gc-evict"'), 1)
         self.assertIn('cnt.addEventListener("click",showGcModal)', src)
 
-    def test_a_failed_scan_leaves_no_count(self):
-        """The count's empty state says "memory looks clean" — a scan that errored never looked."""
+    def test_a_failed_scan_never_reads_as_clean(self):
         src = ui_src()
-        tick = src[src.index("async function gcTick("):src.index("function gcSetAll(")]
-        self.assertIn("ran:!r.error", tick)
+        ctl = src[src.index("function gcCtl("):src.index("function showGcModal(")]
+        self.assertLess(ctl.index("if(l.error)"), ctl.index("nothing stale"))
 
     def test_a_refused_eviction_is_reported_inside_the_modal(self):
         """The overlay sits above the toasts, so a toasted refusal is painted behind the modal."""
@@ -6515,7 +6512,7 @@ class EstopUiTests(unittest.TestCase):
     def test_the_busy_flag_lives_outside_the_render(self):
         """`ESTOP_BUSY` must be module-scope, not a local inside the handler: the click is a
         network round trip, and a poller landing mid-flight would repaint the old label and make
-        the press look like it did nothing (the GC_RUNNING / CONV_BUSY rule)."""
+        the press look like it did nothing (the CONV_BUSY rule)."""
         html = self._html()
         self.assertRegex(html, r"\nlet ESTOP_BUSY\b")
         toggle = re.search(r"async function toggleEstop\(\)\{.*?\n\}", html, re.S).group(0)

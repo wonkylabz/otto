@@ -381,7 +381,7 @@ MAX_REVIEW_ROUNDS = int(os.environ.get("OTTO_MAX_REVIEW_ROUNDS", "3"))
 # (github-pr-review was a user ~/.claude skill — unresolvable on any other machine).
 REVIEW_CAP = os.environ.get("OTTO_REVIEW_CAP", "code-reviewer")
 
-# Memory garbage collection (on-demand, Admin -> Memory tab "Run GC" button only, never scheduled):
+# Memory garbage collection (memory_gc.py), a system job run every MEMORY_GC_EVERY_H (0 = off):
 # a cheap classifier pass batches stored facts/solutions/rules and flags each KEEP/STALE/VERIFY;
 # MEMORY_GC_BATCH_SIZE bounds how many items go in one classifier call. Items flagged VERIFY assert
 # a CURRENT-STATE claim the classifier can't judge from text alone, so each gets a real `claude -p`
@@ -390,6 +390,11 @@ REVIEW_CAP = os.environ.get("OTTO_REVIEW_CAP", "code-reviewer")
 # skipped this round, reported as `verify_skipped`, and picked up on the next run).
 MEMORY_GC_BATCH_SIZE = int(os.environ.get("OTTO_MEMORY_GC_BATCH_SIZE", "25"))
 MEMORY_GC_MAX_VERIFY = int(os.environ.get("OTTO_MEMORY_GC_MAX_VERIFY", "15"))
+MEMORY_GC_EVERY_H = float(os.environ.get("OTTO_MEMORY_GC_EVERY_H", "12"))
+# evict: delete what the scan flags. review: park it on the Memory tab for a human to confirm.
+MEMORY_GC_MODE = os.environ.get("OTTO_MEMORY_GC_MODE", "evict")
+# How often the schedule checks whether a clean-up is due. 0 removes the schedule.
+MEMORY_GC_TICK_S = int(os.environ.get("OTTO_MEMORY_GC_TICK_S", "3600"))
 
 # Plan-preview revision rounds at the approval gate (OttoWorkflow.revise_plan signal): instead of
 # only approve/decline, the human can send free-text feedback ("only touch dev, not prod") that
@@ -591,6 +596,8 @@ _SETTING_SPECS = {
     "gate_timeout_h":     ("OTTO_GATE_TIMEOUT_H", "float", "GATE_TIMEOUT_H"),
     "plan_comment":       ("OTTO_PLAN_COMMENT", "bool", "PLAN_COMMENT"),
     "board_retention_h":  ("OTTO_BOARD_RETENTION_H", "float", "BOARD_RETENTION_H"),
+    "memory_gc_every_h":  ("OTTO_MEMORY_GC_EVERY_H", "float", "MEMORY_GC_EVERY_H"),
+    "memory_gc_mode":     ("OTTO_MEMORY_GC_MODE", "choice:evict,review", "MEMORY_GC_MODE"),
     "memory_gc_batch_size": ("OTTO_MEMORY_GC_BATCH_SIZE", "int", "MEMORY_GC_BATCH_SIZE"),
     "memory_gc_max_verify": ("OTTO_MEMORY_GC_MAX_VERIFY", "int", "MEMORY_GC_MAX_VERIFY"),
     "judge_confirmations": ("OTTO_JUDGE_CONFIRMATIONS", "int", "JUDGE_CONFIRMATIONS"),

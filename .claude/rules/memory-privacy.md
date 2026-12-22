@@ -2,6 +2,7 @@
 paths:
   - "privacy.py"
   - "memory.py"
+  - "memory_gc.py"
   - "knowledge.py"
   - "contracts.py"
   - "delivery.py"
@@ -56,9 +57,9 @@ memory (facts), solutions (verified-pass approaches, cap 200), behaviors (adviso
 - **A fact from a verify-failed run is still stored, but labelled `unverified`** and rendered as a lead — a failed run can still learn something true.
 - `/api/memory`+`clear`+`delete` are global-only by design; `every=True` reaches per-project.
 - **A single fact can be forgotten** (`engine.delete_fact`) — matched on `id`+normalized text, since a row holds 0-3 facts and `clear_memory` alone made one wrong fact cost every right one. Emptying a row deletes it.
-- **Memory GC** (`engine.gc_preview`/`gc_evict`, Admin → Memory) — on-demand only, never scheduled. `gc_preview` only proposes; nothing is deleted until a human confirms via `gc_evict`, which evicts facts through `delete_fact(..., every=True)`.
-- **Both GC calls ride the `memory_gc` tier** — GC is the one pass that DELETES memory; its classifier rode `verify`, its live check was hardcoded, so neither showed in the Admin matrix. The live half needs `claude -p`, so a local pick degrades like `preview` (`MemoryGcTests`).
-- **GC is two staged passes**: one classifier call per `memory_gc_batch_size` items (KEEP/STALE/VERIFY), then ≤`memory_gc_max_verify` tool-verification turns on VERIFY items — excess is left for next run, not dropped. Both run on a bounded pool; unparseable or raising ⇒ KEEP.
+- **Memory GC** (`memory_gc.py`) — a hidden system schedule, never a runbook: hourly tick, runs when `memory_gc_every_h` is due. `gc_preview` only proposes; `memory_gc_mode` evicts (default) or parks for review. `gc_evict` skips an item edited since the scan (`MemoryGcJobTests`).
+- **Both GC calls ride the `memory_gc` tier** — the one pass that DELETES memory must show in the Admin matrix. The live half needs `claude -p`, so a local pick degrades like `preview` (`MemoryGcTests`).
+- **GC is two staged passes**: one classifier call per `memory_gc_batch_size` items (KEEP/STALE/VERIFY), then ≤`memory_gc_max_verify` tool-verification turns, least recently checked first so the excess gets its turn. UNKNOWN, unparseable or raising ⇒ KEEP.
 
 ## Final-report shaping
 
