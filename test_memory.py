@@ -1940,6 +1940,7 @@ class DigestWiringTests(unittest.TestCase):
             ({**base, "quiet": True, "held": 0}, "Quiet until 07:00"),
             ({**base, "digest_hour": 6, "quiet": False, "held": 1}, "1 notification held until 07:00"),
             ({**off, "quiet": False, "held": 2}, "2 notifications sending soon"),
+            ({**base, "digest_hour": 18, "quiet": True, "held": 2}, "Quiet until 07:00 · 2 held"),
         ]
         js = fn + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}.map(c=>{{const l=quietLabel(c);return [l.text,l.title]}})))"
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
@@ -1947,6 +1948,9 @@ class DigestWiringTests(unittest.TestCase):
         got = json.loads(out.stdout)
         self.assertEqual([text for text, _ in got], [want for _, want in cases])
         self.assertIn("14 notifications (", got[0][1])
+        # A failed run held overnight goes out at 07:00, not with the 18:00 digest.
+        self.assertIn("digest at 18:00. A run that ended needing you is sent at 07:00.", got[5][1])
+        self.assertNotIn("anything needing you still ring", src)
         self.assertNotIn("update", json.dumps(got))   # it sits beside the Update button
 
 

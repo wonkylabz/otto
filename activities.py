@@ -1039,15 +1039,13 @@ def finalize_terminal(payload: dict) -> dict:
     QA fail/inconclusive, or a budget stop). Writes a durable terminal audit row and, for a
     board-sourced run, moves the stuck card OUT of In Progress to the Blocked column and stamps a
     `needs-human` label (the label survives a board with no Blocked column). Never raises."""
-    import delivery
     import integrations
     wid = payload.get("wid")
     engine.record_terminal(wid, payload.get("request", ""), payload.get("cap"),
                            payload.get("reason", "failed"), detail=payload.get("detail", ""),
                            repo=payload.get("repo"), times=payload.get("times"))
-    import privacy
     if not _factory_answers(wid, payload.get("reason")):
-        _push_terminal(payload, wid, delivery, privacy)
+        _push_terminal(payload)
     reply_to = payload.get("reply_to") or {}
     owner = integrations.for_kind(reply_to.get("kind"))
     hook = (owner.on_needs_human(reply_to) if owner is not None and owner.on_needs_human else None) or {}
@@ -1065,7 +1063,9 @@ def _factory_answers(wid, reason):
         return False
 
 
-def _push_terminal(payload, wid, delivery, privacy):
+def _push_terminal(payload):
+    import delivery
+    import privacy
     # The terminal `detail` is free text of unknown provenance — a caught exception string, a
     # delivery status carrying the Slack channel id, a strict-stop message. The REASON is already
     # in the title, so the detail goes in the content-gated half with the request rather than in
@@ -1082,7 +1082,7 @@ def _push_terminal(payload, wid, delivery, privacy):
                     # it at the same urgency as a live gate is what makes the gate stop meaning
                     # anything (128 of these in 30 days).
                     priority="high", kind="terminal",
-                    wid=wid)
+                    wid=payload.get("wid"))
 
 
 @activity.defn
