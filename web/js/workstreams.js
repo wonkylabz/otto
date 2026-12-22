@@ -147,10 +147,10 @@ async function assignWorkstream(chatId, current, then){
   const row=w=>`<label class="moderow"><input type="radio" name="ws-pick" value="${esc(w.id)}"${w.id===current?" checked":""}>
     <span class="wsname">${esc(w.title)}</span><span class="wsn">${w.chats} chat${w.chats===1?"":"s"}</span></label>`;
   body.innerHTML=`<div class="aform">
-    ${list.length?`<label>Add to</label><div class="modepick wspick">${list.map(row).join("")}
-      <label class="moderow"><input type="radio" name="ws-pick" value=""${current?"":" checked"}> <span class="wsname">A new workstream</span></label></div>`:""}
-    <label for="ws-new">${list.length?"New workstream name":"Name"}</label>
-    <input type="text" id="ws-new" placeholder="e.g. #480 — retry on Slack">
+    ${list.length?`<label>Add to</label><div class="modepick wspick">${list.map(row).join("")}</div>
+    <div class="modepick wspick wsnew"><label class="moderow"><input type="radio" name="ws-pick" value=""${current?"":" checked"}> <span class="wsname">New workstream</span></label></div>`
+      :`<label for="ws-new">Name</label>`}
+    <input type="text" id="ws-new" aria-label="New workstream name" placeholder="Name, e.g. #480 — retry on Slack">
     <div class="ferr" id="ws-err"></div>
     <div class="factions"><button class="btn approve" id="ws-save">Save</button>
       ${current?`<button class="btn decline" id="ws-out" title="take this chat out of its workstream">Take out</button>`:""}
@@ -158,9 +158,10 @@ async function assignWorkstream(chatId, current, then){
   </div>`;
   const name=body.querySelector("#ws-new"), err=body.querySelector("#ws-err");
   const picked=()=>{ const r=body.querySelector('input[name="ws-pick"]:checked'); return r?r.value:""; };
-  const sync=()=>{ name.disabled=!!picked(); };
+  const sync=()=>{ name.disabled=name.hidden=!!picked(); };
   body.querySelectorAll('input[name="ws-pick"]').forEach(r=>r.addEventListener("change",()=>{ sync(); if(!r.value) name.focus(); }));
   sync(); if(!name.disabled) name.focus();
+  const on=body.querySelector('.wspick input:checked'); if(on) on.scrollIntoView({block:"nearest"});
   const send=async payload=>{
     if(await postForm("/api/workstreams/assign", Object.assign({chat_id:chatId},payload), err)){ closeFormModal(); if(then) then(); }
   };

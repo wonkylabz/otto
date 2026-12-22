@@ -60,8 +60,13 @@
 .wsitem{padding:8px 0 12px 14px}
 .wshead{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .wsprs,.wsacts{display:flex;gap:12px;margin-top:4px;font-size: calc(12.5px*var(--fs))}
-.wspick{max-height:220px;overflow-y:auto}
-.wspick .moderow{padding:4px 0}
+.aform .modepick.wspick{gap:0;max-height:264px;overflow-y:auto;border:1px solid var(--line);border-radius:var(--r-md);scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.aform .modepick.wspick.wsnew{flex:none}
+.aform .modepick.wspick label.moderow{flex:none;gap:10px;padding:9px 12px;cursor:pointer}
+.wspick .moderow + .moderow{border-top:1px solid var(--line)}
+.aform .modepick.wspick label.moderow:hover{background:var(--surface-2)}
+.aform .modepick.wspick label.moderow:has(input:checked){background:var(--accent-soft)}
+.wspick input{flex:none}
 .wspick .wsname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wspick .wsn{font-size: calc(12px*var(--fs));color:var(--dim)}
 .wstl a{color:var(--accent)}

@@ -5406,6 +5406,16 @@ class MemoryGcHeaderTests(unittest.TestCase):
         self.assertNotIn("toast(", evict)
 
 
+class WorkstreamPickerTests(unittest.TestCase):
+    def test_the_default_choice_sits_outside_the_scrolling_list(self):
+        """Inside it, the checked "new" row was below the fold and nothing looked selected."""
+        src = ui_src()
+        fn = src[src.index("async function assignWorkstream("):src.index("async function createWorkstream(")]
+        listed = fn.index('${list.map(row).join("")}</div>')
+        self.assertLess(listed, fn.index('name="ws-pick" value=""'))
+        self.assertIn("name.disabled=name.hidden=!!picked()", fn)
+
+
 class AddControlModalTests(unittest.TestCase):
     """Every control that CREATES something opens the shared config-form modal.
 
