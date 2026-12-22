@@ -935,7 +935,13 @@ _ENDS_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*(?:now\s+|already\s+)?(?:resolve
 # "Resolved, but the fix is incomplete", "Fixed? No", "fixed in dev only" are not resolved.
 _QUALIFIED_RE = re.compile(r"\b(?:but|only|partial|partially|in part|incomplete|incorrectly|mostly|still|not|no|except"
                            r"|though|although|however|yet|regressed|follow-up)\b|n['\u2019]t\b", re.I)
-_NOT_A_QUALIFIER_RE = re.compile(r"\bno longer\b|\banything but\b", re.I)
+# How it was resolved, not whether: "resolved, no change needed" is a false alarm closed (gcp#176).
+_NOT_A_QUALIFIER_RE = re.compile(
+    r"\bno longer\b|\banything but\b"
+    r"|\b(?:no|without)\s+(?:a\s+|any\s+)?(?:(?:code|further)\s+(?:changes?|fix(?:es)?)\b"
+    r"(?:\s+(?:is\s+|was\s+)?(?:needed|required))?|(?:changes?|fix(?:es)?)\s+(?:is\s+|was\s+)?(?:needed|required)\b)"
+    r"|\bnot\s+by\s+(?:a\s+|any\s+)?(?:code\s+)?(?:changes?|fix(?:es)?)\b"
+    r"|\bnothing\s+to\s+(?:change|fix)\b|\bnot\s+empirically\b(?!\s+\w)", re.I)
 _TURNS_RE = re.compile(r"\W*(?:but|however|yet|still|except|though|although)\b", re.I)
 
 

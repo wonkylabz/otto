@@ -919,6 +919,27 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
                  "- [bug] cache key — ❌ not fixed\n")
         self.assertEqual(len(judging.bug_findings(still)), 4)
 
+    def test_a_finding_resolved_with_no_change_is_closed(self):
+        # gcp#176: a false alarm closed by verification read as hedged ("no", "not") and forced
+        # a fix round with nothing to push, so the run ended review_inconclusive.
+        closed = ("**3. [suggestion][bug] The chart version may not exist — RESOLVED, no change needed.**\n"
+                  "**4. [suggestion][bug] Prefix check needs placeholders — RESOLVED on documented "
+                  "behavior, not empirically.**\n"
+                  "- **[suggestion][bug] Catch-all rewrite** — resolved by verification, not by change.\n"
+                  "- [bug] cache key — resolved without a code change.\n"
+                  "- [bug] retry — fixed; nothing to change.\n")
+        self.assertEqual(judging.bug_findings(closed), [])
+        still = ("- [bug] a — resolved, no change needed, but prod is still broken.\n"
+                 "- [bug] b — resolved, but no change was made to prod.\n"
+                 "- [bug] c — no change needed? Not resolved.\n"
+                 "- [bug] d — not resolved; no change needed upstream.\n"
+                 "- [bug] e — fixed in dev; no change in prod.\n"
+                 "- [bug] f — fixed; it does not fix prod.\n"
+                 "- [bug] g — Fixed? No change was made.\n"
+                 "- [bug] h — addressed, not a fix.\n"
+                 "- [bug] i — fixed, not empirically verified.\n")
+        self.assertEqual(len(judging.bug_findings(still)), 9)
+
     # gh-issue-88: titles re-listed as headings, each status in a numbered list further down.
     SPLIT = ("**[suggestion][bug] `sky_services` defaults to `{}` (round 1 finding 6)**\nA plan would …\n\n"
              "**[suggestion][bug] Wrong image tag for `gemma-2` (round 1 finding 7)**\nThe tag …\n\n---\n\n"
