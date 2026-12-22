@@ -1754,7 +1754,7 @@ class DigestPushTests(unittest.TestCase):
         os.environ["OTTO_DIGEST_HOUR"] = "-1"        # due now
         self.assertEqual(digest.flush(), {"sent": 3})
         self.assertEqual(len(self.posts), 1)
-        self.assertIn("3 updates", self.posts[0]["title"])
+        self.assertIn("3 notifications", self.posts[0]["title"])
         self.assertIn("Otto finished: cap2", self.posts[0]["message"])
         self.assertEqual(self._queued(), [])
         self.assertEqual(digest.flush(), {"sent": 0})   # idempotent: nothing left
@@ -1910,10 +1910,13 @@ class DigestWiringTests(unittest.TestCase):
             ({**base, "digest_hour": 6, "quiet": False, "held": 1}, "1 notification held until 07:00"),
             ({**off, "quiet": False, "held": 2}, "2 notifications sending soon"),
         ]
-        js = fn + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}.map(c=>quietLabel(c).text)))"
+        js = fn + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}.map(c=>{{const l=quietLabel(c);return [l.text,l.title]}})))"
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertEqual(json.loads(out.stdout), [want for _, want in cases])
+        got = json.loads(out.stdout)
+        self.assertEqual([text for text, _ in got], [want for _, want in cases])
+        self.assertIn("14 notifications (", got[0][1])
+        self.assertNotIn("update", json.dumps(got))   # it sits beside the Update button
 
 
 class NotificationSourceTests(unittest.TestCase):
