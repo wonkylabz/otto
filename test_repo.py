@@ -2910,6 +2910,14 @@ class DataHealthTests(unittest.TestCase):
         with a, b:
             self.assertEqual([f["fix"] for f in self.dh._policy()], ["Remove override"])
 
+    def test_a_workstream_of_many_one_ticket_chats_is_a_project_not_sprawl(self):
+        """2026-12-23: a project's 70 ticket chats, one ref each, flagged its workstream with no fix."""
+        for n in range(REF := self.dh.REF_SPRAWL + 2):
+            chats.append_run(f"c{n}", f"work on https://github.com/acme/api/issues/{n}", "ok", title=f"T{n}")
+        wsid = workstreams.create("Project", [f"c{n}" for n in range(REF)])
+        self.assertEqual(len(workstreams.get(wsid)["refs"]), REF)
+        self.assertEqual(self._checks(), [])
+
     def test_detaching_a_sprawling_chat_resolves_it(self):
         """A job's old shared thread holds one PR per run; detached, none of them can spread."""
         issues = " ".join(f"https://github.com/acme/api/issues/{n}" for n in range(12))
