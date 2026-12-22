@@ -828,6 +828,18 @@ _REVIEW_CONVENTIONS = ("The one finding you may add yourself is a violation of t
                        "conventions above that the review shows the PR makes.\n\n")
 
 
+def _middle_cut(text, limit):
+    """`text` bounded to `limit` by a marked cut in the MIDDLE: a report ends on its verdict, and
+    a judge that never sees it can pass a PR the report failed. Pure."""
+    if len(text) <= limit:
+        return text
+    tail = limit // 4
+    return (text[:limit - tail]
+            + f"\n\n[CUT FOR REVIEW: {len(text) - limit} characters in the middle were NOT shown to "
+              "you. Do not report the gap as a finding. The report's own ending follows.]\n\n"
+            + text[-tail:])
+
+
 def _judge_transcript(kind, request, result, project=None, checks="", scoped=False):
     """Distil one post-PR transcript to {verdict, critique}, verdict 'pass'|'fail'|'inconclusive'.
 
@@ -848,7 +860,7 @@ def _judge_transcript(kind, request, result, project=None, checks="", scoped=Fal
         + (_REVIEW_CONVENTIONS if conv and kind == "review" else "")
         + f"Original request the PR addresses: {request}\n\n"
         + (checks + "\n\n" if checks else "")
-        + f"{spec['label']}:\n{result[:6000]}\n\n"
+        + f"{spec['label']}:\n{_middle_cut(result, _VERIFY_RESULT_CHARS)}\n\n"
         "Reply with PASS, FAIL, or INCONCLUSIVE on the first line:\n"
         + spec["verdicts"] + "\n"
         + (_SCOPED_JUDGE if scoped else "")

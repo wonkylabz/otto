@@ -831,6 +831,19 @@ class QaUnobservableCriterionTests(unittest.TestCase):
         self.assertIn("not QA's to prove", prompt)
         self.assertIn("Anything QA COULD check locally and didn't is still unproven", prompt)
 
+    def test_both_judges_read_a_long_report_whole_and_a_cut_is_marked(self):
+        # A bare 6000-char clip ate the report's tail and its verdict, and the judge failed the
+        # PR for "cut off mid-sentence": 3 of 7 re-judged runs flip to PASS read whole (gcp#186).
+        tail = "criterion 9: met\n\nPASS"
+        for judge in (judging.judge_qa, judging.judge_review):
+            self.prompts.clear()
+            judge("a request", "x" * 9000 + tail)
+            self.assertIn(tail, self.prompts[0])
+            self.assertNotIn("CUT FOR REVIEW", self.prompts[0])
+            judge("a request", "x" * (judging._VERIFY_RESULT_CHARS + 500) + "\n\nFAIL: criterion 10")
+            self.assertIn("CUT FOR REVIEW", self.prompts[1])
+            self.assertIn("FAIL: criterion 10", self.prompts[1])
+
     def test_the_review_judge_is_not_given_the_qa_clause(self):
         judging.judge_review("a request", "no findings\n\nPASS")
         self.assertNotIn("not QA's to prove", self.prompts[0])
