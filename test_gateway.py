@@ -8520,6 +8520,34 @@ class LiveStoreIsolationTests(unittest.TestCase):
         self.assertEqual([], orphans, "test module with no hermetic setUpModule")
 
 
+class TestTempDirTests(unittest.TestCase):
+    """The suite left 351 temp directories per run until they filled the /tmp quota."""
+
+    def _run(self, base):
+        code = ("import tempfile, test_support; d = tempfile.mkdtemp(); "
+                "open(d + '/f', 'w').close(); print(d)")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                             cwd=os.path.dirname(os.path.abspath(__file__)),
+                             env={**os.environ, "TMPDIR": base})
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertTrue(out.stdout.strip().startswith(os.path.join(base, test_support._TEMP_PREFIX)))
+
+    def test_a_run_removes_its_temp_files_and_a_dead_runs_old_ones(self):
+        base = tempfile.mkdtemp()
+        old, recent = (os.path.join(base, test_support._TEMP_PREFIX + n) for n in ("old", "recent"))
+        for d, age in ((old, 1.1), (recent, 0.9)):
+            os.makedirs(d)
+            os.utime(d, (time.time() - age * test_support._TEMP_STALE_S,) * 2)
+        self._run(base)
+        self.assertEqual(os.listdir(base), [os.path.basename(recent)])
+
+    def test_a_base_that_cannot_be_listed_does_not_stop_the_import(self):
+        base = tempfile.mkdtemp()
+        os.chmod(base, 0o333)
+        self.addCleanup(os.chmod, base, 0o700)
+        self._run(base)
+
+
 class RegressRecordIsolationTests(unittest.TestCase):
     """regress.py reads the live config but must record nothing in data/: its plan-preview cases
     wrote `preview` rows into the live audit trail, counted as real spend by insights."""
