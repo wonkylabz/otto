@@ -908,7 +908,7 @@
   .memhead { display: flex; align-items: baseline; gap: 22px; margin: 0 0 22px; flex-wrap: wrap; }
   /* GC lives in the page header: the bin starts a scan, the count opens the review modal */
   .phead .gcctl { margin-left: auto; flex: none; align-self: center; display: inline-flex; align-items: center; gap: 6px; }
-  .phead .gcctl + .pside { margin-left: 0; }
+  .phead .gcctl + .pside { margin-left: 0; align-self: center; line-height: 1; padding-top: calc(2px*var(--fs)); }
   .gcbin { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; color: var(--text-2); background: transparent;
     border: 1px solid var(--line); border-radius: var(--r-sm); cursor: pointer; }
   .gcbin svg { width: 22px; height: 22px; }
@@ -933,11 +933,12 @@
   .event .ereply { font-family: var(--mono); font-size: calc(12px*var(--fs)); color: var(--text-2); white-space: pre-wrap; word-break: break-word;
     background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 9px 12px; max-height: 140px; overflow: auto; }
   .memempty { color: var(--dim); font-size: calc(13px*var(--fs)); }
-  /* Memory rows are the .job card of Events and Jobs; the text keeps the reading measure. */
+  /* Memory rows are the .job card of Events and Jobs. */
   #memoryview .asection-body > .sub { margin: 10px 0; }
   #memoryview .job .jtop { align-items: flex-start; }
   #memoryview .job :is(.fact, .approach, .rule) { border: none; padding: 3px 0; margin: 0; font-size: calc(13px*var(--fs)); line-height: 1.55; }
-  #memoryview .job :is(.ftext, .approach, .rule) { max-width: var(--measure); }
+  #memoryview .job :is(.approach, .rule) { flex: 1; min-width: 0; }
+  #memoryview .job .ftext { text-wrap: pretty; }
   #memoryview .job .fact { justify-content: space-between; }
   #memoryview .job .jactions { flex: none; }
   #memoryview .gccand { max-width: var(--measure); }
