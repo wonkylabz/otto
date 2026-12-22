@@ -23,6 +23,7 @@ changelog that restates it is a second copy of `git log`.
 
 - **The memory garbage collector gets to every item it needs to check live.** Past the per-run cap (15) it re-checked the same first items on every run and never reached the rest. It now starts with the ones it checked longest ago. It also keeps an item it can't confirm either way, where it used to call that false, and the check can no longer run commands that change things. Restart the worker to pick it up.
 - **Saving the board settings no longer resets the ones the form doesn't show.** A `qa_label` or `approval_default` set by hand in `data/board.json` went back to its default on every save from Events → Board queue. Reload the page to pick it up.
+- **The header now says "29 notifications held until 18:00" instead of "29 updates held".** It sat next to the Update button and read as if Otto had 29 versions to install. Reload the page to pick it up.
 
 ## [0.18.4] - 2026-12-22
 

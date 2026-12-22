@@ -1904,11 +1904,11 @@ class DigestWiringTests(unittest.TestCase):
         base = {"quiet_start_h": 20, "quiet_end_h": 7, "digest_hour": 8}
         off = {"quiet_start_h": -1, "quiet_end_h": -1, "digest_hour": -1}
         cases = [
-            ({**base, "quiet": False, "held": 14}, "14 updates held until 08:00"),
+            ({**base, "quiet": False, "held": 14}, "14 notifications held until 08:00"),
             ({**base, "quiet": True, "held": 3}, "Quiet until 07:00 · 3 held"),
             ({**base, "quiet": True, "held": 0}, "Quiet until 07:00"),
-            ({**base, "digest_hour": 6, "quiet": False, "held": 1}, "1 update held until 07:00"),
-            ({**off, "quiet": False, "held": 2}, "2 updates sending soon"),
+            ({**base, "digest_hour": 6, "quiet": False, "held": 1}, "1 notification held until 07:00"),
+            ({**off, "quiet": False, "held": 2}, "2 notifications sending soon"),
         ]
         js = fn + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}.map(c=>quietLabel(c).text)))"
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
