@@ -2,7 +2,8 @@
 /* The Factory tab (factory.py): one repo and the GitHub board as a self-driving loop. Status and
    activity repaint on a poll; Setup repaints only while it has no unsaved edits. */
 let FACTORY={state:{}, repos:[], board:"", temporal:false, mcps:[]};
-let FACTORY_DIRTY=false, FACTORY_BUSY=false, FACTORY_SEQ=0;
+let FACTORY_DIRTY=false, FACTORY_BUSY=false, FACTORY_SEQ=0, FACTORY_PAGE=0;
+const FV_PAGE=12;
 
 const FACTORY_EVENTS={enabled:"Setup saved", started:"Started", on_hold:"Paused by you", merged:"PR merged",
   sprint:"Sprint started", playtest:"Playtest", playtest_skipped:"Playtest skipped", done_refused:"Not finished yet",
@@ -34,11 +35,11 @@ async function loadFactory(){
       <section class="fv-card" id="fv-status" aria-label="Factory status"></section>
       <div class="fv-cols">
         <section class="fv-card"><h2>Setup</h2><div id="fv-setup"></div></section>
-        <section class="fv-card"><h2>Activity</h2><div id="fv-log"></div></section>
+        <section class="fv-card fv-activity"><h2>Activity</h2><div id="fv-log"></div></section>
       </div>`;
   }
   paintFactory("fv-status", factoryStatusHTML(), bindFactoryStatus);
-  paintFactory("fv-log", factoryLogHTML());
+  paintFactory("fv-log", factoryLogHTML(), bindFactoryLog);
   if(!FACTORY_DIRTY && !FACTORY_BUSY) paintFactory("fv-setup", factorySetupHTML(), bindFactorySetup);
   paintFactoryBoard();
 }
@@ -107,7 +108,10 @@ function bindFactoryStatus(el){
 }
 
 function factoryLogHTML(){
-  const rows=(FACTORY.state.history||[]).map(h=>{
+  const all=FACTORY.state.history||[], n=all.length;
+  FACTORY_PAGE=Math.max(0,Math.min(FACTORY_PAGE,Math.ceil(n/FV_PAGE)-1));
+  const from=FACTORY_PAGE*FV_PAGE, to=Math.min(from+FV_PAGE,n);
+  const rows=all.slice(from,to).map(h=>{
     const ev=h.event||"", d=h.detail||"", stop=/^stopped:(.*)$/.exec(ev);
     const name=stop?`Stopped: ${stopWhy(stop[1])}`:(FACTORY_EVENTS[ev]||ev);
     const pr=/^https:\/\/github\.com\/[\w.-]+\/([\w.-]+\/pull\/\d+)$/.exec(d);
@@ -115,7 +119,19 @@ function factoryLogHTML(){
       +(pr?`<a href="${esc(d)}" target="_blank" rel="noopener">${esc(pr[1].replace("/pull/"," #"))}</a>`:d?`<span>${esc(d)}</span>`:"")
       +`</div></li>`;
   }).join("");
-  return rows?`<ol class="fv-log">${rows}</ol>`:`<p class="sub">Nothing yet. Sprints, merges and stops show up here.</p>`;
+  const pager=n>FV_PAGE?`<div class="apager"><button class="addbtn" data-fpage="-1"${from?"":" disabled"}>‹ Newer</button>
+      <span class="sub">${from+1}–${to} of ${n}</span>
+      <button class="addbtn" data-fpage="1"${to<n?"":" disabled"}>Older ›</button></div>`:"";
+  return rows?`<ol class="fv-log">${rows}</ol>${pager}`:`<p class="sub">Nothing yet. Sprints, merges and stops show up here.</p>`;
+}
+
+function bindFactoryLog(el){
+  el.querySelectorAll("[data-fpage]").forEach(b=>b.addEventListener("click",()=>{
+    FACTORY_PAGE+=+b.dataset.fpage;
+    paintFactory("fv-log", factoryLogHTML(), bindFactoryLog);
+    const same=el.querySelector(`[data-fpage="${b.dataset.fpage}"]`);
+    (same.disabled?el.querySelector("[data-fpage]:not([disabled])"):same).focus();
+  }));
 }
 
 function factorySetupHTML(){

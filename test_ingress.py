@@ -10471,6 +10471,14 @@ class FactoryModeTests(unittest.TestCase):
         form = ui_src().split("function showBoardForm()")[1]
         self.assertIn("const config={...c, enabled:", form[:form.index("\n}\n")])
 
+    def test_the_activity_log_is_paged(self):
+        from test_support import ui_src
+        ui = ui_src()
+        fn = ui[ui.index("function factoryLogHTML()"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("all.slice(from,to)", fn)
+        self.assertIn('class="apager"', fn)
+
     def test_turning_the_factory_off_asks_first(self):
         from test_support import ui_src
         ui = ui_src()
