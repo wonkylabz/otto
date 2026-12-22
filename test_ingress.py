@@ -11672,7 +11672,7 @@ class SweepDeliveryTests(unittest.TestCase):
             items = storage.read_json(q, {})["items"]
         self.assertEqual(len(items), 3)
         title, lines = digest.summary(items)
-        self.assertIn("3 updates", title)
+        self.assertIn("3 notifications", title)
         self.assertEqual(lines, ["• Worth a look (GitHub) ×3"])
 
     def test_urgent_ping_rings_through_quiet_hours(self):

@@ -1219,7 +1219,7 @@ function quietLabel(st){
   const inWin=h=>hour(s)&&hour(e)&&s!==e&&(s<e?h>=s&&h<e:h>=s||h<e);
   // digest.is_due: a digest hour inside the quiet window is deferred to the window's end.
   const send=hour(d)?(inWin(d)?e:d):(st.quiet?e:null);
-  const when=send===null?"shortly":`at ${hh(send)}`, ups=`${n} update${n===1?"":"s"}`;
+  const when=send===null?"shortly":`at ${hh(send)}`, ups=`${n} notification${n===1?"":"s"}`;
   return {
     text:st.quiet?`Quiet until ${hh(e)}${n?` · ${n} held`:""}`:`${ups} ${send===null?"sending soon":`held until ${hh(send)}`}`,
     title:(st.quiet?`Quiet hours are on until ${hh(e)}. `:"Quiet hours are off right now. ")

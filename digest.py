@@ -132,7 +132,7 @@ def summary(items):
     lines = [f"• {t}" + (f" ×{n}" if n > 1 else "") for t, n in shown]
     if len(counts) > _SHOWN:
         lines.insert(0, f"(+{sum(n for _t, n in list(counts.items())[:-_SHOWN])} earlier)")
-    return f"Otto digest: {len(items)} update{'s' if len(items) != 1 else ''}", lines
+    return f"Otto digest: {len(items)} notification{'s' if len(items) != 1 else ''}", lines
 
 
 def brief_prompt(items):
