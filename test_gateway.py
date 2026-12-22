@@ -6433,6 +6433,14 @@ class RunStoryTests(unittest.TestCase):
             engine.record_terminal("web-t1", "r", self.cap.name, "merge_failed", detail="a\nconflict")
         self.assertIn("merge_failed — a conflict", t.call_args[0][1])
 
+    def test_a_token_cut_by_the_trace_limit_is_redacted_first(self):
+        import audit
+        token = "ghp_" + "A1b2C3d4E5" * 4
+        with mock.patch.object(audit, "trace") as t:
+            engine.record_terminal("web-t2", "r", self.cap.name, "merge_failed",
+                                   detail="x" * 189 + " " + token)
+        self.assertNotIn("ghp_A1", t.call_args[0][1])
+
 
 class RunDetailTests(unittest.TestCase):
     """server._run_detail: assembles one run's per-attempt metadata + verify critique (content

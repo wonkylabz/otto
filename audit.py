@@ -867,7 +867,7 @@ def record_terminal(wid, request, cap, reason, detail="", repo=None, times=None)
         entry["times"] = times
     _append_audit(entry)
     _append_content(wid, at, request=request, result=detail)
-    why = " ".join(str(detail or "").split())[:200]
+    why = " ".join(privacy.redact(str(detail or "")).split())[:200]
     trace("TERMINAL", f"{wid} needs-human: {reason}{' — ' + why if why else ''}")
 
 
