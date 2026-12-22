@@ -13,7 +13,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Changed
 
-- **Otto now cleans its own memory, twice a day, and deletes what it finds.** The garbage collector used to run only when you clicked the bin on the Memory tab, and waited for you to confirm. It now runs by itself, removes facts, approaches and rules that are stale or no longer true, and the Memory tab shows what the last clean-up did. The bin is gone. The removed text stays in Audit. The first clean-up runs within an hour of the upgrade. To keep confirming by hand, set Admin → Runtime settings → Memory GC mode to `review`; to change how often it runs, set the hours between clean-ups (`0` = off). Each clean-up spends model calls on your whole memory store. Restart the server and the worker to pick it up.
+- **Otto now cleans its own memory, twice a day, and deletes what it finds.** The garbage collector used to run only when you clicked the bin on the Memory tab, and waited for you to confirm. It now runs by itself, removes facts, approaches and rules that are stale or no longer true, and the Memory tab shows what the last clean-up did. The bin is gone. The removed text stays in Audit. The first clean-up runs within an hour of the upgrade. To keep confirming by hand, set Admin → Runtime settings → Memory GC mode to `review` (what you untick there is never flagged again); to change how often it runs, set the hours between clean-ups (`0` = off). Each clean-up spends model calls on your whole memory store. Restart the server and the worker to pick it up.
 - **The Memory tab now looks like the other tabs.** Facts, approaches and rules use the same section headers and cards as Events and Jobs, with "Clear" and "+ Add rule" in the header. When a card holds several facts, each has its own row and ×. Deleting an approach or a rule now asks first. Reload the page to pick it up.
 - **Factory has its own tab.** It moves out of Admin → Mode. The tab shows whether the factory is off, on hold, running or waiting on Claude, what it has spent, and a paged log of what it did. Setup starts with the GitHub board (the same settings as Events → Board queue, locked while the factory is on), then asks for the repo, the goal, a budget and the MCP servers it may use; the rest is under Advanced. Reload the page to pick it up.
 - **"Back to Manual" is now "Turn off", and asks first.** Use Pause to stop for a while: turning the factory off and on again starts a new one with fresh counters.
@@ -21,7 +21,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
-- **The memory garbage collector gets to every item it needs to check live.** Past the per-run cap (15) it re-checked the same first items on every run and never reached the rest. It now starts with the ones it checked longest ago. Restart the worker to pick it up.
+- **The memory garbage collector gets to every item it needs to check live.** Past the per-run cap (15) it re-checked the same first items on every run and never reached the rest. It now starts with the ones it checked longest ago. It also keeps an item it can't confirm either way, where it used to call that false, and the check can no longer run commands that change things. Restart the worker to pick it up.
 - **Saving the board settings no longer resets the ones the form doesn't show.** A `qa_label` or `approval_default` set by hand in `data/board.json` went back to its default on every save from Events → Board queue. Reload the page to pick it up.
 
 ## [0.18.4] - 2026-12-22

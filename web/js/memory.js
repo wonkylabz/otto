@@ -152,7 +152,7 @@ function gcCtl(){
   const when=esc(shortWhen(new Date(l.at*1000).toISOString()));
   if(l.error) return `<span class="memstat" title="${esc(l.error)}. It tries again within the hour.">clean-up failed · ${when}</span>`;
   const did=GC.mode!=="evict"?"nothing to review":l.evicted?`${l.evicted} evicted`:"nothing stale";
-  return `<span class="memstat" title="Garbage collector: checked ${l.scanned} item(s), every ${GC.every_h}h. The removed text is in Audit. Change it in Admin → Runtime settings.">last clean-up ${when} · ${did}</span>`;
+  return `<span class="memstat" title="Garbage collector: checked ${l.scanned} item(s), every ${GC.every_h}h. The removed text is in Audit. Change it in Admin → Runtime settings.">last clean-up ${when} · ${did}${l.unclassified?` · ${l.unclassified} not checked`:""}</span>`;
 }
 function showGcModal(){
   const c=openFormModal("<b>Garbage collector</b><br>flagged as stale or no longer true &mdash; nothing is deleted until you evict");
@@ -163,7 +163,7 @@ function showGcModal(){
     <div class="memhead"><span class="memstat">${meta}</span><button class="linkbtn" id="gc-selall">select all</button><button class="linkbtn" id="gc-selnone">select none</button></div>
     <div id="gc-list">${GC.pending.map(gcRow).join("")}</div>
     <div class="ferr" id="gc-err"></div>
-    <div class="factions"><button class="btn approve" id="gc-evict">Evict selected</button>
+    <div class="factions"><button class="btn approve" id="gc-evict">Evict ticked, keep the rest</button>
       <button class="btn decline" id="gc-close">Close</button></div>
   </div>`;
   document.getElementById("gc-close").onclick=closeFormModal;
@@ -181,12 +181,12 @@ function gcSetAll(checked){
   });
 }
 async function evictGC(){
-  const picks=[...document.querySelectorAll(".gcpick:checked")].map(el=>GC.pending[+el.dataset.i]).filter(Boolean);
-  if(!picks.length) return;
-  if(!await askConfirm(`Evict ${picks.length} item(s)? This can't be undone (the audit trail keeps a record).`,{ok:"Evict",danger:true})) return;
+  const chosen=on=>[...document.querySelectorAll(".gcpick")].filter(el=>el.checked===on).map(el=>GC.pending[+el.dataset.i]);
+  const picks=chosen(true), keep=chosen(false);
+  if(picks.length && !await askConfirm(`Evict ${picks.length} item(s)? This can't be undone (the audit trail keeps a record).`,{ok:"Evict",danger:true})) return;
   // The modal is still open and covers the toasts, so a refusal goes in its own error slot.
-  if(!await postForm("/api/memory/gc/evict",{candidates:picks},document.getElementById("gc-err"))) return;
-  mascotEvict(picks.length);
+  if(!await postForm("/api/memory/gc/evict",{candidates:picks,keep},document.getElementById("gc-err"))) return;
+  if(picks.length) mascotEvict(picks.length);
   closeFormModal(); loadMemory();
 }
 function wireGC(){

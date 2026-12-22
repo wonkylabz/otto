@@ -30,8 +30,8 @@ def is_due(now, every_h, last_run, tick_s):
     return not last_run or now - last_run >= every_h * 3600 - tick_s / 2
 
 
-def _pick(c):
-    return (c.get("store"), str(c.get("id")), c.get("text"))
+def _stopped():
+    return estop.blocked("memory-gc") or not config.setting("memory_gc_every_h") > 0
 
 
 def run(now=None):
@@ -45,18 +45,26 @@ def run(now=None):
                   config.MEMORY_GC_TICK_S):
         return {"due": False}
     out = memory.gc_preview(st.get("checked"))
+    if _stopped():      # a scan takes minutes: paused or turned off meanwhile means do not delete
+        return {"stopped": True}
+    kept = set((storage.read_json(STATE, {}) or {}).get("kept") or [])
+    found = [c for c in out["candidates"] if memory.gc_key(c) not in kept]
     failed = out["scanned"] and out["unclassified"] == out["scanned"]
-    last = {"at": now, "scanned": out["scanned"], "verify_skipped": out["verify_skipped"], "evicted": 0}
+    last = {"at": now, "scanned": out["scanned"], "verify_skipped": out["verify_skipped"],
+            "unclassified": out["unclassified"], "evicted": 0}
     pending = []
     if failed:
         last["error"] = "the memory GC model did not answer"
     elif config.setting("memory_gc_mode") == "evict":
-        last["evicted"] = memory.gc_evict(out["candidates"])
+        last["evicted"] = memory.gc_evict(found)
     else:   # review, or an unusable env value: never delete on a typo
-        pending = out["candidates"]
+        # Keys only: a parked copy of the text would outlive the item being forgotten by hand.
+        pending = [{"key": memory.gc_key(c), "reason": c["reason"]} for c in found]
+    live = {memory.gc_key(i) for i in memory.gc_items()}
 
     def _save(cur):
         cur["last"] = last
+        cur["kept"] = [k for k in cur.get("kept") or [] if k in live]
         if not failed:
             cur.update(last_run=now, checked=out["checked"], pending=pending)
         return cur
@@ -64,25 +72,32 @@ def run(now=None):
     return {**last, "pending": len(pending)}
 
 
-def evict(candidates):
-    """Evict what a human picked in review mode, and drop it from the parked list."""
+def resolve(candidates, keep):
+    """A human went through the parked list: evict `candidates`, and never flag `keep` again
+    (until its text changes)."""
     n = memory.gc_evict(candidates)
-    gone = {_pick(c) for c in candidates or []}
+    kept = {memory.gc_key(c) for c in keep or []}
+    done = kept | {memory.gc_key(c) for c in candidates or []}
 
     def _drop(cur):
-        cur["pending"] = [c for c in cur.get("pending") or [] if _pick(c) not in gone]
+        cur["pending"] = [p for p in cur.get("pending") or [] if p["key"] not in done]
+        cur["kept"] = sorted(kept | set(cur.get("kept") or []))
         return cur
     storage.mutate_json(STATE, _drop, {})
     return n
 
 
 def status():
-    """For the Memory tab. Parked candidates are hidden in evict mode, which re-scans."""
+    """For the Memory tab. Parked candidates are hidden in evict mode, which re-scans, and one
+    deleted or edited since the scan drops out."""
     st = storage.read_json(STATE, {}) or {}
-    mode = config.setting("memory_gc_mode")
+    mode, parked = config.setting("memory_gc_mode"), st.get("pending") or []
+    pending = []
+    if parked and mode != "evict":
+        live = {memory.gc_key(i): i for i in memory.gc_items()}
+        pending = [{**live[p["key"]], "reason": p["reason"]} for p in parked if p["key"] in live]
     return {"every_h": config.setting("memory_gc_every_h") if config.MEMORY_GC_TICK_S else 0,
-            "mode": mode, "last": st.get("last"),
-            "pending": (st.get("pending") or []) if mode != "evict" else []}
+            "mode": mode, "last": st.get("last"), "pending": pending}
 
 
 # --- Temporal schedule -----------------------------------------------------------------------

@@ -1183,7 +1183,7 @@ function ruleCard(rule, capObj){
 // --- global pause -----------------------------------------------------------
 // ESTOP_BUSY lives OUT here on purpose: the click is a network round trip, and every poller that
 // lands mid-flight would otherwise repaint the button back to its old label and make the press
-// look like it did nothing (the GC_RUNNING / CONV_BUSY pattern).
+// look like it did nothing (the CONV_BUSY pattern).
 let ESTOP_BUSY=false, ESTOP_ON=null;
 
 function applyEstop(st){

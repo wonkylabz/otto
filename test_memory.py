@@ -515,6 +515,7 @@ class MemoryGcParseTests(unittest.TestCase):
         self.assertEqual(engine._parse_gc_verify("FALSE\nremoved last quarter")[0], False)
         self.assertIsNone(engine._parse_gc_verify("not sure, couldn't check")[0])
         self.assertIsNone(engine._parse_gc_verify("")[0])
+        self.assertIsNone(engine._parse_gc_verify("UNKNOWN\nno access to that cluster")[0])
 
 
 class MemoryGcTests(unittest.TestCase):
@@ -686,7 +687,7 @@ class MemoryGcTests(unittest.TestCase):
         self.assertEqual(rows[0]["evicted"], 2)
 
     def test_evict_reaches_a_project_namespaced_fact(self):
-        """`gc_preview` scans every namespace (issue: `_gc_items` uses `memory_events(every=True)`),
+        """`gc_preview` scans every namespace (issue: `gc_items` uses `memory_events(every=True)`),
         so eviction of a project fact must use the `every=True` delete path — the default-scoped
         one the Memory tab's per-fact 'forget' button uses would silently no-op here."""
         proj = "/repos/infra"
@@ -717,6 +718,42 @@ class MemoryGcTests(unittest.TestCase):
         self.assertEqual(sorted(seen), ["0", "1", "2"])
         engine.delete_behavior(engine.behaviors()[0]["id"])
         self.assertEqual(len(engine.gc_preview(checked)["checked"]), 2)   # a gone item is pruned
+
+    def _live(self, item):
+        seen = {}
+        engine._claude = lambda prompt, **k: (seen.update(k, prompt=prompt), {"result": "TRUE\nok"})[1]
+        return memory._gc_verify_live(item), seen
+
+    def test_the_live_check_cannot_write_and_may_say_unknown(self):
+        _, seen = self._live({"text": "x is up"})
+        self.assertEqual((seen["permission_mode"], seen["allowed_tools"]), ("plan", config.PLAN_TOOLS))
+        self.assertIn("UNKNOWN", seen["prompt"])
+
+    def test_a_claim_is_never_checked_against_ottos_own_repo(self):
+        """Unregistered project or no project: the inherited cwd is Otto's checkout, and "this repo
+        uses pnpm" was judged FALSE against it 4 times out of 4."""
+        out, seen = self._live({"text": "this repo uses pnpm", "namespace": "gone-project"})
+        self.assertEqual((out[0], seen), (None, {}))
+        _, seen = self._live({"text": "x is up", "namespace": None})
+        self.assertEqual(seen["cwd"], os.path.expanduser("~"))
+
+    def test_a_reply_with_no_verdicts_counts_as_unclassified(self):
+        engine.add_behavior("a rule")
+        engine.gateway.complete = lambda task, prompt: "I cannot do that"
+        out = engine.gc_preview()
+        self.assertEqual((out["candidates"], out["unclassified"]), ([], 1))
+
+    def test_nothing_is_deleted_when_the_audit_row_cannot_be_written(self):
+        rule = engine.add_behavior("a rule")
+
+        def broken(entry):
+            raise OSError("disk full")
+        orig = memory._append_audit
+        self.addCleanup(setattr, memory, "_append_audit", orig)
+        memory._append_audit = broken
+        with self.assertRaises(OSError):
+            engine.gc_evict([{"store": "behavior", "id": rule["id"], "text": "a rule"}])
+        self.assertEqual(len(engine.behaviors()), 1)
 
     def test_evict_skips_an_item_edited_since_the_scan(self):
         rule = engine.add_behavior("old wording")
@@ -777,8 +814,53 @@ class MemoryGcJobTests(unittest.TestCase):
         self.assertEqual(len(engine.behaviors()), 1)
         pending = self.gc.status()["pending"]
         self.assertEqual([c["text"] for c in pending], ["a stale rule"])
-        self.assertEqual(self.gc.evict(pending), 1)
+        self.assertEqual(self.gc.resolve(pending, []), 1)
         self.assertEqual((engine.behaviors(), self.gc.status()["pending"]), ([], []))
+
+    def test_what_a_human_keeps_is_never_flagged_again(self):
+        self.settings["memory_gc_mode"] = "review"
+        self.gc.run(now=10**9)
+        self.gc.resolve([], self.gc.status()["pending"])
+        self.assertEqual(self.gc.status()["pending"], [])
+        self.settings["memory_gc_mode"] = "evict"
+        self.assertEqual(self.gc.run(now=10**9 + 12 * self.H)["evicted"], 0)
+        self.assertEqual(len(engine.behaviors()), 1)
+
+    def test_a_parked_item_never_outlives_the_memory_itself(self):
+        self.settings["memory_gc_mode"] = "review"
+        self.gc.run(now=10**9)
+        with open(self.gc.STATE) as f:
+            self.assertNotIn("a stale rule", f.read())
+        engine.delete_behavior(engine.behaviors()[0]["id"])
+        self.assertEqual(self.gc.status()["pending"], [])
+
+    def test_pausing_or_turning_it_off_mid_scan_deletes_nothing(self):
+        import estop
+
+        def turned_off(task, prompt):
+            self.settings["memory_gc_every_h"] = 0
+            return "1: STALE - superseded"
+
+        def paused(task, prompt):
+            estop.blocked = lambda c: True
+            return "1: STALE - superseded"
+        for complete in (turned_off, paused):
+            self.settings.clear()
+            engine.gateway.complete = complete
+            self.assertEqual(self.gc.run(now=10**9), {"stopped": True})
+        self.assertEqual(len(engine.behaviors()), 1)
+
+    def test_a_partly_failed_scan_says_so(self):
+        engine.add_behavior("another rule")
+        self.settings["memory_gc_batch_size"] = 1
+
+        def one_down(task, prompt):
+            if "another rule" in prompt:
+                raise OSError("tier down")
+            return "1: KEEP - fine"
+        engine.gateway.complete = one_down
+        self.gc.run(now=10**9)
+        self.assertEqual(self.gc.status()["last"]["unclassified"], 1)
 
     def test_an_unusable_mode_never_deletes(self):
         self.settings["memory_gc_mode"] = "of"

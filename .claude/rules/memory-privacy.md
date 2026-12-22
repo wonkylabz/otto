@@ -59,7 +59,7 @@ memory (facts), solutions (verified-pass approaches, cap 200), behaviors (adviso
 - **A single fact can be forgotten** (`engine.delete_fact`) — matched on `id`+normalized text, since a row holds 0-3 facts and `clear_memory` alone made one wrong fact cost every right one. Emptying a row deletes it.
 - **Memory GC** (`memory_gc.py`) — a hidden system schedule, never a runbook: hourly tick, runs when `memory_gc_every_h` is due. `gc_preview` only proposes; `memory_gc_mode` evicts (default) or parks for review. `gc_evict` skips an item edited since the scan (`MemoryGcJobTests`).
 - **Both GC calls ride the `memory_gc` tier** — the one pass that DELETES memory must show in the Admin matrix. The live half needs `claude -p`, so a local pick degrades like `preview` (`MemoryGcTests`).
-- **GC is two staged passes**: one classifier call per `memory_gc_batch_size` items (KEEP/STALE/VERIFY), then ≤`memory_gc_max_verify` tool-verification turns, least recently checked first so the excess gets its turn. Unparseable or raising ⇒ KEEP.
+- **GC is two staged passes**: one classifier call per `memory_gc_batch_size` items (KEEP/STALE/VERIFY), then ≤`memory_gc_max_verify` tool-verification turns, least recently checked first so the excess gets its turn. UNKNOWN, unparseable or raising ⇒ KEEP.
 
 ## Final-report shaping
 

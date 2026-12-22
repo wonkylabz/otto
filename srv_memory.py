@@ -138,7 +138,7 @@ class MemoryRoutes:
 
     def _post_memory_gc_evict(self, body):
         """POST /api/memory/gc/evict"""
-        n = memory_gc.evict(body.get("candidates") or [])
+        n = memory_gc.resolve(body.get("candidates") or [], body.get("keep") or [])
         self._send(200, json.dumps({"ok": True, "evicted": n}))
 
     def _post_knowledge_add(self, body):

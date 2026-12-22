@@ -6512,7 +6512,7 @@ class EstopUiTests(unittest.TestCase):
     def test_the_busy_flag_lives_outside_the_render(self):
         """`ESTOP_BUSY` must be module-scope, not a local inside the handler: the click is a
         network round trip, and a poller landing mid-flight would repaint the old label and make
-        the press look like it did nothing (the GC_RUNNING / CONV_BUSY rule)."""
+        the press look like it did nothing (the CONV_BUSY rule)."""
         html = self._html()
         self.assertRegex(html, r"\nlet ESTOP_BUSY\b")
         toggle = re.search(r"async function toggleEstop\(\)\{.*?\n\}", html, re.S).group(0)

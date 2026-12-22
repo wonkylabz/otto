@@ -2,7 +2,7 @@
 /* Admin: repo conventions, appearance, runtime settings, secrets, the model/endpoint
    matrix, capabilities, MCP servers and project repos. Share extensions lives in share.js. */
 // Repo conventions: what the judge is actually enforcing for each project repo. CONV_BUSY lives
-// OUTSIDE the render (same reason as GC_RUNNING) — renderAdmin rebuilds the whole panel, so an
+// OUTSIDE the render (same reason as CONV_BUSY) — renderAdmin rebuilds the whole panel, so an
 // in-flight re-derivation would otherwise look cancelled the moment anything else re-renders,
 // even though the fetch and the server-side work keep going.
 let CONV_STATE={}, CONV_BUSY=new Set();
