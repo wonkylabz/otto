@@ -40,7 +40,9 @@ async function loadFactory(){
   }
   paintFactory("fv-status", factoryStatusHTML(), bindFactoryStatus);
   paintFactory("fv-log", factoryLogHTML(), bindFactoryLog);
+  const form=document.getElementById("fv-form");
   if(!FACTORY_DIRTY && !FACTORY_BUSY) paintFactory("fv-setup", factorySetupHTML(), bindFactorySetup);
+  else if(!FACTORY_BUSY && form.dataset.on!==String(!!FACTORY.state.enabled)) carryFactoryEdits(form);
   paintFactoryBoard();
 }
 
@@ -139,7 +141,7 @@ function factorySetupHTML(){
       <span class="sk-help">${tip}</span></div>`;
   const mcps=FACTORY.mcps.map(m=>`<label class="mtoggle"><input type="checkbox" class="ff-mcp" value="${esc(m.name)}"${allow.includes(m.name)?" checked":""}> ${esc(m.display)}</label>`).join("");
   const need=factoryNeed();
-  return `<form class="aform fv-form" id="fv-form">
+  return `<form class="aform fv-form" id="fv-form" data-on="${on}" novalidate>
     ${need?`<div class="hwarns"><span class="hwarn">${esc(need)}</span></div>`:""}
     <div class="uigroup"><h4>1. GitHub board</h4>
     <div id="fv-board"></div>
@@ -227,13 +229,32 @@ function resetFactorySetup(){
   paintFactoryBoard();
 }
 
+/* It stopped (or started) under an open edit: the old form would save a NEW factory while still
+   saying "Save changes". Rebuild it for the new state, keeping what was typed. */
+function carryFactoryEdits(old){
+  const was=[...old.querySelectorAll("input,select,textarea")].map(x=>[x.id,x.value,x.checked]);
+  resetFactorySetup();
+  FACTORY_DIRTY=true;
+  const form=document.getElementById("fv-form");
+  was.forEach(([id,value,checked])=>{
+    if(id){ const x=document.getElementById(id); if(x) x.value=value; }
+    else form.querySelectorAll(".ff-mcp").forEach(x=>{ if(x.value===value) x.checked=checked; });
+  });
+  document.getElementById("ff-reset").hidden=false;
+  document.getElementById("ff-err").textContent=FACTORY.state.enabled
+    ? "The factory was turned on while you were editing. Saving now changes the running setup."
+    : "The factory stopped while you were editing. Saving now sets up a new one, with fresh counters.";
+  syncFactorySave();
+}
+
 async function saveFactory(form){
   const s=FACTORY.state, err=document.getElementById("ff-err"), btn=document.getElementById("ff-save");
   err.textContent="";
   if(!val("ff-seed")){ err.textContent="Say what the factory should build."; return; }
   if(!(+val("ff-budget")>0)){ err.textContent="Set a budget above $0."; return; }
+  if(+val("ff-every")<5){ err.textContent="Check for work every 5 minutes or more (under Advanced)."; return; }
   // The API keeps seconds; an interval left alone goes back exactly as stored.
-  const mins=+val("ff-every")||30, was=s.sprint_every_s||1800;
+  const mins=+val("ff-every"), was=s.sprint_every_s||1800;
   const body={repo:val("ff-repo")||s.repo, seed:document.getElementById("ff-seed").value,
     budget_usd:+val("ff-budget"), wip:+val("ff-wip")||1, sprint_every_s:mins===Math.round(was/60)?was:mins*60,
     max_idle_sprints:+val("ff-idle")||3, max_tickets:+val("ff-tickets")||5,
@@ -246,8 +267,8 @@ async function saveFactory(form){
   btn.textContent=label;
   if(!ok) return;
   toast("Factory setup saved","ok");
-  await loadFactory();
-  resetFactorySetup();
+  FACTORY_DIRTY=false;                                    // before the reload: a first save flips off -> on
+  if(await loadFactory()!==false) resetFactorySetup();    // a failed reload keeps what was typed on screen
 }
 
 poll(()=>document.getElementById("factoryview").hidden?POLL_SKIP:loadFactory(), 15000);

@@ -10471,6 +10471,17 @@ class FactoryModeTests(unittest.TestCase):
         form = ui_src().split("function showBoardForm()")[1]
         self.assertIn("const config={...c, enabled:", form[:form.index("\n}\n")])
 
+    def test_setup_never_leaves_refusals_to_native_validation(self):
+        """A native check on a field inside the closed Advanced block refuses the save with no
+        message at all, and `step=1` refused a stored $12.50 budget."""
+        from test_support import ui_src
+        self.assertRegex(ui_src(), r'<form class="aform fv-form"[^>]* novalidate>')
+
+    def test_an_edit_open_when_the_factory_stops_is_rebuilt_not_left_stale(self):
+        from test_support import ui_src
+        ui = ui_src()
+        self.assertIn("form.dataset.on!==String(!!FACTORY.state.enabled)) carryFactoryEdits(form)", ui)
+
     def test_the_activity_log_is_paged(self):
         from test_support import ui_src
         ui = ui_src()
