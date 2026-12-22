@@ -1,8 +1,8 @@
 """Quiet hours + push digest: an informational push is HELD and later sent as one summary.
 
-Only pushes nobody is blocked on are ever held (`HOLDABLE`); a gate, a question, a needs-human
-or a reaper push always rings, because parking those until morning is the failure the gate
-push's retry exists to prevent. `priority="max"` also always rings.
+Only pushes nobody is blocked on are ever held (`HOLDABLE`); a gate or a question always rings,
+because a live run is parked behind it. A needs-human or reaper push is about a run that is
+already over: quiet hours hold it, the daily digest never does. `priority="max"` always rings.
 
 Settings (Admin → Runtime settings), whole hours in `scheduler.local_tz_name()`, -1 = off:
   quiet_start_h / quiet_end_h — the window holdable pushes are held in (may cross midnight).
@@ -24,8 +24,8 @@ from ui import trace
 
 QUEUE = os.path.join(config.DATA_DIR, "digest-queue.json")
 SCHED_ID = "digest"     # must NOT start with "otto-": scheduler's orphan-GC owns that namespace
-HOLDABLE = ("complete", "info", "attention")
-QUIET_ONLY = ("attention",)   # a sweep ping: held by quiet hours, never by the daily digest
+QUIET_ONLY = ("attention", "terminal", "reaper")   # held by quiet hours, never by the daily digest
+HOLDABLE = ("complete", "info") + QUIET_ONLY
 MAX_ITEMS = 200         # a queue nobody flushes must not grow without bound
 _SHOWN = 12             # titles listed in the one digest push; the rest are counted
 BRIEF_MIN_TITLES = 3    # fewer distinct titles than this: the list already says it all
@@ -92,6 +92,16 @@ def is_due(now, k, last_flush_ts):
     if digest_h is None:
         return True
     return (last_flush_ts or 0) < _due_mark(now, digest_h).timestamp()
+
+
+def due_items(items, now, k, last_flush_ts):
+    """The held items to send now: all of them in an open slot, and the QUIET_ONLY ones as soon as
+    quiet hours end — a needs-human held at 03:00 must not wait for an 18:00 digest."""
+    if is_due(now, k, last_flush_ts):
+        return list(items)
+    if in_quiet(now, k):
+        return []
+    return [i for i in items if i.get("kind") in QUIET_ONLY]
 
 
 def should_flush(now, k, last_flush_ts, has_items):
@@ -185,17 +195,22 @@ def flush(now_ts=None, send=None, brief_fn=None):
     # window where a timed-out activity or a restart loses the held items.
     peek = storage.read_json(QUEUE, {}) or {}
     lead = None
-    if peek.get("items") and is_due(local_now(now_ts), k, peek.get("last_flush")):
-        lead = (brief_fn or brief)(peek["items"])
+    ready = due_items(peek.get("items", []), local_now(now_ts), k, peek.get("last_flush"))
+    if ready:
+        lead = (brief_fn or brief)(ready)
 
     def _take(st):
         items = st.get("items", [])
-        if not is_due(local_now(now_ts), k, st.get("last_flush")):
+        due = due_items(items, local_now(now_ts), k, st.get("last_flush"))
+        slot = is_due(local_now(now_ts), k, st.get("last_flush"))
+        if not due and not slot:
             return storage.UNCHANGED
         # An EMPTY due slot is spent too: else a push held later that day is flushed on the
         # next tick instead of at the next digest hour.
-        claimed["items"], claimed["last"] = items, st.get("last_flush")
-        st["items"], st["last_flush"] = [], now_ts
+        claimed["items"], claimed["last"] = due, st.get("last_flush")
+        st["items"] = [i for i in items if i not in due]
+        if slot:                          # an early QUIET_ONLY send leaves the daily slot unspent
+            st["last_flush"] = now_ts
         return st
     storage.mutate_json(QUEUE, _take, {})
     items = claimed.get("items")

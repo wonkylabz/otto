@@ -1046,6 +1046,26 @@ def finalize_terminal(payload: dict) -> dict:
                            payload.get("reason", "failed"), detail=payload.get("detail", ""),
                            repo=payload.get("repo"), times=payload.get("times"))
     import privacy
+    if not _factory_answers(wid, payload.get("reason")):
+        _push_terminal(payload, wid, delivery, privacy)
+    reply_to = payload.get("reply_to") or {}
+    owner = integrations.for_kind(reply_to.get("kind"))
+    hook = (owner.on_needs_human(reply_to) if owner is not None and owner.on_needs_human else None) or {}
+    return {"audited": True, "moved": bool(hook.get("moved")), "labelled": bool(hook.get("labelled"))}
+
+
+def _factory_answers(wid, reason):
+    """The Needs-you board's own test (`factory.triaged`). Unreadable state pushes: a spare ring
+    beats a lost one."""
+    import factory
+    try:
+        return factory.triaged(wid, reason)
+    except Exception as e:  # noqa: BLE001
+        activity.logger.warning(f"factory state unreadable ({e}) — pushing anyway")
+        return False
+
+
+def _push_terminal(payload, wid, delivery, privacy):
     # The terminal `detail` is free text of unknown provenance — a caught exception string, a
     # delivery status carrying the Slack channel id, a strict-stop message. The REASON is already
     # in the title, so the detail goes in the content-gated half with the request rather than in
@@ -1063,10 +1083,6 @@ def finalize_terminal(payload: dict) -> dict:
                     # anything (128 of these in 30 days).
                     priority="high", kind="terminal",
                     wid=wid)
-    reply_to = payload.get("reply_to") or {}
-    owner = integrations.for_kind(reply_to.get("kind"))
-    hook = (owner.on_needs_human(reply_to) if owner is not None and owner.on_needs_human else None) or {}
-    return {"audited": True, "moved": bool(hook.get("moved")), "labelled": bool(hook.get("labelled"))}
 
 
 @activity.defn

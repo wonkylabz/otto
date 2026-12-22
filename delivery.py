@@ -40,7 +40,7 @@ _NTFY_PRIORITY = {"min": 1, "low": 2, "default": 3, "high": 4, "max": 5, "urgent
 # A push nobody is blocked on ("complete") is not worth a health signal or a token — only the
 # ones a human is waiting behind get the extra machinery.
 _BLOCKING_KINDS = (None, "approval", "clarify", "terminal", "reaper")
-# Everything outside _BLOCKING_KINDS may be held by quiet hours / the digest (digest.HOLDABLE).
+# What quiet hours / the digest may hold is a separate list: digest.HOLDABLE.
 
 
 def _prune(state, now):

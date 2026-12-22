@@ -889,7 +889,7 @@ def disable(reason="manual", detail=""):
                            f"merged PRs: {before.get('merged')}",
                            f"spent: {_usd(spent(before))} of ${before.get('budget_usd')}"],
                     detail=detail or None, tags=["factory"],
-                    priority="default" if reason in ("done", "manual") else "high")
+                    priority="default" if reason in ("done", "manual") else "high", kind="terminal")
     return state
 
 
