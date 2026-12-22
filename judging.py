@@ -689,8 +689,8 @@ def prior_rounds_note(noun, prior, since=None):
         "Raise a NEW finding only if it is must-fix or should-fix on its own merits.")
     status = (
         "Under the title of each earlier finding, before anything else about it, put a line that "
-        "is exactly `Status: RESOLVED` or `Status: OPEN`. A finding that needed no change is "
-        "RESOLVED; one fixed only in part is OPEN.\n"
+        "is exactly `Status: RESOLVED` or `Status: OPEN`, with any explanation on the next line. A "
+        "finding that needed no change is RESOLVED; one fixed only in part is OPEN.\n"
     ) if noun == "review" else ""
     return (
         f"\n\nThis is a follow-up {noun}: earlier rounds raised findings and a fix round "
@@ -951,19 +951,36 @@ _NOT_A_QUALIFIER_RE = re.compile(
 _TURNS_RE = re.compile(r"\W*(?:but|however|yet|still|except|though|although)\b", re.I)
 
 
-# …or as a sentence of its own mid-line: "broke the first apply. **Resolved.** The fix gates it."
-_ALONE_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)\.[^\w\n]*\s", re.I)
-# The line `prior_rounds_note` asks for under a finding's title, or a bare status in its place.
-_STATUS_LINE_RE = re.compile(r"\W*status\W*:\W*(?=(?:resolved|fixed|addressed|open|unresolved|not|partial\w*)\b)", re.I)
-_BARE_STATUS_RE = re.compile(r"[^\w\n]*(?=(?:resolved|fixed|addressed)[*_]*(?:[.,;:!]|\s*[\u2014\u2013-]|\s*$))", re.I)
+# …or a bold sentence of its own mid-line: "broke the first apply. **Resolved.** The fix gates it."
+# Bold only: a plain "Fixed." or "Resolved, unlike…" is as often prose about something else.
+_BOLD_RESOLVED = r"\*\*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)(?:\.\*\*|\*\*\.)(?=\s|$)"
+_ALONE_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*" + _BOLD_RESOLVED, re.I)
+_BELOW_RESOLVED_RE = re.compile(r"\n[ \t]*(?![-*+][ \t]|#)[^\w\n*]*" + _BOLD_RESOLVED + r"([^\n]*)", re.I)
+_REMAINS_RE = re.compile(r"\b(?:but|however|yet|still|except|though|although|remains?|another|a\s+second|unchanged|not)\b"
+                         r"|n['\u2019]t\b", re.I)
+# The line `prior_rounds_note` asks for under a finding's title. Its first word decides.
+_STATUS_LINE_RE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?[*_`]*status[*_`]*:\W*?((?:resolved|fixed|addressed"
+                             r"|open|unresolved|not|partial\w*)\b[^\n]*)", re.I | re.M)
+# "resolved in a.py, b.py is unchanged" and "resolved items are gone" are not a plain RESOLVED.
+_PLAIN_RESOLVED_RE = re.compile(r"(?:resolved|fixed|addressed)\b[ \t]*(?:[^\w\s]|$)", re.I)
+_NEXT_ITEM_RE = re.compile(r"^(?:#|---|\*\*(?!`|status\b)|(?:[-*+]|\d+[.)])[ \t]+(?!\W*status\b))", re.I | re.M)
 
 
 def _status_below(after):
-    """The status on the first line under a finding's title: True resolved, False open, None when
-    that line is not a status. Only that line, so a neighbour's status is never read. Pure."""
-    line = after.lstrip().split("\n", 1)[0]
-    m = _STATUS_LINE_RE.match(line) or _BARE_STATUS_RE.match(line)
-    return _says_resolved(" - " + line[m.end():]) if m else None
+    """The status under a finding's title: True resolved, False open, None when it has none. Read
+    from the lines touching the title, or the first line after a blank; never past the next item,
+    whose status is its own. Pure."""
+    touching = not re.match(r"[ \t]*\n[ \t]*\n", after)
+    block = after.lstrip()
+    block = re.split(r"\n[ \t]*\n" if touching else r"\n", block, maxsplit=1)[0]
+    item = _NEXT_ITEM_RE.search(block)
+    block = block[:item.start()] if item else block
+    m = _STATUS_LINE_RE.search(block)
+    if m:
+        return (bool(_PLAIN_RESOLVED_RE.match(m.group(1))) and _says_resolved(" - " + m.group(1))
+                and not _TURNS_RE.match(block[m.end():]))
+    m = _BELOW_RESOLVED_RE.match(after)
+    return True if m and not _REMAINS_RE.search(m.group(1)) else None
 
 
 def _says_resolved(text):
@@ -971,7 +988,7 @@ def _says_resolved(text):
     m = _RESOLVED_RE.search(text)
     if not m:
         alone = _ALONE_RESOLVED_RE.search(text)
-        return (not _TURNS_RE.match(text[alone.end():]) if alone
+        return (not _REMAINS_RE.search(text[alone.end():]) if alone
                 else bool(_ENDS_RESOLVED_RE.search(text)))
     sentence, *rest = re.split(r"\.\W*\s", _NOT_A_QUALIFIER_RE.sub("", text[m.end():]), maxsplit=1)
     return not _QUALIFIED_RE.search(sentence) and not (rest and _TURNS_RE.match(rest[0]))
