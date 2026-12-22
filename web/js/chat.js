@@ -1224,7 +1224,8 @@ function quietLabel(st){
     text:st.quiet?`Quiet until ${hh(e)}${n?` · ${n} held`:""}`:`${ups} ${send===null?"sending soon":`held until ${hh(send)}`}`,
     title:(st.quiet?`Quiet hours are on until ${hh(e)}. `:"Quiet hours are off right now. ")
       +(n?`${ups} (finished runs, factory status) will reach your phone as one digest ${when}. `:"Nothing is held yet. ")
-      +"Approvals, questions and anything needing you still ring. Admin → Runtime settings → Notifications.",
+      +(st.quiet&&send!==e?`A run that ended needing you is sent at ${hh(e)}. `:"")
+      +"Approvals and questions always ring. Admin → Runtime settings → Notifications.",
   };
 }
 function applyQuiet(st){

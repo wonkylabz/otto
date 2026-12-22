@@ -1661,11 +1661,18 @@ class DigestDecisionTests(unittest.TestCase):
         import digest
         k = {"quiet_start_h": 0, "quiet_end_h": 23, "digest_hour": 8}
         now = self._at(3)
-        for kind in delivery._BLOCKING_KINDS + ("digest",):
+        for kind in (None, "approval", "clarify", "digest"):
             self.assertFalse(digest.should_hold(kind, 3, now, k, tick_s=900), kind)
         self.assertFalse(digest.should_hold("complete", 5, now, k, tick_s=900))
         self.assertTrue(digest.should_hold("complete", 2, now, k, tick_s=900))
         self.assertTrue(digest.should_hold("info", 3, now, k, tick_s=900))
+
+    def test_a_finished_failure_waits_out_quiet_hours_but_not_the_digest(self):
+        import digest
+        k = {"quiet_start_h": 20, "quiet_end_h": 7, "digest_hour": 18}
+        for kind in ("terminal", "reaper"):
+            self.assertTrue(digest.should_hold(kind, 4, self._at(3), k, tick_s=900), kind)
+            self.assertFalse(digest.should_hold(kind, 4, self._at(12), k, tick_s=900), kind)
 
     def test_nothing_is_held_with_the_flush_tick_off(self):
         import digest
@@ -1780,6 +1787,30 @@ class DigestPushTests(unittest.TestCase):
         self.assertEqual(digest.flush(now_ts=at(15)), {"sent": 0})         # waits for tomorrow
         self.assertEqual(len(self._queued()), 1)
         self.assertEqual(storage.read_json(digest.QUEUE, {})["last_flush"], at(9))
+
+    def test_a_held_needs_human_is_sent_when_quiet_hours_end(self):
+        # Digest at 18:00, quiet 20-07: held at 03:00, it must not wait until 18:00.
+        import digest
+        import storage
+        from datetime import datetime
+        at = lambda h, d=10: datetime(2026, 12, d, h, 30).timestamp()  # noqa: E731
+        clock = {"now": at(3)}
+        digest.local_now = lambda ts=None: datetime.fromtimestamp(clock["now"] if ts is None else ts)
+        self.addCleanup(setattr, digest, "local_now", self._local_now)
+        os.environ.update(OTTO_DIGEST_HOUR="18", OTTO_QUIET_START_H="20", OTTO_QUIET_END_H="7")
+        slot = at(18, 9)
+        storage.mutate_json(digest.QUEUE, lambda st: {**st, "last_flush": slot}, {})
+        delivery.notify("Otto needs you: budget_exceeded", kind="terminal", wid="web-1")
+        delivery.notify("Otto finished: a", kind="complete", priority="low", wid="web-2")
+        self.assertEqual(self.posts, [])
+        self.assertEqual(digest.flush(now_ts=at(6)), {"sent": 0})
+        self.assertEqual(digest.flush(now_ts=at(7), send=lambda t, lines: False)["sent"], 0)
+        self.assertEqual(len(self._queued()), 2)                  # a dead broker loses neither
+        self.assertEqual(digest.flush(now_ts=at(7)), {"sent": 1})
+        self.assertIn("budget_exceeded", self.posts[0]["message"])
+        self.assertEqual([i["kind"] for i in self._queued()], ["complete"])
+        self.assertEqual(storage.read_json(digest.QUEUE, {})["last_flush"], slot)
+        self.assertEqual(digest.flush(now_ts=at(18), send=lambda t, lines: True), {"sent": 1})   # the daily slot was unspent
 
     def test_a_failed_flush_retries_on_the_next_tick(self):
         import digest
@@ -1909,6 +1940,7 @@ class DigestWiringTests(unittest.TestCase):
             ({**base, "quiet": True, "held": 0}, "Quiet until 07:00"),
             ({**base, "digest_hour": 6, "quiet": False, "held": 1}, "1 notification held until 07:00"),
             ({**off, "quiet": False, "held": 2}, "2 notifications sending soon"),
+            ({**base, "digest_hour": 18, "quiet": True, "held": 2}, "Quiet until 07:00 · 2 held"),
         ]
         js = fn + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}.map(c=>{{const l=quietLabel(c);return [l.text,l.title]}})))"
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
@@ -1916,6 +1948,9 @@ class DigestWiringTests(unittest.TestCase):
         got = json.loads(out.stdout)
         self.assertEqual([text for text, _ in got], [want for _, want in cases])
         self.assertIn("14 notifications (", got[0][1])
+        # A failed run held overnight goes out at 07:00, not with the 18:00 digest.
+        self.assertIn("digest at 18:00. A run that ended needing you is sent at 07:00.", got[5][1])
+        self.assertNotIn("anything needing you still ring", src)
         self.assertNotIn("update", json.dumps(got))   # it sits beside the Update button
 
 

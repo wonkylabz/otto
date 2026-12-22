@@ -1039,12 +1039,32 @@ def finalize_terminal(payload: dict) -> dict:
     QA fail/inconclusive, or a budget stop). Writes a durable terminal audit row and, for a
     board-sourced run, moves the stuck card OUT of In Progress to the Blocked column and stamps a
     `needs-human` label (the label survives a board with no Blocked column). Never raises."""
-    import delivery
     import integrations
     wid = payload.get("wid")
     engine.record_terminal(wid, payload.get("request", ""), payload.get("cap"),
                            payload.get("reason", "failed"), detail=payload.get("detail", ""),
                            repo=payload.get("repo"), times=payload.get("times"))
+    if not _factory_answers(wid, payload.get("reason")):
+        _push_terminal(payload)
+    reply_to = payload.get("reply_to") or {}
+    owner = integrations.for_kind(reply_to.get("kind"))
+    hook = (owner.on_needs_human(reply_to) if owner is not None and owner.on_needs_human else None) or {}
+    return {"audited": True, "moved": bool(hook.get("moved")), "labelled": bool(hook.get("labelled"))}
+
+
+def _factory_answers(wid, reason):
+    """The Needs-you board's own test (`factory.triaged`). Unreadable state pushes: a spare ring
+    beats a lost one."""
+    import factory
+    try:
+        return factory.triaged(wid, reason)
+    except Exception as e:  # noqa: BLE001
+        activity.logger.warning(f"factory state unreadable ({e}) — pushing anyway")
+        return False
+
+
+def _push_terminal(payload):
+    import delivery
     import privacy
     # The terminal `detail` is free text of unknown provenance — a caught exception string, a
     # delivery status carrying the Slack channel id, a strict-stop message. The REASON is already
@@ -1062,11 +1082,7 @@ def finalize_terminal(payload: dict) -> dict:
                     # it at the same urgency as a live gate is what makes the gate stop meaning
                     # anything (128 of these in 30 days).
                     priority="high", kind="terminal",
-                    wid=wid)
-    reply_to = payload.get("reply_to") or {}
-    owner = integrations.for_kind(reply_to.get("kind"))
-    hook = (owner.on_needs_human(reply_to) if owner is not None and owner.on_needs_human else None) or {}
-    return {"audited": True, "moved": bool(hook.get("moved")), "labelled": bool(hook.get("labelled"))}
+                    wid=payload.get("wid"))
 
 
 @activity.defn

@@ -10447,6 +10447,18 @@ class FactoryModeTests(unittest.TestCase):
         # Nobody triages a held or stopped line: its cards are a human's again.
         self.assertFalse(t(t78, "qa_fail", {**st, "held": {"since": "x"}}))
         self.assertFalse(t(t78, "qa_fail", {**st, "enabled": False}))
+        # The phone follows the board: a card the factory answers never rings.
+        import activities
+        import delivery
+        for state, reason, rings in ((st, "qa_inconclusive", 0), (st, "delivery_failed", 1),
+                                     ({**st, "held": {"since": "x"}}, "qa_inconclusive", 1),
+                                     (OSError("unreadable"), "qa_inconclusive", 1)):
+            load = {"side_effect": state} if isinstance(state, Exception) else {"return_value": state}
+            with unittest.mock.patch.object(self.factory, "load", **load), \
+                    unittest.mock.patch.object(activities.engine, "record_terminal") as row, \
+                    unittest.mock.patch.object(delivery, "notify") as push:
+                activities.finalize_terminal({"wid": t78, "reason": reason})
+            self.assertEqual((push.call_count, row.call_count), (rings, 1), (reason, rings))
         # A superseded sprint is hidden whatever state it ended in, needs_human set or not.
         import inspect
         src = server_src()

@@ -972,8 +972,8 @@ NTFY_URL = os.environ.get("OTTO_NTFY_URL", "https://ntfy.sh")
 # default — the human-blocking pushes above are the load-bearing ones; a busy interactive
 # session would otherwise ping on every finished turn.
 NTFY_ON_COMPLETE = os.environ.get("OTTO_NTFY_ON_COMPLETE", "").lower() in ("1", "true", "yes", "on")
-# Quiet hours + digest (digest.py): whole local hours, -1 = off. Only informational pushes are
-# ever held; anything a human is blocked behind always rings.
+# Quiet hours + digest (digest.py): whole local hours, -1 = off. A push a live run
+# is blocked behind (approval, question) always rings.
 QUIET_START_H = int(os.environ.get("OTTO_QUIET_START_H", "-1"))
 QUIET_END_H = int(os.environ.get("OTTO_QUIET_END_H", "-1"))
 DIGEST_HOUR = int(os.environ.get("OTTO_DIGEST_HOUR", "-1"))

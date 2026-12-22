@@ -158,7 +158,7 @@ const SETTING_HELP={
   knowledge_inject_chars:["Knowledge per run — chars","A matching doc that fits goes in whole, else its matching passages."],
   attachment_max_mb:["Attachment max MB","Largest file a chat accepts."],
   attachment_max_count:["Attachments per message","Files per chat message."],
-  quiet_start_h:["Quiet hours — start hour","Local hour (0-23) informational pushes start being held: a finished run, factory paused/resumed. Approvals, questions and needs-you pushes always ring. -1 = off."],
+  quiet_start_h:["Quiet hours — start hour","Local hour (0-23) informational pushes start being held: a finished run, factory status, a run that ended needing you. Approvals and questions always ring. -1 = off."],
   quiet_end_h:["Quiet hours — end hour","Local hour (0-23) quiet hours end; everything held is sent then as ONE digest push. May be earlier than the start (crosses midnight). -1 = off."],
   digest_hour:["Daily digest hour","Local hour (0-23) to send ONE summary of informational pushes, which are then always held instead of ringing one by one. Never sent inside quiet hours. -1 = off."],
   digest_summarize:["Digest brief","Lead the digest push with a short brief of what it lists, written by the Triage model. Skipped when the list is too short to need one."],
