@@ -10455,6 +10455,22 @@ class FactoryModeTests(unittest.TestCase):
         from test_support import ui_src
         self.assertIn('if(!FACTORY_DIRTY && !FACTORY_BUSY) paintFactory("fv-setup"', ui_src())
 
+    def test_setup_opens_the_board_form_on_fresh_config_and_locks_it_while_on(self):
+        """The Events card may never have loaded, so its form would save blanks; and turning the
+        factory off restores the board config from before, undoing any edit made while on."""
+        from test_support import ui_src
+        ui = ui_src()
+        fn = ui[ui.index("async function openFactoryBoard"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertLess(fn.index("BOARD_CFG=d.config"), fn.index("showBoardForm()"))
+        self.assertLess(fn.index("showBoardForm()"), fn.index("afterFormModal(loadFactory)"))
+        self.assertIn('${on?"":`<button type="button" class="addbtn" data-board>', ui)
+
+    def test_the_board_form_keeps_config_keys_it_has_no_field_for(self):
+        from test_support import ui_src
+        form = ui_src().split("function showBoardForm()")[1]
+        self.assertIn("const config={...c, enabled:", form[:form.index("\n}\n")])
+
     def test_turning_the_factory_off_asks_first(self):
         from test_support import ui_src
         ui = ui_src()

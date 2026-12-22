@@ -36,6 +36,11 @@
   font-size: calc(12px*var(--fs)); color: var(--accent); background: var(--accent-soft); }
 .fv-form > div:not([class]) { display: flex; flex-direction: column; gap: 10px; }
 .fv-form textarea.prosearea { min-height: 130px; }
+.fv-board { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 8px; font-size: calc(13px*var(--fs)); }
+.fv-board a { color: var(--accent); }
+.fv-ok, .fv-no { padding: 3px 10px; border-radius: 999px; font-size: calc(12px*var(--fs)); font-weight: 600; }
+.fv-ok { color: var(--ok); background: var(--ok-soft); }
+.fv-no { color: var(--warn); background: var(--warn-soft); }
 .fv-mcps { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .fv-form .mtoggle { margin: 0; color: var(--text); }
 .fv-form summary { cursor: pointer; margin: 8px 0 0; }

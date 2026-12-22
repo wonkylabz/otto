@@ -40,6 +40,7 @@ async function loadFactory(){
   paintFactory("fv-status", factoryStatusHTML(), bindFactoryStatus);
   paintFactory("fv-log", factoryLogHTML());
   if(!FACTORY_DIRTY && !FACTORY_BUSY) paintFactory("fv-setup", factorySetupHTML(), bindFactorySetup);
+  paintFactoryBoard();
 }
 
 /* Only when the markup moved: a poll must not drop focus or a hover for nothing. */
@@ -124,21 +125,21 @@ function factorySetupHTML(){
   const num=(id,label,v,min,tip)=>`<div><label for="${id}">${label}</label><input id="${id}" type="number" min="${min}" step="1" value="${esc(""+v)}">
       <span class="sk-help">${tip}</span></div>`;
   const mcps=FACTORY.mcps.map(m=>`<label class="mtoggle"><input type="checkbox" class="ff-mcp" value="${esc(m.name)}"${allow.includes(m.name)?" checked":""}> ${esc(m.display)}</label>`).join("");
-  const need=!FACTORY.temporal?"The factory needs Temporal. Start Otto with ./run.sh."
-    :!FACTORY.board?"Connect a GitHub board first: Events → Board queue."
-    :!names.length?"Register a repo first: Admin → Project repos.":"";
+  const need=factoryNeed();
   return `<form class="aform fv-form" id="fv-form">
     ${need?`<p class="fv-warn">${esc(need)}</p>`:""}
-    <h3><i>1</i>What to build</h3>
+    <h3><i>1</i>GitHub board</h3>
+    <div id="fv-board"></div>
+    <h3><i>2</i>What to build</h3>
     <label for="ff-repo">Repo</label>
     <select id="ff-repo" ${on?"disabled":""}>${opts||'<option value="">No repos registered</option>'}</select>
     <span class="sk-help">${on?"Turn the factory off to change the repo.":"An empty repo starts a new project. One with code gets finished or extended."}</span>
     <label for="ff-seed">What should it build?</label>
     <textarea id="ff-seed" class="prosearea" placeholder="A browser roguelike where you play a lighthouse keeper…">${esc(s.seed||"")}</textarea>
     <span class="sk-help">Becomes <code>GOALS.md</code> in the repo. If that file already exists it's kept, so edit it there to change direction.</span>
-    <h3><i>2</i>Spending limit</h3>
+    <h3><i>3</i>Spending limit</h3>
     ${num("ff-budget","Total budget (USD)",s.budget_usd||"",1,"The factory stops when it has spent this much.")}
-    <h3><i>3</i>Tools it may use</h3>
+    <h3><i>4</i>Tools it may use</h3>
     <span class="sk-help">Nobody approves its actions, so leave mail, chat and home servers off.</span>
     <div class="fv-mcps">${mcps||'<span class="sk-help">No MCP servers enabled.</span>'}</div>
     <details><summary>Advanced</summary><div class="fv-adv">
@@ -148,16 +149,54 @@ function factorySetupHTML(){
       ${num("ff-idle","Give up after",s.max_idle_sprints||3,1,"Sprints in a row with nothing merged.")}
     </div></details>
     <div class="ferr" id="ff-err" role="alert"></div>
-    <div class="factions"><button type="submit" class="btn approve" id="ff-save"${on||need?" disabled":""}>${on?"Save changes":"Save setup"}</button>
+    <div class="factions"><button type="submit" class="btn approve" id="ff-save">${on?"Save changes":"Save setup"}</button>
       <button type="button" class="btn decline" id="ff-reset" hidden>Discard changes</button></div>
     ${on?"":'<span class="sk-help">Saving starts nothing. The factory waits on hold until you press Start.</span>'}
   </form>`;
 }
 
+const factoryNeed=()=>!FACTORY.temporal?"The factory needs Temporal. Start Otto with ./run.sh."
+  :!FACTORY.repos.length&&!FACTORY.state.repo?"Register a repo first: Admin → Project repos.":"";
+
+/* The board step paints apart from the form around it, so connecting a board shows up without
+   dropping unsaved edits. Locked while on: turning off restores the board config saved at the start. */
+function paintFactoryBoard(){
+  const s=FACTORY.state, on=!!s.enabled, m=/\/(?:orgs|users)\/([^/]+)\/projects\/(\d+)/.exec(FACTORY.board);
+  paintFactory("fv-board", FACTORY.board
+    ? `<div class="fv-board"><span class="fv-ok">Connected</span>
+        <a href="${esc(FACTORY.board)}" target="_blank" rel="noopener">${esc(m?`${m[1]} / project ${m[2]}`:FACTORY.board)}</a>
+        ${on?"":`<button type="button" class="addbtn" data-board>Change</button>`}</div>
+      <span class="sk-help">${on?"Turn the factory off to change the board.":"The factory plans and tracks its tickets here."}</span>`
+    : `<div class="fv-board"><span class="fv-no">Not connected</span>
+        <button type="button" class="btn approve sm" data-board>Connect board</button>
+        <button type="button" class="addbtn" data-guide="github">Show me how</button></div>
+      <span class="sk-help">The factory plans and tracks its tickets on a GitHub Projects board. It needs columns for ready, in progress, review, done and blocked.</span>`,
+    el=>{ const b=el.querySelector("[data-board]"); if(b) b.addEventListener("click",()=>openFactoryBoard(b)); });
+  syncFactorySave();
+}
+
+/* The Events tab's own form, handed fresh config: it may never have loaded, and would save blanks. */
+async function openFactoryBoard(btn){
+  btn.disabled=true;
+  try {
+    const d=await getJSON("/api/board-config");
+    BOARD_CFG=d.config||{}; BOARD_URL=d.url||"";
+    showBoardForm();
+    afterFormModal(loadFactory);
+  } catch(e){ toast("couldn't open the board settings: "+e.message); }
+  finally { btn.disabled=false; }
+}
+
+function syncFactorySave(){
+  const save=document.getElementById("ff-save");
+  if(FACTORY_BUSY) return;
+  save.disabled=!!factoryNeed() || !FACTORY.board || (!!FACTORY.state.enabled && !FACTORY_DIRTY);
+  save.title=FACTORY.board?"":"Connect a board first (step 1)";
+}
+
 function bindFactorySetup(el){
   const form=el.querySelector("form"), save=el.querySelector("#ff-save"), reset=el.querySelector("#ff-reset");
-  const blocked=save.disabled && !FACTORY.state.enabled;
-  form.addEventListener("input",()=>{ FACTORY_DIRTY=true; reset.hidden=false; if(!blocked) save.disabled=false; });
+  form.addEventListener("input",()=>{ FACTORY_DIRTY=true; reset.hidden=false; syncFactorySave(); });
   reset.addEventListener("click",resetFactorySetup);
   form.addEventListener("submit",e=>{ e.preventDefault(); if(!save.disabled) saveFactory(form); });
 }
@@ -168,6 +207,7 @@ function resetFactorySetup(){
   el._painted=null;
   paintFactory("fv-setup", factorySetupHTML(), bindFactorySetup);
   el.querySelector("details").open=open;
+  paintFactoryBoard();
 }
 
 async function saveFactory(form){

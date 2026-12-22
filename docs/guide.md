@@ -141,6 +141,8 @@ PM sprint ─▶ tickets in Ready ─▶ worker builds ─▶ draft PR ─▶ re
     └──────────── playtest of main ◀──────────── queue drained ◀──────────────────────────┘
 ```
 
+- **Setup starts with the board.** Connect or change it there or in Events → Board queue; both edit
+  the same settings. It is locked while the factory is on.
 - **It is unsafe by design, and the switch is the approval.** Tickets on that repo run without
   a gate, and a PR that passes review **and** QA merges itself. Every other ingress stays
   Manual, the Factory tab wears a dot (solid = running, ring = on hold) you can see from any tab, and the global Pause still stops it.
