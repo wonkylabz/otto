@@ -5373,6 +5373,13 @@ class MemoryGcHeaderTests(unittest.TestCase):
         self.assertRegex(src, r"\.fact \+ \.fact \{ border-top: 1px solid")
         self.assertNotRegex(src, r"\.factdel \{[^}]*opacity: 0")
 
+    def test_the_remove_buttons_are_a_real_target(self):
+        """The shared `.remove` is a bare 13x16 glyph; these ones delete stored memory."""
+        sizes = re.findall(r"#memoryview \.job \.remove \{[^}]*?width: (\d+)px; height: (\d+)px", ui_src())
+        self.assertEqual(2, len(sizes), "one desktop rule and one phone rule")
+        for w, h in sizes:
+            self.assertGreaterEqual(min(int(w), int(h)), 24)
+
     def test_deleting_a_row_asks_first(self):
         src = ui_src()
         for sel, path in ((".soldel", "/api/solutions/delete"), (".ruledel", "/api/behaviors/delete")):

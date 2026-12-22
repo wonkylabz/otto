@@ -133,6 +133,7 @@
     border-top: 1px solid var(--line); gap: 8px; }
   #schedulesview .job .jactions .addbtn { min-height: 36px; padding: 0 14px; }
   #schedulesview .job .jactions .remove { margin-left: auto; min-width: 36px; min-height: 36px; font-size: calc(20px*var(--fs)); }
+  #memoryview .job .remove { width: 36px; height: 36px; margin: -6px -10px -6px 0; font-size: calc(20px*var(--fs)); }
 
   /* Wide Admin tables: each row becomes a card; the header row's labels move onto the cells */
   :is(.mpool, .mcptable, .projtable, .captable, .sesstable, .settable) { display: block; width: 100%; table-layout: auto; }
