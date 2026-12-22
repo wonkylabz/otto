@@ -983,6 +983,33 @@ class ReviewCapVerdictVocabularyTests(unittest.TestCase):
         for status in ("", "Not resolved.", "It remains open.", "Resolved?", "Only half resolved."):
             self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
 
+    def test_a_status_line_under_the_title_decides(self):
+        r = "**[suggestion][bug] No timeout**\n%s\nThe client waits forever.\n\nApprove"
+        for status in ("Status: RESOLVED", "**Status:** RESOLVED", "- Status: resolved \u2014 no change needed",
+                       "\nStatus: \u2705 RESOLVED", "\u2705 **Resolved.** The fix adds one."):  # last: gcp#186
+            self.assertEqual(judging.bug_findings(r % status), [], status)
+        for status in ("Status: OPEN", "Status: not resolved", "Status: RESOLVED, but only in dev",
+                       "Status: partially resolved", "**Resolved.** But prod still hangs.",
+                       "Resolved flag is never cleared.", "- Resolved hosts are cached"):
+            self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
+        # It outranks the prose, and a neighbour's status is not this finding's.
+        self.assertEqual(len(judging.bug_findings("[bug] a \u2014 fixed.\nStatus: OPEN\n")), 1)
+        self.assertEqual(judging.bug_findings("[bug] a\nIt hangs.\n\n- b\nStatus: RESOLVED\n"), ["[bug] a"])
+
+    def test_a_status_sentence_in_the_middle_of_the_line_closes_the_finding(self):
+        # gcp#204: the old defect, then "**Resolved.**", then what the fix did.
+        r = "- **[blocking][bug] `main.tf:26`** \u2014 required always, breaking the apply. %s\n"
+        self.assertEqual(judging.bug_findings(r % "**Resolved.** The fix gates it."), [])
+        for status in ("**Resolved.** But prod still breaks.", "**Not resolved.** It is unchanged.",
+                       "Resolved? No. It is unchanged.", "Partly resolved. It is unchanged."):
+            self.assertEqual(len(judging.bug_findings(r % status)), 1, status)
+
+    def test_only_a_follow_up_review_is_asked_for_status_lines(self):
+        prior = [{"findings": "[bug] a", "fix": "done"}]
+        self.assertIn("exactly `Status: RESOLVED` or `Status: OPEN`", judging.prior_rounds_note("review", prior))
+        self.assertNotIn("Status:", judging.prior_rounds_note("QA", prior))
+        self.assertNotIn("Status:", judging.review_request("https://x/pull/1", "r", "a request"))
+
     def test_a_qualified_status_on_the_findings_own_line_is_still_open(self):
         self.assertEqual(len(judging.bug_findings(
             "1. **[blocking][bug] swallowed errors** — **Resolved, but the fix is incomplete.** Exits 0.")), 1)

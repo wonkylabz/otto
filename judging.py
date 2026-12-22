@@ -687,10 +687,16 @@ def prior_rounds_note(noun, prior, since=None):
         "never change your verdict."
         if since else
         "Raise a NEW finding only if it is must-fix or should-fix on its own merits.")
+    status = (
+        "Under the title of each earlier finding, before anything else about it, put a line that "
+        "is exactly `Status: RESOLVED` or `Status: OPEN`. A finding that needed no change is "
+        "RESOLVED; one fixed only in part is OPEN.\n"
+    ) if noun == "review" else ""
     return (
         f"\n\nThis is a follow-up {noun}: earlier rounds raised findings and a fix round "
         "was pushed to the same branch after each. Check FIRST whether each earlier finding is "
         "now resolved in the current diff, and say so per finding.\n"
+        f"{status}"
         "Never ask to undo a change an earlier round required (removing what it asked to add, "
         "or the reverse) unless you name that earlier finding and give the concrete reason it "
         f"was wrong; an unexplained reversal makes the loop oscillate and never finish. "
@@ -945,11 +951,28 @@ _NOT_A_QUALIFIER_RE = re.compile(
 _TURNS_RE = re.compile(r"\W*(?:but|however|yet|still|except|though|although)\b", re.I)
 
 
+# …or as a sentence of its own mid-line: "broke the first apply. **Resolved.** The fix gates it."
+_ALONE_RESOLVED_RE = re.compile(r"[.;]\s+[^\w\n]*(?:now\s+|already\s+)?(?:resolved|fixed|addressed)\.[^\w\n]*\s", re.I)
+# The line `prior_rounds_note` asks for under a finding's title, or a bare status in its place.
+_STATUS_LINE_RE = re.compile(r"\W*status\W*:\W*(?=(?:resolved|fixed|addressed|open|unresolved|not|partial\w*)\b)", re.I)
+_BARE_STATUS_RE = re.compile(r"[^\w\n]*(?=(?:resolved|fixed|addressed)[*_]*(?:[.,;:!]|\s*[\u2014\u2013-]|\s*$))", re.I)
+
+
+def _status_below(after):
+    """The status on the first line under a finding's title: True resolved, False open, None when
+    that line is not a status. Only that line, so a neighbour's status is never read. Pure."""
+    line = after.lstrip().split("\n", 1)[0]
+    m = _STATUS_LINE_RE.match(line) or _BARE_STATUS_RE.match(line)
+    return _says_resolved(" - " + line[m.end():]) if m else None
+
+
 def _says_resolved(text):
     """Does this line give its finding an unqualified resolved status? Pure."""
     m = _RESOLVED_RE.search(text)
     if not m:
-        return bool(_ENDS_RESOLVED_RE.search(text))
+        alone = _ALONE_RESOLVED_RE.search(text)
+        return (not _TURNS_RE.match(text[alone.end():]) if alone
+                else bool(_ENDS_RESOLVED_RE.search(text)))
     sentence, *rest = re.split(r"\.\W*\s", _NOT_A_QUALIFIER_RE.sub("", text[m.end():]), maxsplit=1)
     return not _QUALIFIED_RE.search(sentence) and not (rest and _TURNS_RE.match(rest[0]))
 
@@ -981,11 +1004,18 @@ def bug_findings(review):
         body = body.replace(deferred, "")
     tagged = list(_TAG_RUN_RE.finditer(body))
     titles = [_title(m.group(2)) for m in tagged]
+
+    def closed(m, title):
+        below = _status_below(body[m.end():])
+        if below is not None:
+            return below
+        # Two findings under one title: a status further down cannot say which of them it closes.
+        return _says_resolved(m.group(2)) or (
+            titles.count(title) == 1 and _closed_in_a_list(title, body[m.end():]))
+
     return [m.group(0).strip() for m, title in zip(tagged, titles)
             if "[bug]" in m.group(1).lower() and "[praise]" not in m.group(1).lower()
-            and not _says_resolved(m.group(2))
-            # Two findings under one title: a status cannot say which of them it closes.
-            and not (titles.count(title) == 1 and _closed_in_a_list(title, body[m.end():]))]
+            and not closed(m, title)]
 
 
 def error_verdict(result):

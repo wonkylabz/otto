@@ -59,7 +59,7 @@ Both loops are ONE parameterised body — `wf_postpr._run_fix_loop` over `_LOOPS
 - **The repo's declared suite runs BEFORE each round's reviewer, under `bwrap` or not at all** (`repo_checks`) — a FAIL skips the reviewer and steers the fix; a PASS is a judge FACT, never a verdict; undeclared is never shown as passed (`RepoChecksTests`).
 - **The check command never travels in a snapshot** — importing one would run a stranger's shell on this machine (`RepoChecksTests`).
 - **A post-PR round stamps `verdict_source` — its verdict is about the PR, not the capability** — a round raising must-fix findings booked the reviewer as failing (`ScorecardTests`).
-- **The review judge keeps the REVIEWER's severities; a tagged cap's own closing line is its verdict** (`_REVIEW_TAGS`) — only `[blocking]`/`[bug]` is must-fix, floored by `bug_findings` (`ReviewJudgeCoverageTests`, `ReviewCapVerdictVocabularyTests`).
+- **The review judge keeps the REVIEWER's severities; a tagged cap's own closing line is its verdict** (`_REVIEW_TAGS`) — only `[blocking]`/`[bug]` is must-fix, floored by `bug_findings`, `Status:` line first (`ReviewJudgeCoverageTests`, `ReviewCapVerdictVocabularyTests`).
 - **A later review round reads only the fix** (`prior_rounds_note(since=)`) — the rest goes under `## Follow-ups` (`PriorRoundsNoteTests`).
 - **An errored fix round, or a dead review/QA activity, ENDS the loop inconclusive** (`WorkflowReviewLoopTests`) — re-judging reaches the same verdict; an open PR is never a failed run.
 - **A post-PR round runs on the operator's backend; a local/Codex death gets ONE Claude re-run** (`WorkflowReviewLoopTests`) — one-shot loops, nothing else covers it. Not a dead activity; strict: local.

@@ -25,6 +25,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **A follow-up review now states each earlier finding's status on a line of its own.** Otto had to read "resolved" out of prose, and two more wordings slipped past it, so an approved PR went to a fix round with nothing to fix and then to Needs you. Restart the worker to pick it up.
 - **The factory no longer pushes "Otto needs you" for a ticket it is about to retry itself.** The Needs-you board already hid those cards, but the phone push never checked. A reason the factory can't handle, a held factory or a stopped one still pushes. Restart the worker to pick it up.
 - **Quiet hours now hold "Otto needs you", stuck-run and "factory stopped" pushes.** They are about runs that are already over, so they arrive as one push when quiet hours end, without waiting for the daily digest hour. Approvals and questions still ring at any hour, because a run is waiting on them. Restart the worker to pick it up.
 - **A review finding that turned out to be a false alarm no longer blocks the ticket.** A reviewer that marked a `[bug]` finding "resolved, no change needed" or "resolved by verification, not by change" still had it counted as open, because "no" and "not" read as hedges. The PR went to a fix round with nothing to fix and ended `review_inconclusive`, so the card sat in Blocked and the board queued every later ticket behind it. Wording about how a finding was resolved no longer counts against it; "resolved, but…" still does. Restart the worker to pick it up.
