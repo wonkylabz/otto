@@ -839,9 +839,10 @@ class QaUnobservableCriterionTests(unittest.TestCase):
             self.prompts.clear()
             judge("a request", "x" * 9000 + tail)
             self.assertIn(tail, self.prompts[0])
-            self.assertNotIn("TRUNCATED FOR REVIEW", self.prompts[0])
-            judge("a request", "x" * (judging._VERIFY_RESULT_CHARS + 1))
-            self.assertIn("TRUNCATED FOR REVIEW", self.prompts[1])
+            self.assertNotIn("CUT FOR REVIEW", self.prompts[0])
+            judge("a request", "x" * (judging._VERIFY_RESULT_CHARS + 500) + "\n\nFAIL: criterion 10")
+            self.assertIn("CUT FOR REVIEW", self.prompts[1])
+            self.assertIn("FAIL: criterion 10", self.prompts[1])
 
     def test_the_review_judge_is_not_given_the_qa_clause(self):
         judging.judge_review("a request", "no findings\n\nPASS")
