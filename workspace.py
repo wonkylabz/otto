@@ -26,6 +26,7 @@ from ui import trace
 
 WORKSPACES = os.path.join(config.DATA_DIR, "workspaces")
 GC_MAX_AGE_H = float(os.environ.get("OTTO_WORKSPACE_TTL_H", "24"))   # sweep stale leftovers
+_GC_FLOOR_H = 24 * 5 + 24                 # default gate wait x (3 re-plans + 2), plus a day to run
 
 # A registered checkout is whatever state the user left it in — it can be many commits behind its
 # remote (measured on the live install: `infra`'s local `master` was 8 commits behind
@@ -628,10 +629,21 @@ def _find_basename(path, base, limit=1):
     return out.splitlines()[:limit]
 
 
+def _gc_age_h():
+    """The TTL, or longer than any run can hold a clone: a resumed chat makes its clone BEFORE the
+    approval gate, whose full wait restarts on every re-plan and once more on feedback past the
+    limit. Floored at the defaults: a parked run keeps the settings it started with."""
+    gate = config.setting("gate_timeout_h")
+    if gate <= 0:                                    # an approval that never expires
+        return max(GC_MAX_AGE_H, 30 * 24)
+    waits = max(0, config.setting("max_plan_revisions")) + 2
+    return max(GC_MAX_AGE_H, _GC_FLOOR_H, gate * waits + 24)
+
+
 def gc(max_age_h=None):
-    """Best-effort sweep of workspaces older than the TTL — so a run that died before cleanup
+    """Best-effort sweep of workspaces older than `_gc_age_h` — so a run that died before cleanup
     (a hard activity failure) can't leak clones forever."""
-    max_age_h = GC_MAX_AGE_H if max_age_h is None else max_age_h
+    max_age_h = _gc_age_h() if max_age_h is None else max_age_h
     if not os.path.isdir(WORKSPACES):
         return
     cutoff = time.time() - max_age_h * 3600

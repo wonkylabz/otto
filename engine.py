@@ -617,12 +617,15 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
                "supervisor steer" if steered else "supervisor shadow")
         if steered:
             lines += "; delivered: " + " | ".join(steered)
-        _audit(wid, request, cap, f"[{tag}] {lines}", 0, attempt=attempt,
-               outcome=("supervisor_kill" if killed else
-                        "supervisor_steer" if steered else "supervisor_shadow"),
-               reason=("supervisor_retry" if killed else
-                       "supervisor_steer" if steered else
-                       ("supervisor_would_retry" if supervision["would_retry"] else None)))
+        try:
+            _audit(wid, request, cap, f"[{tag}] {lines}", 0, attempt=attempt,
+                   outcome=("supervisor_kill" if killed else
+                            "supervisor_steer" if steered else "supervisor_shadow"),
+                   reason=("supervisor_retry" if killed else
+                           "supervisor_steer" if steered else
+                           ("supervisor_would_retry" if supervision["would_retry"] else None)))
+        except Exception as e:  # noqa: BLE001 - advisory; the finished attempt must survive it
+            trace("AUDIT", f"{wid} a{attempt} supervisor row not written: {str(e)[:160]}")
     cost = out.get("total_cost_usd", 0) or 0
     result = str(out.get("result", "")).strip() or "(no output)"
     if resume_session:

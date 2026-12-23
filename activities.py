@@ -1665,7 +1665,8 @@ def _list_otto_workflows(window_h, limit=500):
     """Recent OttoWorkflow executions as [{wid, status, age_h}], bounded by `window_h` (and a
     hard row cap). Tries a server-side StartTime filter first; visibility stores that reject it
     fall back to a client-side filter over a capped scan. Never raises — the general sweep is
-    best-effort, and a listing failure must not take the board sweep down with it."""
+    best-effort, and a listing failure must not take the board sweep down with it — but returns
+    None when it could not list, so the caller can tell that from "nothing is stuck"."""
     import datetime as _dt
     import temporal_client as tc
 
@@ -1694,8 +1695,9 @@ def _list_otto_workflows(window_h, limit=500):
 
     try:
         return tc.run(_q())
-    except Exception:  # noqa: BLE001
-        return []
+    except Exception as e:  # noqa: BLE001
+        activity.logger.warning(f"reaper: could not list runs: {str(e)[:200]}")
+        return None
 
 
 @activity.defn
@@ -1861,7 +1863,8 @@ def reap_stuck(payload: dict) -> dict:
     # must not be missed. One audit scan, not one per workflow.
     swept = []
     audited = engine.needs_human_wids()
-    for row in _list_otto_workflows(config.REAP_WINDOW_H):
+    listed = _list_otto_workflows(config.REAP_WINDOW_H)
+    for row in listed or ():
         wid, status = row.get("wid") or "", row.get("status")
         if wid.startswith("gh-issue-") or _SWARM_CHILD_RE.search(wid) or wid in audited:
             continue
@@ -1901,6 +1904,12 @@ def reap_stuck(payload: dict) -> dict:
     out = {"reaped": reaped, "swept": swept}
     if unmoved:
         out["unmoved"] = unmoved
+    if listed is None:
+        out["listing_failed"] = True
+    try:                      # last: otherwise only the NEXT clone sweeps, and a quiet week keeps them all
+        workspace.gc()
+    except Exception as e:  # noqa: BLE001 - housekeeping must not fail the sweep
+        activity.logger.warning(f"reaper: could not clean old clones: {str(e)[:200]}")
     if not board_on:
         out["disabled"] = True
     return out

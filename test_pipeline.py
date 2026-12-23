@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from unittest import mock
 import unittest.mock
 import claude_cli
 import config
@@ -3155,6 +3156,13 @@ class SupervisorWiringTests(unittest.TestCase):
         self.assertEqual(rows[0]["reason"], "supervisor_would_retry")
         content = [r for r in self._content_rows() if r.get("workflow") == "w-sup"]
         self.assertTrue(any("[supervisor shadow]" in r.get("result", "") for r in content))
+
+    def test_a_failed_supervisor_row_keeps_the_finished_attempt(self):
+        import sqlite3
+        with mock.patch.object(engine, "_audit", side_effect=sqlite3.OperationalError("locked")):
+            att = engine.run_attempt("check the EU dashboard", self.cap, wid="w-lost-row")
+        self.assertEqual(att["result"], "done")
+        self.assertTrue(att["supervision"])
 
     def test_retry_critique_reaches_the_supervisor_prompt(self):
         prompts = []
