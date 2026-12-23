@@ -496,14 +496,20 @@ def _t_read(args, cwd):
 
 def _t_grep(args, cwd):
     root = _abspath(args.get("path") or ".", cwd)
-    res = subprocess.run(["grep", "-rnI", "--exclude-dir=.git", "-e", args["pattern"], root],
+    res = subprocess.run(["grep", "-rnIH", "--null", "--exclude-dir=.git", "-e", args["pattern"], "--", root],
                          capture_output=True, text=True, timeout=config.LOCAL_TOOL_TIMEOUT_S)
     # Grep returns matching LINES, so it reads contents exactly as Read does. Guarding the ROOT
     # instead would not hold: the denied set is files under `data/`, never `data/` itself, so
     # `grep -r <pattern> data/` passes an ancestor check and prints models.json anyway. Filter
-    # the OUTPUT — that is precise wherever the search started, including `/`.
-    out = [ln for ln in res.stdout.splitlines()
-           if not file_safety.is_read_denied(ln.split(":", 1)[0], allow_cwd=cwd)]
+    # the OUTPUT — that is precise wherever the search started, including `/`. `-H`: for a single
+    # file grep names no path, and the guard then judged the line number instead.
+    denied, out = {}, []
+    for ln in res.stdout.splitlines():
+        path, nul, rest = ln.partition("\0")
+        if nul and path not in denied:
+            denied[path] = file_safety.is_read_denied(path, allow_cwd=cwd)
+        if nul and not denied[path]:
+            out.append(f"{path}:{rest}")
     return "\n".join(out).strip() or "(no matches)"
 
 

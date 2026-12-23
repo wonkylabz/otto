@@ -8251,7 +8251,10 @@ class RunFolderTests(unittest.TestCase):
     def test_a_follow_up_returns_to_its_sessions_folder_on_every_backend(self):
         d = file_safety.scratch_dir("web-7-a1.jsonl")
         file_safety.remember_scratch("mine", d)
-        file_safety.remember_scratch("evil", os.path.join(config.SCRATCH_DIR, "gone"))
+        with open(file_safety._sessions_path()) as f:
+            self.assertEqual(json.load(f).get("mine"), "web-7")
+        with open(file_safety._sessions_path(), "w") as f:
+            json.dump({"mine": "web-7", "evil": "../../elsewhere"}, f)
         self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "mine"), d)
         other = os.path.join(config.SCRATCH_DIR, "web-8")
         self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "unknown"), other)
@@ -8294,6 +8297,9 @@ class RunFolderTests(unittest.TestCase):
         self.assertTrue(file_safety.is_denied(theirs, allow_cwd=mine))
         self.assertFalse(file_safety.is_read_denied(os.path.join(mine, "f.txt"), allow_cwd=mine))
         self.assertFalse(file_safety.is_denied(os.path.join(mine, "f.txt"), allow_cwd=mine))
+        for target, seen in ((theirs, False), (other, False), (os.path.join(mine, "f.txt"), True)):
+            got = local_runtime._t_grep({"pattern": "words", "path": target}, mine)
+            self.assertEqual("words" in got, seen, f"grep {target}: {got}")
         hits = local_runtime._t_glob({"pattern": "../l*/f.txt"}, mine)
         self.assertIn("lmine", hits)
         self.assertNotIn("lother", hits)
@@ -9899,6 +9905,9 @@ class ReadDenyTests(unittest.TestCase):
         with open(self._p("workspaces", "web-1", "app.py"), "w") as fh:
             fh.write(f"KEY = {secret!r}   # a repo-mode clone, which stays readable\n")
 
+        # Named directly, grep prints no path for the filter to judge (it leaked until `-H`).
+        self.assertEqual(local_runtime._t_grep({"pattern": secret, "path": self._p("models.json")},
+                                               cwd="/tmp"), "(no matches)")
         out = local_runtime._t_grep({"pattern": secret, "path": config.DATA_DIR}, cwd="/tmp")
         self.assertNotIn("models.json", out)          # the denied file is filtered out
         self.assertIn("app.py", out)                  # ...and the grep itself still works

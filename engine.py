@@ -631,7 +631,10 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
         # are covered by the verify ladder, so it's scoped to resume).
         result = guard_resume_result(result)
     if not cwd and out.get("session_id"):
-        file_safety.remember_scratch(out["session_id"], workdir)
+        try:
+            file_safety.remember_scratch(out["session_id"], workdir)
+        except (OSError, ValueError) as e:      # costs a follow-up its folder, never the result
+            trace("RUN", f"{wid} could not record its folder: {e}")
     # `is_error` is set by `_claude` on a timeout / unparseable turn. Surfaced here so the loop
     # treats such an attempt as a FAILED attempt (not valid output fed to the verifier).
     return {"workflow": wid, "result": result, "cost": cost, "tokens": _usage(out),
