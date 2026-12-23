@@ -80,6 +80,8 @@ def normalize(rule):
     auto-approves — whoever can post in a shared channel would start pre-approved writes."""
     if not isinstance(rule, dict):
         return None
+    if any(not isinstance(rule.get(k) or [], list) for k in ("channels", "bots", "people")):
+        return None
     raw = rule.get("channels") or [rule.get("channel")]
     channels = list(dict.fromkeys(c for c in (str(x or "").strip().strip(".,;#") for x in raw) if c))
     template = str(rule.get("template") or "").strip()

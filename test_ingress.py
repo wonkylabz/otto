@@ -5392,6 +5392,9 @@ class WriteRouteTests(unittest.TestCase):
 
     def test_a_malformed_save_is_refused_and_keeps_what_was_there(self):
         sent, saved = self.seed()
+        self.assertEqual({r for r in self.server._BODY_FIELDS}, {"/api/" + r for r in (
+            "policy", "event-rules", "slack-triggers", "models", "board-config", "slack-config",
+            "pr-review-config", "sweep")})
         for route, fields in self.server._BODY_FIELDS.items():
             bad = [{**sent[route], k: v} for k in fields for v in (None, 5, "x")]
             bad += [{k: v for k, v in sent[route].items() if k != gone}
@@ -5399,7 +5402,10 @@ class WriteRouteTests(unittest.TestCase):
             bad += {"/api/policy": [{"capabilities": {"a": 5}, "mcps": {}}],
                     "/api/models": [{"pool": [5]}, {"endpoints": ["x"]}],
                     "/api/event-rules": [{"rules": [{"source": "nr"}]}, {"rules": ["x"]}],
-                    "/api/slack-triggers": [{"rules": ["x"]}]}.get(route, [])
+                    "/api/slack-triggers": [{"rules": ["x"]}, {"rules": [{**self.TRIGGER, "channels": 5}]}],
+                    "/api/board-config": [{"config": {"columns": 5}}, {"config": {"label_cap": []}}],
+                    "/api/sweep": [{"config": {"sources": []}}],
+                    "/api/pr-review-config": [{"config": {"repos": "a/b"}}]}.get(route, [])
             for b in bad:
                 with self.subTest(route=route, body=b):
                     code, out = self.post(route, b)
@@ -5420,7 +5426,14 @@ class WriteRouteTests(unittest.TestCase):
                             or (body.get("config") or body)["enabled"] is None}
                     self.assertEqual(self.post(route, body)[0], 200)
                     self.assertEqual(mod.load(), want)
-        self.post("/api/board-config", {"config": {"columns": {"done": "Shipped"}, "label_cap": {}}})
+        slack_src = {"enabled": True, "channels": ["C1"], "identity": "bot"}
+        self.post("/api/sweep", {"config": {"sources": {
+            "github": {"enabled": True, "participating": False}, "slack": slack_src}}})
+        self.post("/api/sweep", {"config": {"sources": {"github": {"enabled": False}}}})
+        got = sweep.load()["sources"]
+        self.assertEqual((got["github"]["enabled"], got["github"]["participating"]), (False, False))
+        self.assertEqual({k: got["slack"][k] for k in slack_src}, slack_src)
+        self.post("/api/board-config", {"config": {"columns": {"done": "Shipped", "ready": None}, "label_cap": {}}})
         cols = board.load()["columns"]
         self.assertEqual((cols["ready"], cols["done"], board.load()["label_cap"]), ("Go", "Shipped", {}))
 

@@ -21,14 +21,24 @@ import sweep
 from facade import srv as _srv
 
 
+def _over(stored, new):
+    """`new` over `stored`, map by map, ignoring nulls. `label_cap` is the operator's own list of
+    pairs, so it is replaced: merged, a pair could never be deleted."""
+    out = dict(stored)
+    for k, v in new.items():
+        old = stored.get(k)
+        if v is None:
+            continue
+        if isinstance(old, (dict, list)) and not isinstance(v, type(old)):
+            raise _srv().BadRequest(f"nothing was saved: '{k}' is malformed")
+        out[k] = _over(old, v) if isinstance(old, dict) and k != "label_cap" else v
+    return out
+
+
 def _merged(body, module):
     """The config a POST asks for: what it names, over what is stored. `save` starts from the
     defaults, so saving a partial config alone would reset every setting it left out."""
-    stored = module.load()
-    new = {k: v for k, v in body.get("config", body).items() if v is not None}
-    if isinstance(new.get("columns"), dict):                      # the board's one nested map
-        new["columns"] = {**(stored.get("columns") or {}), **new["columns"]}
-    return {**stored, **new}
+    return _over(module.load(), body.get("config", body))
 
 
 class IngressRoutes:

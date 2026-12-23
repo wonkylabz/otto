@@ -468,9 +468,7 @@ function showSlackForm(){
     if(document.getElementById("sf-enabled").checked && !slackIds(allow_users).length
        && !slackIds(allow_channels).length && !allow_self){
       document.getElementById("sf-err").textContent="add at least one allowed user or channel ID (a #comment alone isn't one) before enabling, or turn on test mode"; return; }
-    /* Spread the loaded config first: this form owns only the user-identity fields, and the
-       server fills anything absent from defaults — so a bare object here would silently reset the
-       bot's allowlist and templates every time Auto-answer was saved. */
+    // This form owns only the user-identity fields; the server keeps what a save leaves out.
     const config={...SLACK_CFG,
       enabled:document.getElementById("sf-enabled").checked,
       watch_dms:document.getElementById("sf-dms").checked,
