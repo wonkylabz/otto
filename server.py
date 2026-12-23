@@ -1163,10 +1163,11 @@ async def _needs_you(limit=40):
     what's in flight — plus a health strip (Temporal, board poll, reaper). Read-only, best-effort."""
     buckets = {"needs_human": [], "awaiting_clarification": [], "awaiting_approval": [],
                "failed": [], "in_flight": []}
+    error = None
     try:
         rows = await _board(limit=limit)
-    except Exception:  # noqa: BLE001 - Temporal visibility unavailable
-        rows = []
+    except Exception as e:  # noqa: BLE001 - Temporal visibility unavailable
+        rows, error = [], str(e)[:200] or type(e).__name__
     for r in rows:
         b = _classify(r)
         if b:
@@ -1191,7 +1192,8 @@ async def _needs_you(limit=40):
               "board_poll": poll, "reaper": reaper,
               "board_enabled": board.enabled()}
     counts = {k: len(v) for k, v in buckets.items()}
-    return {"health": health, "buckets": buckets, "counts": counts, "ui": TEMPORAL_UI}
+    return {"health": health, "buckets": buckets, "counts": counts, "ui": TEMPORAL_UI,
+            **({"error": error} if error else {})}
 
 
 def _board_health():

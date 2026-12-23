@@ -13,7 +13,8 @@ function setBoardBadge(n){
   // reader, and only when the count goes UP.
   document.title=n?`(${n>99?"99+":n}) ${PAGE_TITLE}`:PAGE_TITLE;
   const s=NEEDS_STATUS;
-  s.textContent = n>_needs ? `${n} ${n===1?"run needs":"runs need"} you` : (n?s.textContent:"");
+  if(n>_needs) s.textContent=`${n} ${n===1?"run needs":"runs need"} you`;
+  else if(n<_needs) s.textContent="";
   _needs=n;
   const b=document.getElementById("tabbadge-board");
   if(!b) return;
@@ -72,7 +73,9 @@ async function pollBoardBadge(){
   const bv=document.getElementById("boardview");
   if(bv && !bv.hidden && !document.hidden) return POLL_SKIP;   // Board tab open — loadBoard owns the badge AND the mascot
   try{
-    const d=await (await fetch("/api/needs-you")).json();
+    const d=await (await fetchT("/api/needs-you")).json();
+    // Unknown is not zero: keep the last count, and back off.
+    if(d.error || !d.temporal || (d.health||{}).connected===false) return false;
     const c=d.counts||{}, bk=d.buckets||{};
     setBoardBadge((c.needs_human||0)+(c.awaiting_clarification||0)+(c.awaiting_approval||0)+(c.failed||0));
     // Same payload, no extra request: this is how Otto knows about a Slack or scheduled run

@@ -503,8 +503,8 @@ class Supervisor:
                 self._abort.set(verdict["critique"])
                 acted = True
             self._append_marker(verdict, acted or bool(verdict.get("delivered")))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as e:  # noqa: BLE001
+            trace("SUPERVISE", f"{self.wid} a{self.attempt} checkpoint failed: {str(e)[:160]}")
         finally:
             with self._lock:
                 self._busy = False

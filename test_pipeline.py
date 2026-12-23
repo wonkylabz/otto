@@ -3052,6 +3052,25 @@ class SupervisorCadenceTests(unittest.TestCase):
                 line = json.loads(f.read().splitlines()[-1])
                 self.assertEqual((line["verdict"], line["acted"]), ("retry", acted))
 
+    def test_a_delivered_correction_is_recorded_as_acted(self):
+        gateway.complete = lambda task, prompt: "STEER: read the EU dashboard"
+        for steer, acted in ((None, False), (supervisor.Steer(budget=1), True)):
+            with self.subTest(acted=acted), tempfile.NamedTemporaryFile("r", suffix=".jsonl") as f:
+                sup = supervisor.Supervisor("w1", 1, "req", "democap", transcript=f.name,
+                                            spawn=lambda fn: (fn(), None)[1], steer=steer)
+                with unittest.mock.patch.object(supervisor, "parse_verdict", return_value={
+                        "verdict": "steer", "critique": "read the EU dashboard"}):
+                    sup._checkpoint([])
+                line = json.loads(f.read().splitlines()[-1])
+                self.assertEqual((line["verdict"], line["acted"]), ("steer", acted))
+
+    def test_a_failed_checkpoint_is_traced_not_silent(self):
+        with unittest.mock.patch.object(self.sup, "_judge", side_effect=RuntimeError("tier down")), \
+                unittest.mock.patch.object(supervisor, "trace") as traced:
+            self.sup._checkpoint([])
+        self.assertIn("tier down", traced.call_args[0][1])
+        self.assertFalse(self.sup._busy)
+
     def test_prompt_fences_transcript_and_states_task(self):
         prompts = []
         gateway.complete = lambda task, prompt: prompts.append(prompt) or "CONTINUE"

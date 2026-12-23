@@ -13033,6 +13033,14 @@ class StreamingDraftTests(unittest.TestCase):
         stream.assert_not_called()
         plain.assert_called_once()
 
+    def test_progress_says_whether_the_supervisor_acted(self):
+        with mock.patch.object(claude_cli, "TRANSCRIPTS", self.tmp):
+            for acted in (True, False):
+                with open(os.path.join(self.tmp, "web-y-a1.jsonl"), "w") as f:
+                    f.write(json.dumps({"type": "otto-supervisor", "at_s": 60, "verdict": "steer",
+                                        "critique": "c", "acted": acted}) + "\n")
+                self.assertIs(server._run_progress("web-y")["supervisor_last"]["acted"], acted)
+
     def test_progress_serves_the_own_attempts_draft_only(self):
         with mock.patch.object(claude_cli, "TRANSCRIPTS", self.tmp):
             for name in ("web-x-a1", "web-x-rev0-a1"):

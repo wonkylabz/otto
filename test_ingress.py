@@ -6536,17 +6536,20 @@ class RunStatusUiTests(unittest.TestCase):
         return json.loads(out.stdout)
 
     def test_the_tab_title_carries_the_count_and_only_a_rise_is_announced(self):
-        i = "const el={textContent:'', setAttribute(){}}, badge={}; const document={title:'Otto'," \
+        i = "let W=0; const el={t:'', get textContent(){return this.t}, set textContent(v){W++;this.t=v}," \
+            "setAttribute(){}}, badge={}; const document={title:'Otto'," \
             "body:{appendChild(){}}, createElement:()=>el, getElementById:()=>badge};"
         src = ui_src()
         body = src[src.index("const PAGE_TITLE="):src.index("/* Warning badge on the Admin tab")]
         js = i + body + """
-const seen=[]; for(const n of [0,1,3,2,0,120]){ setBoardBadge(n); seen.push([document.title, el.textContent]); }
+const seen=[]; for(const n of [0,1,1,3,2,0,120]){ setBoardBadge(n); seen.push([document.title, el.textContent]); }
+seen.push(W);
 console.log(JSON.stringify(seen));"""
         out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(out.stdout), [
-            ["Otto", ""], ["(1) Otto", "1 run needs you"], ["(3) Otto", "3 runs need you"],
-            ["(2) Otto", "3 runs need you"], ["Otto", ""], ["(99+) Otto", "120 runs need you"]],
+            ["Otto", ""], ["(1) Otto", "1 run needs you"], ["(1) Otto", "1 run needs you"],
+            ["(3) Otto", "3 runs need you"], ["(2) Otto", ""], ["Otto", ""],
+            ["(99+) Otto", "120 runs need you"], 5],      # an unchanged count writes nothing
             out.stderr)
 
     def test_the_supervisor_badge_says_what_it_did(self):
@@ -6559,13 +6562,32 @@ console.log(JSON.stringify(seen));"""
                                "supervisor would correct this", "supervisor is restarting this",
                                "supervisor would restart this"])
 
-    def test_the_thinking_line_names_the_stage_until_the_run_starts(self):
+    def test_the_thinking_line_names_the_stage_that_is_running(self):
         src = ui_src()
         pipe = src[src.index("const PIPE = ["):src.index("const pipeEl")]
-        got = self._node("let stageNow=", "function setNode(", pipe + """
-const e={}; const document={querySelectorAll:()=>[e]};
-console.log(JSON.stringify(["ROUTER","GATE","RUN"].map(s=>{ paintStage(s); return e.textContent; })));""")
-        self.assertEqual(got, ["picking a capability · ", "approval check · ", ""])
+        got = self._node("const SKIP_DETAILS=", "// live-tick the timer", pipe + """
+let stageAnchor=0; const fmtDur=x=>x, mascotTurn=()=>{}, mascotReact=()=>{};
+const pipeEl={classList:{remove(){}}, children:PIPE.map(([lbl])=>({className:"node", dataset:{lbl},
+  querySelector:()=>({classList:{add(){},remove(){}}})}))};
+const e={}; const document={querySelectorAll:()=>[e]}; const seen=[];
+for(const [l,s] of [["ROUTER","active"],["ROUTER","done"],["CLARIFY","active"],["CLARIFY","done"],
+                    ["GATE","gatehold"],["GATE","done"],["RUN","active"]]){ setNode(l,s,""); seen.push(e.textContent); }
+console.log(JSON.stringify(seen));""")
+        self.assertEqual(got, ["picking a capability · ", "", "checking for missing info · ", "",
+                               "approval check · ", "", ""])
+
+    def test_an_unreadable_count_keeps_the_last_one(self):
+        got = self._node("async function pollBoardBadge(", "poll(pollBoardBadge", """
+let reply, set=[]; const POLL_SKIP="skip", bv={hidden:true};
+const document={hidden:false, getElementById:()=>bv};
+const fetchT=async()=>({json:async()=>reply}), setBoardBadge=n=>set.push(n), mascotFleet=()=>{};
+(async()=>{ const out=[], ok={temporal:true, health:{connected:true}, counts:{failed:2}};
+  for(const r of [ok, {...ok,error:"x"}, {...ok,temporal:false}, {...ok,health:{connected:false}}]){
+    reply=r; out.push(await pollBoardBadge()??null); }
+  reply=ok; bv.hidden=false; out.push(await pollBoardBadge());
+  document.hidden=true; out.push(await pollBoardBadge()??null);
+  console.log(JSON.stringify([out,set])); })();""")
+        self.assertEqual(got, [[None, False, False, False, "skip", None], [2, 2]])
 
 
 class EstopUiTests(unittest.TestCase):

@@ -14,7 +14,7 @@ const PIPE = [
 const pipeEl = document.getElementById("pipe");
 function buildPipe(){ pipeEl.innerHTML=""; PIPE.forEach(([lbl,det])=>{ const n=document.createElement("div"); n.className="node"; n.dataset.lbl=lbl;
   n.title=det;
-  n.innerHTML=`<div class="gut"><div class="tile"></div><div class="stem"></div></div><div class="ncontent"><div class="lbl">${lbl}<span class="timer"></span></div><span class="detail"></span></div>`; pipeEl.appendChild(n);}); stageAnchor=performance.now();  pipeEl.classList.add("idle"); }
+  n.innerHTML=`<div class="gut"><div class="tile"></div><div class="stem"></div></div><div class="ncontent"><div class="lbl">${lbl}<span class="timer"></span></div><span class="detail"></span></div>`; pipeEl.appendChild(n);}); stageAnchor=performance.now();  pipeEl.classList.add("idle"); stageNow=""; }
 function addPick(cap){
   // remember the routed capability on the active chat (so history shows a label even in
   // direct mode, which has no session); a session, when present, refines this in persistChat.
@@ -58,9 +58,10 @@ const PLAN_PART="Planning";
 /* Below 1100px the pipeline rail is hidden, so the thinking line carries the stage (CSS shows it
    only there). RUN is left out: its line already says what is running. */
 let stageNow="";
-function paintStage(lbl){
-  const p=PIPE.find(x=>x[0]===lbl);
-  stageNow=p&&lbl!=="RUN"?p[1]+" · ":"";
+function paintStage(){
+  const n=[...pipeEl.children].filter(c=>/\b(active|gatehold)\b/.test(c.className)).pop();
+  const p=n&&n.dataset.lbl!=="RUN"&&PIPE.find(x=>x[0]===n.dataset.lbl);
+  stageNow=p?p[1]+" · ":"";
   document.querySelectorAll(".thinking .tstage").forEach(e=>{ e.textContent=stageNow; });
 }
 function setNode(lbl,state,detail,opts){ opts=opts||{}; const n=[...pipeEl.children].find(c=>c.dataset.lbl===lbl); if(!n)return;
@@ -80,7 +81,8 @@ function setNode(lbl,state,detail,opts){ opts=opts||{}; const n=[...pipeEl.child
     n.dataset.tstart = String(opts.startMs!=null ? t-(Date.now()-opts.startMs) : t);
   // Otto's corner rides the same funnel: whatever stage the rail lights up is the stage he
   // is in. Only active/gatehold - a stage going `done` is not a new mood, the NEXT stage is.
-  if(state==="active"||state==="gatehold"){ mascotTurn(lbl); paintStage(lbl); }
+  if(state==="active"||state==="gatehold")mascotTurn(lbl);
+  paintStage();
   if(state==="failed" && !wasTerminal) mascotReact("error","that didn't work","I stopped at "+lbl);
   if((state==="done"||state==="failed") && !wasTerminal){
     const tm=n.querySelector(".timer");
@@ -254,6 +256,7 @@ async function watchLoop(wid, chatId, content, sess, flags){
       if(!clarDone && times.CLARIFY && times.CLARIFY.dur!=null){
         setNode("CLARIFY","done","no questions",{durMs:times.CLARIFY.dur}); clarDone=true;
       }
+      else if(!clarDone && st.state==="running" && times.CLARIFY && times.CLARIFY.start) setNode("CLARIFY","active","checking…",{startMs:times.CLARIFY.start});
       if(times.PLAN && times.PLAN.dur!=null){ setNode("PLAN","done","previewed",{durMs:times.PLAN.dur}); previewDone=true; }
       else if(times.PLAN && times.PLAN.start) setNode("PLAN","active",planDetail,{startMs:times.PLAN.start});
     }
@@ -432,7 +435,7 @@ async function watchLoop(wid, chatId, content, sess, flags){
           } else if(pg.last){
             showThinking(content, pg.last+" · "+Math.round(pg.idle_s)+"s ago"+att+part);
           }
-          if(pg.supervised) showSupervisor(content, pg.supervisor_last);
+          if(pg.supervised) showSupervisor(content, pg.supervisor_last); else clearSupervisor(content);
         }
       }catch(e){}
     }
@@ -1009,10 +1012,10 @@ function clearThinking(content){
    also once a run has used up its corrections or restarts. */
 function supervisorText(last){
   if(!last) return {text:"AI supervisor watching", flag:false,
-    title:"Checks this run from time to time and steps in if it goes off course. Admin → Supervisor mode decides whether it acts or only takes notes."};
+    title:"Checks this run from time to time and steps in if it goes off course. Admin → Supervisor mode and Supervisor steering decide whether it acts or only takes notes."};
   const at=`Checked at ${Math.round(last.at_s)}s`, why=last.critique?`: ${last.critique}`:"";
   if(last.verdict==="steer") return last.acted
-    ? {text:"supervisor sent a correction", flag:true, title:at+why}
+    ? {text:"supervisor sent a correction", flag:true, title:at+why+" (the run reads it at its next step)"}
     : {text:"supervisor would correct this", flag:true, title:at+why+" (not sent)"};
   if(last.verdict==="retry") return last.acted
     ? {text:"supervisor is restarting this", flag:true, title:at+why}
