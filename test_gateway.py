@@ -8472,6 +8472,37 @@ class FileSafetyTests(unittest.TestCase):
         import config
         self.assertTrue(self.fs.is_denied(os.path.join(config.DATA_DIR, "otto.db")))
 
+    def test_every_protected_path_is_on_its_list(self):
+        """The whole list, not a sample: `.env`, gh's hosts file, the Chrome profile and Safari's
+        cookies could each be dropped with the suite green. Compared as sets, so ADDING one is a
+        visible edit here too."""
+        root, data = self.fs._otto_root(), config.DATA_DIR
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(self.fs, "_home", lambda: home), \
+                mock.patch.object(self.fs, "_registered_repo_paths", lambda: []):
+            home = os.path.realpath(home)
+            rel = {os.path.relpath(g, home) for g in self.fs.denied_globs()
+                   if g.startswith(home + os.sep)}
+            self.assertEqual(rel, {".ssh/id_*", ".ssh/authorized_keys", ".aws/credentials",
+                                   ".config/gh/hosts.yml", ".claude/settings.json", ".claude.json",
+                                   ".claude/plugins/**"})
+            self.assertIn(os.path.join(root, ".env"), self.fs.denied_globs())
+            self.assertIn(os.path.join(root, ".env"), self.fs.read_denied_globs())
+            secret = {os.path.relpath(g, home) for g in self.fs._secret_store_globs_resolved()
+                      if g.startswith(home + os.sep)}
+            self.assertEqual(secret, {
+                ".netrc", ".ssh/id_*", ".gnupg/**", ".claude.json", ".claude/.credentials.json",
+                ".config/1Password/**", ".op/**", ".config/gcloud/**",
+                ".config/Cursor/User/History/**", ".config/Code/User/History/**", ".mozilla/**",
+                ".config/google-chrome/**", ".config/chromium/**", ".config/BraveSoftware/**",
+                "snap/firefox/**", "Library/Application Support/Google/Chrome/**",
+                "Library/Application Support/Firefox/**", "Library/Cookies/**"})
+            inside = {os.path.relpath(g, data) for g in self.fs.denied_globs()
+                      if g.startswith(data + os.sep)}
+            self.assertEqual(inside, {"otto.db*", "*.json", "transcripts/**", "logs/**", "ESTOP",
+                                      "uploads/**", ".api/**"})
+        self.assertTrue(self.fs.is_read_denied(os.path.join(data, "otto.db")))
+
     def test_the_estop_sentinel_cannot_be_written_or_deleted_by_a_run(self):
         """Deleting `data/ESTOP` RELEASES the global pause, so a run that can reach it hands
         itself the one lever an operator has for stopping Otto — the same self-escalation as

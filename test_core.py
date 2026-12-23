@@ -119,6 +119,25 @@ class AuthoredPlanTests(unittest.TestCase):
         self.assertIn("ghost", str(cm.exception))
         self.assertEqual(seen, [])                 # nothing ran
 
+    def test_a_plan_past_its_hard_budget_starts_no_further_wave(self):
+        seen = []
+
+        def costly(request, cap, wid, **k):
+            seen.append(wid)
+            return {"result": "out", "passed": True, "critique": "", "cost": 0,
+                    "tokens_out": 5000, "attempts": 1}
+        orig = engine._run_ladder
+        engine._run_ladder = costly
+        try:
+            out = engine.run_plan("task", self._cap(),
+                                  self._steps(("s1", "", ()), ("s2", "", ("s1",))), wid="w1",
+                                  settings={"budget_hard_tokens": 1000, "budget_hard_usd": 0})
+        finally:
+            engine._run_ladder = orig
+        self.assertEqual(len(seen), 1, "the second wave ran past the ceiling")
+        self.assertTrue(out["budget_stop"])
+        self.assertFalse(out["passed"])
+
     def test_a_human_authored_graph_is_never_rewritten_by_a_replan(self):
         # The steps ARE the intent; substituting LLM-invented ones would deliver something the
         # author never approved.

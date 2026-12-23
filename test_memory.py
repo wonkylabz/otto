@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+import unittest.mock
 import claude_cli
 import config
 import delivery
@@ -56,6 +57,40 @@ class RedactTests(unittest.TestCase):
             out = supervisor.redact(text)
             self.assertNotIn(secret, out, f"leaked in: {text!r} -> {out!r}")
             self.assertIn("[redacted]", out)
+
+    # One sample per pattern, in PLAIN PROSE: beside `token=` the key/value rule hides a dead one.
+    # Split so no scanner reads this file as a leak.
+    SAMPLES = (
+        "ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl",
+        "Bearer " + "aB3dE5gH7jK9mN1p",
+        "sk-" + "ant-api03-AbCdEf0123456789GhIjKl",
+        "sk-" + "AbCdEf0123456789GhIj",
+        "gh" + "p_0123456789abcdefghijABCDEFGHIJ0123",
+        "github" + "_pat_11ABCDEFG0abcdefghijkl_mnopqrst",
+        "xo" + "xb-123456789012-abcdefGHIJKL",
+        "AK" + "IAIOSFODNN7EXAMPLE",
+        "AI" + "zaSyA0123456789abcdefghijklmnopqrs",
+        "AT" + "ATT3xFfGF0abcdefghijklmnop=ABCD",
+        "https://hooks.slack.com/" + "services/T000/B000/abcdefGHIJKL",
+        "https://discord.com/api/webhooks/" + "123456789/abcdef_GHIJKL",
+        "-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\n-----END RSA PRIVATE KEY-----",
+        "https://user:hunter2pass" + "@example.com/x",
+        "password=" + "hunter2superlong",
+    )
+
+    def test_every_pattern_is_the_only_thing_scrubbing_its_own_sample(self):
+        """Five patterns could be deleted with the suite green, so each must now earn its place."""
+        pats = privacy._SECRET_PATTERNS
+        self.assertEqual(len(self.SAMPLES), len(pats), "a new pattern needs a sample here")
+        never = re.compile(r"(?!)()")
+        for i, sample in enumerate(self.SAMPLES):
+            text = f"I saw {sample} in the log"
+            with self.subTest(pattern=pats[i].pattern[:40]):
+                self.assertNotEqual(privacy.redact(text), text)
+                self.assertIn(privacy.REDACTED, privacy.redact(text))
+                without = (*pats[:i], never, *pats[i + 1:])
+                with unittest.mock.patch.object(privacy, "_SECRET_PATTERNS", without):
+                    self.assertEqual(privacy.redact(text), text, "another pattern covers this one")
 
     def test_vendor_key_formats_are_scrubbed_as_the_vendors_actually_issue_them(self):
         # Written from the REAL key formats, not from the regex. The old alnum-only body stopped
