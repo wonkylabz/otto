@@ -3696,7 +3696,17 @@ class PollScheduleExecutionTimeoutTests(unittest.TestCase):
     rewritten under a live worker takes the ingress off the air until someone terminates the run
     by hand. A finite execution_timeout is what bounds that to a single expiry."""
 
-    def _reconcile_all(self, exists):
+    # id: (workflow, run id, interval, time limit), in seconds, at the interval floor of each
+    WIRED = {"board-poll": ("BoardPollWorkflow", "board-poll-run", 30, 1800),
+             "reaper": ("ReaperWorkflow", "reaper-run", 60, 600),
+             "digest": ("DigestWorkflow", "digest-run", 60, 600),
+             "memory-gc": ("MemoryGcWorkflow", "memory-gc-run", 60, 600),
+             "pr-review-poll": ("PrReviewPollWorkflow", "pr-review-poll-run", 60, 600),
+             "slack-poll": ("SlackPollWorkflow", "slack-poll-run", 20, 200),
+             "sweep": ("SweepWorkflow", "sweep-run", 900, 9000),
+             "factory-sprint": ("FactorySprintWorkflow", "factory-sprint-run", 300, 14400)}
+
+    def _reconcile_all(self, exists, on=True, trigger=False, down=False):
         """Every polling schedule, reconciled against a fake Temporal: {id: Schedule}."""
         import asyncio
         import board
@@ -3721,6 +3731,12 @@ class PollScheduleExecutionTimeoutTests(unittest.TestCase):
                 old = was(spec=None, action=None, policy=None, state="paused by a human")
                 got[self.sid] = fn(was(description=was(schedule=old))).schedule
 
+            async def delete(self):
+                got[self.sid] = "deleted"
+
+            async def trigger(self):
+                got[self.sid + " fired"] = True
+
         class Client:
             def get_schedule_handle(self, sid):
                 return Handle(sid)
@@ -3729,27 +3745,42 @@ class PollScheduleExecutionTimeoutTests(unittest.TestCase):
                 got[sid] = sched
 
         async def client():
+            if down:
+                raise RuntimeError("Temporal is down")
             return Client()
 
         async def go():
             return [await c for c in (
-                board._reconcile_schedule({}), board._reconcile_reaper_schedule(),
+                board._reconcile_schedule({"poll_seconds": 1}), board._reconcile_reaper_schedule(),
                 digest._reconcile_schedule(), memory_gc._reconcile_schedule(),
-                pr_review._reconcile_schedule({}), slack._reconcile_schedule({}),
-                sweep._reconcile_schedule(), factory._reconcile({}, False))]
+                pr_review._reconcile_schedule({"poll_seconds": 1}),
+                slack._reconcile_schedule({"poll_seconds": 1}),
+                sweep._reconcile_schedule(), factory._reconcile({"sprint_every_s": 1}, trigger))]
+        import slack_triggers
         with mock.patch.object(tc, "client", client), \
-                mock.patch.object(board, "enabled", return_value=True), \
-                mock.patch.object(pr_review, "enabled", return_value=True), \
-                mock.patch.object(slack, "any_enabled", return_value=True), \
-                mock.patch.object(factory, "enabled", return_value=True), \
-                mock.patch.object(sweep, "load", return_value={"enabled": True}):
+                mock.patch.object(config, "REAPER_SECONDS", int(on)), \
+                mock.patch.object(config, "DIGEST_TICK_S", int(on)), \
+                mock.patch.object(config, "MEMORY_GC_TICK_S", int(on)), \
+                mock.patch.object(board, "enabled", return_value=on), \
+                mock.patch.object(pr_review, "enabled", return_value=on), \
+                mock.patch.object(slack, "any_enabled", return_value=on), \
+                mock.patch.object(slack_triggers, "any_active", return_value=False), \
+                mock.patch.object(factory, "enabled", return_value=on), \
+                mock.patch.object(sweep, "load", return_value={"enabled": on, "every_s": 1}):
+            if down:
+                return [c() for c in (board.reconcile_schedule, board.reconcile_reaper_schedule,
+                                      digest.reconcile_schedule, memory_gc.reconcile_schedule,
+                                      pr_review.reconcile_schedule, slack.reconcile_schedule,
+                                      sweep.reconcile_schedule, factory.reconcile_schedule)]
             return got, asyncio.run(go())
 
     def test_every_skip_schedule_bounds_its_execution(self):
         from temporalio.client import ScheduleOverlapPolicy
         for exists, verb in ((False, "created"), (True, "updated")):
             got, said = self._reconcile_all(exists)
-            self.assertEqual(len(got), 8)
+            self.assertEqual(self.WIRED, {
+                sid: (s.action.workflow, s.action.id, s.spec.intervals[0].every.total_seconds(),
+                      s.action.execution_timeout.total_seconds()) for sid, s in got.items()})
             self.assertTrue(all(s.startswith(verb) and "every " in s for s in said), said)
             for sid, s in got.items():
                 with self.subTest(sid, exists=exists):
@@ -3759,6 +3790,18 @@ class PollScheduleExecutionTimeoutTests(unittest.TestCase):
                                             every * config.POLL_TIMEOUT_FACTOR)
                     if exists:
                         self.assertEqual(s.state, "paused by a human")
+
+    def test_switched_off_deletes_and_an_unreachable_temporal_never_reads_as_off(self):
+        got, _ = self._reconcile_all(True, on=False)
+        self.assertEqual(got, dict.fromkeys(self.WIRED, "deleted"))
+        for on in (True, False):
+            said = self._reconcile_all(True, on=on, down=True)
+            self.assertEqual(said, ["skipped (Temporal is down)"] * 8)
+
+    def test_starting_the_factory_fires_a_sprint_now(self):
+        for exists in (True, False):
+            self.assertIn("factory-sprint fired", self._reconcile_all(exists, trigger=True)[0])
+        self.assertNotIn("factory-sprint fired", self._reconcile_all(True)[0])
 
     def test_no_module_builds_its_own_polling_schedule(self):
         own = [p.name for p in pathlib.Path(".").glob("*.py") if not p.name.startswith("test_")

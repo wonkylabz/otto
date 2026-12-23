@@ -75,8 +75,9 @@ async def ensure_schedule(sched_id, run, run_id, every, *, timeout=None):
 
 
 async def delete_schedule(sched_id):
+    h = (await client()).get_schedule_handle(sched_id)     # unreachable must raise, not read as "off"
     try:
-        await (await client()).get_schedule_handle(sched_id).delete()
+        await h.delete()
     except Exception:  # noqa: BLE001 - not there to begin with
         pass
 
