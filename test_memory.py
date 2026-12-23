@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 import claude_cli
 import config
 import delivery
@@ -2296,6 +2297,37 @@ class InsightsReportTests(unittest.TestCase):
         self.assertIn(("supervisor_shadow", "supervisor_would_retry"), keys)
         # w2's three rows are ONE run, matching the day chart: w2 + w5.
         self.assertEqual(rep["now"]["attention"], 2)
+
+    def test_a_steered_run_is_counted_apart_from_attention(self):
+        import insights
+        r = self._row
+        rep = insights.report([r("2026-10-22T12:00:00", "w6", attempt=1, outcome="supervisor_steer",
+                                 reason="supervisor_steer")], days=7, now=self.NOW)
+        self.assertEqual((rep["now"]["attention"], rep["now"]["steered"]), (0, 1))
+        self.assertEqual(rep["attention"], [])
+        self.assertIn("supervisor corrected 1", insights.render_text(rep))
+
+    def test_checks_are_their_own_figure_and_windowed(self):
+        import insights
+        rep = self._report([{"at": "2026-10-22T09:00:00", "tier": "verify", "cost_usd": 0.5},
+                            {"at": "2026-10-22T09:01:00", "tier": "supervise", "cost_usd": 1.25},
+                            {"at": "2026-09-01T09:00:00", "tier": "verify", "cost_usd": 9}])
+        self.assertEqual((rep["now"]["cost_usd"], rep["now"]["checks_usd"]), (2.0, 1.75))
+        self.assertIn("plus $1.75 on checks", insights.render_text(rep))
+
+    def test_the_board_totals_carry_the_checks_too(self):
+        import ledger
+        import server
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(config, "DB_PATH", os.path.join(tmp, "o.db")), \
+                mock.patch.object(server.engine, "iter_audit_entries", return_value=[
+                    {"at": "2026-10-22T09:00:00", "cost_usd": 2.0}]):
+            self.assertEqual(server._costs()["checks"]["total_usd"], 0)
+            for usd in (0.5, 0.25):
+                ledger.record(wid="w", tier="verify", model="m", duration_ms=1, cost_usd=usd)
+            got = server._costs()
+        self.assertEqual((got["total_usd"], got["checks"]["total_usd"]), (2.0, 0.75))
+        self.assertEqual(list(got["checks"]["by_day"].values()), [0.75])
 
     def test_an_mcp_registry_change_is_not_a_run(self):
         import insights

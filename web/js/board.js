@@ -375,10 +375,12 @@ async function loadBoardHealth(){
   }
   // Spend observability (from the audit log) — today's and all-time cost.
   const c=d.costs||{};
-  const today=new Date().toISOString().slice(0,10);
-  const spentToday=(c.by_day&&c.by_day[today])||0;
-  bits.push(`<span class="hchip" title="notional API-equivalent spend today">$ ${spentToday.toFixed(2)} today</span>`);
-  bits.push(`<span class="hchip" title="notional API-equivalent spend, all runs in the audit log">$ ${(c.total_usd||0).toFixed(2)} total</span>`);
+  const today=new Date().toLocaleDateString("sv");   // YYYY-MM-DD, local like the trail's own days
+  const ck=c.checks||{}, ckToday=(ck.by_day&&ck.by_day[today])||0;
+  const runsToday=(c.by_day&&c.by_day[today])||0;
+  bits.push(`<span class="hchip" title="notional API-equivalent spend today: $${runsToday.toFixed(2)} on runs, $${ckToday.toFixed(2)} on checks (routing, judging, supervising, memory)">$ ${(runsToday+ckToday).toFixed(2)} today</span>`);
+  bits.push(`<span class="hchip" title="notional API-equivalent spend, all runs in the audit log">$ ${(c.total_usd||0).toFixed(2)} total on runs</span>`);
+  if(ck.total_usd) bits.push(`<span class="hchip" title="routing, judging, supervising and memory calls; only the last ${ck.keep_days} days are kept">$ ${ck.total_usd.toFixed(2)} on checks</span>`);
   const b=c.budget||{};
   if(b.hard_tokens||b.hard_usd)
     bits.push(`<span class="hchip" title="per-run hard budget ceiling">budget: ${b.hard_tokens?b.hard_tokens+' tok':''}${b.hard_usd?(' $'+b.hard_usd):''}/run</span>`);
