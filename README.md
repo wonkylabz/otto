@@ -38,9 +38,9 @@ A request with several independent parts is split first, and the parts run side 
   `.claude/`, and picks the right one per request. `/<name>` pins one.
 - **Nothing writes without a plan you approved.** Reads run on their own; writes preview a
   read-only plan and wait for a real approval signal. Expiry declines, never approves.
-  Two switches trade that away, both off until you turn them on: a job set to **auto-approve
-  writes**, and [Factory mode](docs/guide.md#factory-mode), which builds tickets and merges its
-  own PRs on one repo.
+  You can trade that away, and each way is off until you turn it on: an **auto-approve** setting
+  (on a chat, a job, a webhook rule or Slack), a tool you mark safe, and
+  [Factory mode](docs/guide.md#factory-mode), which also merges its own PRs on one repo.
 - **Verified, not just finished.** A judge checks each attempt, feeds the critique back into
   the retry, and escalates the model on the last rung. A stuck or exhausted run lands on the
   **Needs-you** board — nothing fails silently.
@@ -62,24 +62,30 @@ A request with several independent parts is split first, and the parts run side 
 ## Quick start
 
 You need **Linux or macOS**, **Claude Code** (logged in) and **Python 3.12+**. For GitHub work
-(PRs, reviews, the board) add the **`gh`** CLI, logged in. On Linux, **`bwrap`** (bubblewrap) is
-worth having: Otto uses it to wall off its own files and your keys. The installer brings the rest —
+(PRs, reviews, the board) add the **`gh`** CLI, logged in. On Linux, install **`bwrap`** too
+(`sudo apt install bubblewrap`): without it a run can read Otto's own API token, and so approve
+its own plan. The installer brings the rest —
 a venv, the Temporal CLI, `.env`, smoke tests and a background service that runs as you
 (systemd `--user` on Linux, launchd on macOS):
 
 ```bash
 git clone https://github.com/wonkylabz/otto && cd otto
 ./install.sh            # add --guided to be walked through models, repos, Slack…
-./run.sh                # only if you skipped the background service; it already runs Otto
 ./run.sh login          # prints a single-use login link for http://localhost:8765
 ```
 
-Then type a request:
+The background service already runs Otto. If you skipped it, start Otto with `./run.sh` and log
+in from a second terminal.
+
+Register a repo under **Admin → Project repos**, then type a request that names it, here
+`shop-api`:
 
 | Try | What you will see |
 |---|---|
-| *"What changed in this repo last week?"* (pick the repo in the run options) | a read: it runs straight away, a judge checks the answer, and it lands in the chat |
-| *"Add a CONTRIBUTING.md to this repo"* | a write: a plan to approve first, then an isolated clone and a draft PR to review |
+| *"What changed in shop-api last week?"* | a read: it runs straight away, a judge checks the answer, and it lands in the chat |
+| *"Add a CONTRIBUTING.md to shop-api"* | a write: a plan to approve first, then an isolated clone and a draft PR to review |
+
+Picking a repo in the run options always means a write, so leave it alone for questions.
 
 Or open Claude Code in the checkout and say *"set up Otto"* — the
 bundled `otto-setup` skill configures it through Otto's own API.
@@ -189,8 +195,9 @@ model that can't serve a run falls back to Claude unless you make that illegal
 ## Safety, in one list
 
 - Writes preview a plan and require explicit approval; scheduled writes are skipped unless the
-  job opts in. **Factory mode is the exception**: on the one repo you point it at, tickets run
-  without a gate, and a PR that passes review and QA merges itself.
+  job opts in. **What skips this, once you turn it on:** any auto-approve setting (chat, job,
+  webhook rule, Slack), tools you mark safe, and Factory mode, where tickets on one repo run
+  without a gate and a PR that passes review and QA merges itself.
 - Path deny rules, independent of the gate: Otto's state, your credential stores and every
   registered checkout are denied — through Bash too.
 - A global **Pause** stops every ingress starting new work; it never kills what's running.

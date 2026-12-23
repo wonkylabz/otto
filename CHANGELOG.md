@@ -26,7 +26,8 @@ changelog that restates it is a second copy of `git log`.
 ### Fixed
 
 - **Events now says what each missing optional Slack permission is for.** Every one was described as "private channels stay invisible", even the one that only adds the reaction. Reload the page.
-- **The README covers what it left out:** which modes skip your approval, what Otto needs installed, what a first request looks like, and what happens to a code change after it runs. Its screenshots show the current version.
+- **The Board's "run failed" hint points to Debug**, where the reason is, instead of the audit log. Reload the page.
+- **The README covers what it left out:** every setting that skips your approval, what Otto needs installed, what a first request looks like, and what happens to a code change after it runs. Its screenshots show the current version.
 - **Data health no longer flags a project workstream as sprawl.** A workstream you filed many ticket chats under (one ticket each) showed up in Audit → Data as "N refs (> 10)" with no fix, and came back with every new ticket. A chat that names too many tickets is still flagged, with its Detach fix. Restart the server to pick it up.
 - **A long QA or review report is now judged whole.** The judge read only its first 6,000 characters, so it stopped good PRs for a report that "cuts off" or a check it "never shows". It now reads 12,000, and a longer report keeps its start and its closing verdict, with the cut marked. Restart the worker to pick it up.
 - **The factory no longer pushes "Otto needs you" for a ticket it is about to retry itself.** The Needs-you board already hid those cards, but the phone push never checked. A reason the factory can't handle, a held factory or a stopped one still pushes. Restart the worker to pick it up.
