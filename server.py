@@ -47,6 +47,7 @@ import gateway
 import datahealth
 import insights
 import knowledge
+import ledger
 import mcp_client
 import memory_gc
 import onboarding
@@ -1259,7 +1260,10 @@ def _costs(days=30):
             by_model[model] = round(by_model.get(model, 0) + cost, 4)
     recent = dict(sorted(by_day.items())[-days:])
     top_caps = dict(sorted(by_cap.items(), key=lambda kv: kv[1], reverse=True)[:15])
+    checks = ledger.spent_by_day()
     return {"total_usd": round(total, 4), "output_tokens": tokens_out,
+            "checks": {"total_usd": round(sum(checks.values()), 4), "by_day": checks,
+                       "keep_days": round(config.TIER_LEDGER_TTL_H / 24)},
             "by_day": recent, "by_capability": top_caps, "by_model": by_model,
             "budget": {"soft_tokens": config.setting("budget_soft_tokens"),
                        "hard_tokens": config.setting("budget_hard_tokens"),

@@ -770,10 +770,11 @@ def _gc_verify_live(item):
         "or found nothing either way. Not finding something is UNKNOWN, not FALSE.\n"
         "Do not write a plan; the reply is the verdict.\n" + _eng()._DATA_FENCE_PREAMBLE +
         f"\n\n{_eng()._fenced(about)}")
-    out = _eng()._claude(prompt, allowed_tools=config.PLAN_TOOLS, permission_mode="plan",
-                         disallowed_tools=config.PLAN_DISALLOWED_TOOLS,
-                         model=gateway.memory_gc_model_id(), cwd=cwd, timeout=300,
-                         setting_sources=None if ns else "user")
+    model = gateway.memory_gc_model_id()
+    out = gateway.book_claude("memory_gc", model, lambda: _eng()._claude(
+        prompt, allowed_tools=config.PLAN_TOOLS, permission_mode="plan",
+        disallowed_tools=config.PLAN_DISALLOWED_TOOLS, model=model, cwd=cwd, timeout=300,
+        setting_sources=None if ns else "user"))
     if out.get("is_error"):
         return None, "verification run failed"
     return _parse_gc_verify(out.get("result", "") or "")

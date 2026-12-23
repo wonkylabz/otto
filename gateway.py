@@ -1319,6 +1319,22 @@ def _ledgered(task, fn):
         _PENDING.set((task, row) if ok else None)
 
 
+def book_claude(task, model, run):
+    """Run a tool-using Claude turn that isn't a `complete()`, booking its cost as a `task` call."""
+    def fn(acc):
+        acc["model"] = model
+        out = run()
+        acc["cost"] = out.get("total_cost_usd") or 0
+        u = out.get("usage") or {}
+        acc["tokens"] = sum(int(u.get(k) or 0) for k in (
+            "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        _count_out(u.get("output_tokens"))
+        if acc["cost"]:
+            _bump_cost(task, acc["cost"])
+        return out
+    return _ledgered(task, fn)
+
+
 def decided(task, value):
     """Attach the caller's PARSED outcome (a cap name, PASS/FAIL, WRITE/READ) to the ledger row of
     its last `complete(task, …)` on this context. A no-op when nothing is pending for `task`, so a

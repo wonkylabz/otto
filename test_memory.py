@@ -10,10 +10,12 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 import unittest.mock
 import claude_cli
 import config
@@ -763,6 +765,16 @@ class MemoryGcTests(unittest.TestCase):
         _, seen = self._live({"text": "x is up"})
         self.assertEqual((seen["permission_mode"], seen["allowed_tools"]), ("plan", config.PLAN_TOOLS))
         self.assertIn("UNKNOWN", seen["prompt"])
+
+    def test_the_live_check_is_booked_even_when_it_fails(self):
+        booked = []
+        engine._claude = lambda prompt, **k: {"is_error": True, "total_cost_usd": 0.4,
+                                              "usage": {"input_tokens": 7, "output_tokens": 3}}
+        with mock.patch.object(gateway.ledger, "record", lambda **k: booked.append(k)), \
+                mock.patch.object(gateway, "_bump_cost"):
+            self.assertIsNone(memory._gc_verify_live({"text": "x is up"})[0])
+        self.assertEqual([(b["tier"], b["cost_usd"], b["tokens"]) for b in booked],
+                         [("memory_gc", 0.4, 10)])
 
     def test_a_claim_is_never_checked_against_ottos_own_repo(self):
         """Unregistered project or no project: the inherited cwd is Otto's checkout, and "this repo
@@ -2331,6 +2343,44 @@ class InsightsReportTests(unittest.TestCase):
         self.assertIn(("supervisor_shadow", "supervisor_would_retry"), keys)
         # w2's three rows are ONE run, matching the day chart: w2 + w5.
         self.assertEqual(rep["now"]["attention"], 2)
+
+    def test_a_steered_run_is_counted_apart_from_attention(self):
+        import insights
+        r = self._row
+        rep = insights.report([r("2026-10-22T12:00:00", "w6", attempt=1, outcome="supervisor_steer",
+                                 reason="supervisor_steer")], days=7, now=self.NOW)
+        self.assertEqual((rep["now"]["attention"], rep["now"]["steered"]), (0, 1))
+        stuck = insights.report([r("2026-10-22T12:00:00", "w6", outcome="supervisor_steer"),
+                                 r("2026-10-22T12:05:00", "w6", outcome="needs_human")],
+                                days=7, now=self.NOW)["now"]
+        self.assertEqual((stuck["attention"], stuck["steered"]), (1, 0))
+        self.assertEqual(rep["attention"], [])
+        self.assertIn("supervisor corrected 1", insights.render_text(rep))
+
+    def test_checks_are_their_own_figure_and_windowed(self):
+        import insights
+        rep = self._report([{"at": "2026-10-22T09:00:00", "tier": "verify", "cost_usd": 0.5},
+                            {"at": "2026-10-22T09:01:00", "tier": "supervise", "cost_usd": 1.25},
+                            {"at": "2026-09-01T09:00:00", "tier": "verify", "cost_usd": 9}])
+        self.assertEqual((rep["now"]["cost_usd"], rep["now"]["checks_usd"]), (2.0, 1.75))
+        self.assertIn("plus $1.75 on checks", insights.render_text(rep))
+
+    def test_the_board_totals_carry_the_checks_too(self):
+        import ledger
+        import server
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(config, "DB_PATH", os.path.join(tmp, "o.db")), \
+                mock.patch.object(server.engine, "iter_audit_entries", return_value=[
+                    {"at": "2026-10-22T09:00:00", "cost_usd": 2.0}]):
+            self.assertEqual(server._costs()["checks"]["total_usd"], 0)
+            for at, usd in (("2026-10-21T23:59:59", 0.5), ("2026-10-22T00:00:01", 0.2),
+                            ("2026-10-22T09:00:00", 0.05)):
+                row = ledger.record(wid="w", tier="verify", model="m", duration_ms=1, cost_usd=usd)
+                with contextlib.closing(sqlite3.connect(config.DB_PATH)) as conn, conn:
+                    conn.execute("UPDATE tier_calls SET at = ? WHERE id = ?", (at, row))
+            got = server._costs()
+        self.assertEqual((got["total_usd"], got["checks"]["total_usd"]), (2.0, 0.75))
+        self.assertEqual(got["checks"]["by_day"], {"2026-10-21": 0.5, "2026-10-22": 0.25})
 
     def test_an_mcp_registry_change_is_not_a_run(self):
         import insights

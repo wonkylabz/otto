@@ -47,7 +47,7 @@ def _needs_attention(r):
     o = r.get("outcome")
     if r.get("in_place"):                 # a run edited a live checkout outside its workspace
         return True
-    if o in _ROUTINE:
+    if o in _ROUTINE or o == "supervisor_steer":     # a steer fixed the run without anyone
         return False
     return o != "supervisor_shadow" or r.get("reason") == "supervisor_would_retry"
 # A comparison that moves by less than this many rows is noise, never a "change".
@@ -82,11 +82,14 @@ def _window_stats(rows):
     passed = sum(1 for v in runs.values() if any(v))
     durs = [r["duration_s"] for r in rows
             if r.get("attempt") is not None and isinstance(r.get("duration_s"), (int, float))]
+    attention = {_run_of(r) for r in rows if _needs_attention(r)}
     return {
         "runs": len(wids), "judged": judged,
         "pass_rate": round(passed / judged, 3) if judged else None,
         # RUNS, like the day chart's, so the two figures named attention reconcile on screen.
-        "attention": len({_run_of(r) for r in rows if _needs_attention(r)}),
+        "attention": len(attention),
+        # Only the ones the steer settled: a steered run that still needed someone is attention.
+        "steered": len({_run_of(r) for r in rows if r.get("outcome") == "supervisor_steer"} - attention),
         "cost_usd": round(sum((r.get("cost_usd") or 0) for r in rows), 4),
         "fallbacks": len({_run_of(r) for r in rows if r.get("fallback_from")}),
         "accepted": len({_run_of(r) for r in rows if r.get("outcome") == "human_accepted"}),
@@ -237,6 +240,8 @@ def report(entries, calls=(), *, days=7, now=None, ledger_oldest=None):
     fell = _runs_by(cur, lambda r: r.get("fallback_reason") if r.get("fallback_from") else None)
     calls_now = [c for c in calls if since_at <= (c.get("at") or "") <= until_at]
     stats_now, stats_prev = _window_stats(cur), _window_stats(prev)
+    # Own figure, no "was": the audit rows never include it, and the ledger may not reach back.
+    stats_now["checks_usd"] = round(sum(c.get("cost_usd") or 0 for c in calls_now), 4)
     caps = audit.scorecard(cur)
     for c in caps:
         c.pop("recent", None)            # the per-run sparkline belongs to Admin, not here
@@ -268,8 +273,9 @@ def render_text(r):
              f"- runs {n['runs']} (was {p['runs']}), judged pass rate {pr(n['pass_rate'])} "
              f"(was {pr(p['pass_rate'])})",
              f"- needs attention {n['attention']} (was {p['attention']}), humans overruled the "
-             f"judge {n['accepted']}×, fallbacks {n['fallbacks']}",
-             f"- spend ≈ ${n['cost_usd']:.2f} API-equiv (was ${p['cost_usd']:.2f})"]
+             f"judge {n['accepted']}×, fallbacks {n['fallbacks']}, supervisor corrected {n['steered']}",
+             f"- spend ≈ ${n['cost_usd']:.2f} API-equiv (was ${p['cost_usd']:.2f}), "
+             f"plus ${n['checks_usd']:.2f} on checks (routing, judging, supervising, memory)"]
     if r["changes"]:
         lines += ["", "What changed:"] + [f"- {c}" for c in r["changes"]]
     if r["attention"]:
