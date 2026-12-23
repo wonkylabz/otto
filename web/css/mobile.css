@@ -65,6 +65,7 @@
   .modalHead, .toast { align-items: center; }
   .modalHead { padding: 8px 8px 8px 16px; min-height: 60px; }
   .toast { padding: 2px 2px 2px 12px; }
+  .toast > :not(.tclose) { padding: 7px 0; }   /* a long message outgrows the button */
   /* Under a title everything starts at the left edge: pushed right, a wrapped line lined up with nothing */
   .phead .gcctl { margin-left: 0; min-height: 0; }
   .phead .gcctl:empty { display: none; }
