@@ -892,7 +892,7 @@ def def_key(server, pol=None, have=None):
     """The key a safe tag binds to (issue #193): the sha256 of the def this server would spawn
     as, `_def_key` — the catalogue's own key. None — which grants nothing — when it is not a
     servable stdio server (a connector, an unactivated/disabled/gone def), or when a same-named
-    PROJECT-scope def in Otto's own checkout would shadow it: a run with no cwd starts there, so
+    PROJECT-scope def in the scratch folder would shadow it: a run with no cwd starts there, so
     `claude -p` would spawn that one instead of the command the tag was reviewed against."""
     spec = (servable(pol) if have is None else have).get(server)
     if not spec or server in _shadowing_names():
@@ -908,9 +908,9 @@ def fast_lane_servers(granted, pol=None):
 
 
 def _shadowing_names():
-    """Server names a `claude -p` run from Otto's own cwd would resolve to a project/local def:
-    `~/.claude.json`'s `projects[<cwd>].mcpServers` and the checkout's `.mcp.json`."""
-    cwd = os.getcwd()
+    """Server names a `claude -p` run with no repo would resolve to a project/local def: that
+    folder's `projects[<cwd>].mcpServers` in `~/.claude.json`, and its `.mcp.json`."""
+    cwd = config.SCRATCH_DIR
     names = set()
     try:
         with open(os.path.expanduser("~/.claude.json")) as f:

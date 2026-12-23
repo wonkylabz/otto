@@ -11,6 +11,11 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Security
+
+- **A local model can no longer read Otto's stored keys with Grep.** Pointed at one protected file, such as `data/models.json`, the tool printed the matching lines, API keys included. Searching the folder was already refused. If a local model has run on untrusted input, consider rotating the keys in `data/models.json`. Restart the worker to pick it up.
+- **A run can no longer edit Otto itself.** A run with no repo of its own used to start inside Otto's checkout, which is the running service, and nothing stopped it from changing the code there. One factory run left five stray files in it. Each of those runs now starts in a folder of its own under `~/.otto/scratch`, removed after a week without use, and Otto's own files are write-protected for every run that isn't started in the checkout on purpose (on macOS, a Claude run's protection is Claude Code's own deny rules, which a script can still get around). Existing chats keep their history. Files a run saves by relative path now land in that folder. Restart the worker to pick it up.
+
 ### Added
 
 - **See a ticket's whole story in one place.** A ticket's reviews, QA rounds, fixes and re-runs are separate runs, and Debug showed only the one you opened, so a card could read "verify pass" while the round that failed was somewhere else. Debug now starts with where the ticket stands and why, then lists every run in order; click one to open it. `./run.sh why 159` prints the same from a terminal (an issue number, an issue URL or any run id). The worker's `[TERMINAL]` log line now names the cause too. Restart the server and the worker, and reload the page, to pick it up.

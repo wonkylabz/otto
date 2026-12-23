@@ -18,6 +18,7 @@ import codex_cli
 import config
 import dispatch
 import error_classifier
+import file_safety
 import gateway
 import ladder
 import local_runtime
@@ -426,6 +427,8 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
     # in the verify ladder. Both backends feed it through the same on_event seam and honor
     # the same abort switch.
     transcript_path = claude_cli.transcript_path(wid, attempt)
+    # Where it works, so the judge can open the files it says it saved.
+    workdir = cwd or file_safety.scratch_dir(transcript_path, resume_session)
     # `supervise_enforce=False` disarms the kill switch for THIS attempt while leaving the
     # observer running (the verdicts still audit). The ladder owns that decision — it is the only
     # layer that knows whether a rung remains for the critique to steer and how many kills this
@@ -627,6 +630,11 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
         # content check before delivery — a cheap, model-agnostic shape guard (fresh attempts
         # are covered by the verify ladder, so it's scoped to resume).
         result = guard_resume_result(result)
+    if not cwd and out.get("session_id"):
+        try:
+            file_safety.remember_scratch(out["session_id"], workdir)
+        except (OSError, ValueError) as e:      # costs a follow-up its folder, never the result
+            trace("RUN", f"{wid} could not record its folder: {e}")
     # `is_error` is set by `_claude` on a timeout / unparseable turn. Surfaced here so the loop
     # treats such an attempt as a FAILED attempt (not valid output fed to the verifier).
     return {"workflow": wid, "result": result, "cost": cost, "tokens": _usage(out),
@@ -635,6 +643,7 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
             # static allowlist, which is only a floor — see judging.verify's grant block.
             "tools_used": out.get("tools_used") or [],
             "tools_failed": out.get("tools_failed") or [],
+            "workdir": workdir,
             # What this attempt put in front of people (a Slack post, a ticket, a PR comment).
             # A retry would repeat it, so the ladder stops instead (ladder.next_step).
             "published": ([] if resume_session else
@@ -804,7 +813,8 @@ def _ladder_core(request, cap, wid, *, recall, project, remember=True, write_esc
                                # Mirrored in OttoWorkflow._verify_ladder.
                                steers=att.get("steers"), backend=att.get("backend"),
                                published_posts=att.get("published_posts"),
-                               skills_loaded=att.get("skills_loaded")))
+                               skills_loaded=att.get("skills_loaded"),
+                               workdir=att.get("workdir")))
         record_attempt(wid, request, cap, result, att["cost"], attempt, verdict,
                        remember=remember and (verdict["passed"] or final),
                        tokens=att.get("tokens"), model=att.get("model"), project=project,

@@ -6,12 +6,14 @@ its parsers, the QA / code-review request builders and judges, the approved-plan
 judge receives, and the resume/error result guards.
 """
 
+import os
 import re
 
 import attachments as attachments_mod
 import config
 import conventions
 import facade
+import file_safety
 import gateway
 import ladder
 from contracts import CONVERSATION_AUDIENCE, NOTICE_AUDIENCE, _write_gate_note, parse_delegation
@@ -395,10 +397,22 @@ def _grant_list(cap, tools_used=None, backend=None):
     return sorted(set(floor) | {str(t) for t in (tools_used or []) if t})
 
 
+def _run_folder(workdir):
+    """The run's own scratch folder for the judge to read in, else None. Only a scratch folder:
+    anything else is a project, which `project` already names."""
+    if not workdir or os.path.dirname(workdir) != config.SCRATCH_DIR or not os.path.isdir(workdir):
+        return None
+    try:
+        return file_safety.enter_scratch(workdir)  # purged: the run must not brief its own judge
+    except (OSError, RuntimeError):
+        return None
+
+
 def verify(request, cap, result, project=None, local=False, unattended=False, audience=None,
            approved_plan=None, tools_used=None, tools_failed=None, grounding=None,
            steers=None, attachments=None, fast_lane=None, backend=None, published_posts=None,
-           skills_loaded=None):
+           skills_loaded=None,
+           workdir=None):
     """Claude (or the configured 'verify' tier) judges whether the run satisfied the
     request. Returns {passed, critique}. The critique is fed back into the next attempt.
     `project` (a registered repo path) injects that repo's own CLAUDE.md conventions with
@@ -639,6 +653,7 @@ def verify(request, cap, result, project=None, local=False, unattended=False, au
     call = None
     if check:
         dead = []
+        judge_cwd = project or _run_folder(workdir)
 
         def call():
             # Sticky: once the tool judge has failed, the remaining samples skip it, which is
@@ -646,7 +661,7 @@ def verify(request, cap, result, project=None, local=False, unattended=False, au
             if not dead:
                 try:
                     return gateway.complete_tools("verify", prompt, tools=config.JUDGE_TOOLS,
-                                                  cwd=project)
+                                                  cwd=judge_cwd)
                 except gateway.LocalFallbackDisabled:
                     raise
                 except Exception as e:  # noqa: BLE001 - a dead tool judge degrades to text

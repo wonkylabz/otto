@@ -53,11 +53,14 @@ import contextlib
 import contextvars
 import glob as globmod
 import os
+import re
 import shutil
 import subprocess
+import time
 
 import api_auth
 import config
+import storage
 
 # Extra paths from the operator, `os.pathsep`-separated. Additive only — there is deliberately
 # no way to REMOVE a built-in entry, since the env of a run is exactly what a compromised run
@@ -80,6 +83,132 @@ def _otto_root():
     """Otto's own checkout — the parent of DATA_DIR, resolved live rather than at import so a
     relocated install (or a test pointing DATA_DIR at a temp dir) protects the right tree."""
     return os.path.dirname(os.path.abspath(config.DATA_DIR))
+
+
+def _code_root():
+    """The checkout this process runs from. Not `_otto_root()`, which follows DATA_DIR."""
+    return os.path.dirname(os.path.abspath(config.__file__))
+
+
+# What a CLI loads from its cwd by itself.
+_AGENT_CONFIG = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json",
+                 ".claude", ".codex", ".agents")
+# In the shared parent a `.git` counts too: Codex walks up to one, reading AGENTS.md on the way.
+_PARENT_CONFIG = (*_AGENT_CONFIG, ".git")
+
+
+def scratch_dir(transcript=None, session=None):
+    """The working folder for a run anchored to no repo: its own, shared by its retries, and the
+    one `session` ran in for a follow-up. Never the worker's cwd, which is the live checkout. A
+    call with no transcript (the cheap tiers) shares one, so its prompt cache keeps hitting."""
+    _check_scratch_root()
+    _sweep_scratch()
+    run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
+    name = storage.read_json(_sessions_path(), {}).get(session) if session else None
+    if not (isinstance(name, str) and re.fullmatch(r"\w[^/\0]*", name)):
+        name = None
+    return enter_scratch(os.path.join(config.SCRATCH_DIR, name or run))
+
+
+def _sessions_path():
+    return os.path.join(config.DATA_DIR, "scratch_sessions.json")
+
+
+def remember_scratch(session, path):
+    """Which folder `session` worked in, so a follow-up (a new run id) goes back to its files. In
+    Otto's own store, which no run can write."""
+    def put(d):
+        d[session] = os.path.basename(path)
+        return {s: n for s, n in d.items() if os.path.isdir(os.path.join(config.SCRATCH_DIR, n))}
+    storage.mutate_json(_sessions_path(), put, {})
+
+
+def _check_scratch_root():
+    """The worker sweeps and purges here outside any sandbox, so a root (or its parent) swapped
+    for a link would aim those deletes at someone else's files. Refuse instead."""
+    root = config.SCRATCH_DIR
+    code = os.path.realpath(_code_root()) + os.sep
+    if (os.path.islink(root) or os.path.islink(os.path.dirname(root))
+            or (os.path.realpath(root) + os.sep).startswith(code)):
+        raise RuntimeError(f"{root} is a link or inside Otto's checkout: refusing to run there")
+
+
+def enter_scratch(path):
+    """`path`, made safe to start a turn in. This runs in the worker, outside any sandbox, on a
+    folder a run could write, so it never follows a link out of the scratch folder."""
+    _check_scratch_root()
+    root = config.SCRATCH_DIR
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    if os.path.islink(path):
+        os.unlink(path)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    if os.path.dirname(os.path.realpath(path)) != os.path.realpath(root):
+        raise RuntimeError(f"scratch folder {path} is not directly under {root}")
+    os.utime(path)
+    # What is left here must never instruct or configure the next turn. A clone keeps its own:
+    # they are tracked, so deleting them would show up as changes a retry could commit.
+    own = () if os.path.lexists(os.path.join(path, ".git")) else _AGENT_CONFIG
+    for p in (*(os.path.join(path, n) for n in own),
+              *(os.path.join(root, n) for n in _PARENT_CONFIG)):
+        try:
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                os.unlink(p)
+        except OSError:
+            pass
+    return path
+
+
+def foreign_scratch(path, cwd):
+    """Is `path` in another run's scratch folder? The sandboxes hide those; the local backend's
+    in-process file tools never enter one, so they ask."""
+    root = os.path.realpath(config.SCRATCH_DIR)
+    real, own = os.path.realpath(os.path.expanduser(path)), os.path.realpath(cwd or os.sep)
+    return (real.startswith(root + os.sep)
+            and not (os.path.dirname(own) == root and (real + os.sep).startswith(own + os.sep)))
+
+
+def scratch_mounts(cwd, bind="--bind"):
+    """bwrap mounts leaving a run only its OWN scratch folder: the others hold other people's
+    output, and one it could write to is one it could swap for a link."""
+    root = os.path.realpath(config.SCRATCH_DIR)
+    if not os.path.isdir(root):
+        return []
+    real = os.path.realpath(cwd) if cwd else ""
+    return ["--tmpfs", root, *([bind, real, real] if os.path.dirname(real) == root else [])]
+
+
+def _sweep_scratch():
+    """Drop run folders idle past the transcript TTL, the window a run can be looked into."""
+    cutoff = time.time() - max(config.TRANSCRIPT_TTL_H, 24) * 3600   # never a live run's
+    try:
+        with os.scandir(config.SCRATCH_DIR) as it:
+            old = [e.path for e in it if e.is_dir(follow_symlinks=False)
+                   and e.stat(follow_symlinks=False).st_mtime < cutoff]
+    except OSError:
+        return
+    for p in old:
+        shutil.rmtree(p, ignore_errors=True)
+
+
+def _is_code_cwd(cwd):
+    """A run deliberately started in Otto's checkout. A clone under `data/` is not one."""
+    if not cwd:
+        return False
+    cwd, root = os.path.realpath(os.path.expanduser(cwd)), os.path.realpath(_code_root())
+    if cwd == os.path.join(root, "data") or cwd.startswith(os.path.join(root, "data") + os.sep):
+        return False
+    return cwd == root or cwd.startswith(root + os.sep)
+
+
+def _code_globs():
+    """Otto's own source. Entry by entry: `data/` holds every clone, and a deny beats any allow."""
+    root = _code_root()
+    with os.scandir(root) as it:
+        dirs = sorted(e.name for e in it if e.name != "data" and e.is_dir(follow_symlinks=False))
+    return [*(os.path.join(root, f"*{ext}") for ext in (".py", ".sh", ".md", ".txt", ".toml")),
+            *(os.path.join(root, d, "**") for d in dirs)]
 
 
 def _registered_repo_paths():
@@ -190,6 +319,11 @@ def denied_globs(allow_cwd=None):
     ]
     extra = os.environ.get(_EXTRA_ENV, "")
     out += [p for p in (x.strip() for x in extra.split(os.pathsep)) if p]
+    if not _is_code_cwd(allow_cwd):
+        out += _code_globs()
+    planted = [*(os.path.join(config.SCRATCH_DIR, "*", n) for n in _AGENT_CONFIG),
+               *(os.path.join(config.SCRATCH_DIR, n) for n in _PARENT_CONFIG)]
+    out += [p for n in planted for p in (n, os.path.join(n, "**"))]
     allow = os.path.realpath(os.path.expanduser(allow_cwd)) if allow_cwd else None
     for p in _registered_repo_paths():
         if allow and (allow == p or allow.startswith(p + os.sep)):
@@ -355,7 +489,8 @@ def read_denied_globs(allow_cwd=None):
 def is_read_denied(path, allow_cwd=None):
     """Would a read of `path` be refused? Same matching as `is_denied`, against the read set —
     the local runtime needs to ask, since `claude -p`'s permission system never sees its tools."""
-    return _matches_any(path, read_denied_globs(allow_cwd=allow_cwd))
+    return (foreign_scratch(path, allow_cwd)
+            or _matches_any(path, read_denied_globs(allow_cwd=allow_cwd)))
 
 
 # --- confining a SUBPROCESS to the deny set (issue #115) ---------------------------------
@@ -467,8 +602,22 @@ def claude_argv(cmd, cwd=None, keep=()):
                           skip=_claude_needs() | keep)
     # Last, so an argv file inside a masked directory is bound back over the mask.
     kept = [a for p in sorted(keep) if os.path.isfile(p) for a in ("--ro-bind", p, p)]
-    return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent", *data, *mounts, *kept,
+    return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent",
+            *_pin_ancestors([os.path.join(d, "**") for d in (config.SCRATCH_DIR, _code_root())
+                             if d == config.SCRATCH_DIR or not _is_code_cwd(cwd)]),
+            *code_mounts(cwd), *scratch_mounts(cwd), *data,
+            *mounts, *kept,
             "--", *cmd]
+
+
+def code_mounts(cwd):
+    """Otto's checkout read-only, `data/` writable again. The deny rules match command TEXT, so
+    `python3 -c "open('server.py','w')"` walks past them. Mount AFTER `write_deny_mounts`, whose
+    ancestor pins re-bind the checkout writable, and BEFORE the masks over `data/`."""
+    if _is_code_cwd(cwd):
+        return []
+    root, data = _code_root(), os.path.join(_code_root(), "data")
+    return ["--ro-bind", root, root, *(["--bind", data, data] if os.path.isdir(data) else [])]
 
 
 def read_deny_mounts(cwd=None, writable=False):
@@ -651,6 +800,10 @@ def seatbelt_profile(cwd=None, scratch=None):
         rules += ["(deny file-write*)", "(deny user-preference-write)",
                   f"(allow file-write* (subpath {_sbpl(os.path.realpath(scratch))}) "
                   "(subpath \"/dev\"))"]
+    if not _is_code_cwd(cwd):
+        root = os.path.realpath(_code_root())
+        rules.append(f"(deny file-write* (require-all (subpath {_sbpl(root)}) (require-not "
+                     f"(subpath {_sbpl(os.path.join(root, 'data'))}))))")
     pairs = [_sbpl_filter(g) for g in read_denied_globs(allow_cwd=cwd)]
     denied = [*dict.fromkeys(f for f, _ in pairs)]
     if denied:
@@ -773,6 +926,9 @@ def is_denied(path, allow_cwd=None):
     pattern: a symlinked path resolves one way and is written the other, and a guard that only
     knows one of them is off on this platform (macOS `/tmp` and `/var` are symlinks into
     `/private`, so a run whose cwd is a temp dir defeated the local-backend guard entirely)."""
+    # The globs can only name what the checkout holds today; a new package is as dangerous.
+    if not _is_code_cwd(allow_cwd) and _is_code_cwd(path) or foreign_scratch(path, allow_cwd):
+        return True
     return _matches_any(path, denied_globs(allow_cwd=allow_cwd))
 
 

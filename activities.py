@@ -690,6 +690,7 @@ def run_capability(payload: dict) -> dict:
             # The fast-lane grant this attempt actually held, after narrowing to the live tags.
             "fast_lane": fast_lane,
             "tools_failed": att.get("tools_failed") or [],
+            "workdir": att.get("workdir"),
             # What the attempt published — whitelisted here or the workflow ladder retries it.
             "published": att.get("published") or [],
             # ...and what each publish SENT, for the judge — whitelisted for the same reason.
@@ -760,7 +761,8 @@ def verify_capability(payload: dict) -> dict:
                          fast_lane=payload.get("fast_lane"),
                          backend=payload.get("backend"),
                          published_posts=payload.get("published_posts"),
-                         skills_loaded=payload.get("skills_loaded"))
+                         skills_loaded=payload.get("skills_loaded"),
+                         workdir=payload.get("workdir"))
 
 
 # The two post-PR loops are one parameterised body in `wf_postpr._LOOPS`; this is the same seam,
