@@ -8254,8 +8254,11 @@ class RunFolderTests(unittest.TestCase):
         with open(file_safety._sessions_path()) as f:
             self.assertEqual(json.load(f).get("mine"), "web-7")
         with open(file_safety._sessions_path(), "w") as f:
-            json.dump({"mine": "web-7", "evil": "../../elsewhere"}, f)
+            json.dump({"mine": "web-7", "cron": "x", "evil": "../../elsewhere"}, f)
         self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "mine"), d)
+        cron = file_safety.scratch_dir("sched-otto-x-2026-12-23T08:00:00Z-a1.jsonl")
+        file_safety.remember_scratch("cron", cron)
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "cron"), cron)
         other = os.path.join(config.SCRATCH_DIR, "web-8")
         self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "unknown"), other)
         self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "evil"), other)
@@ -8300,6 +8303,13 @@ class RunFolderTests(unittest.TestCase):
         for target, seen in ((theirs, False), (other, False), (os.path.join(mine, "f.txt"), True)):
             got = local_runtime._t_grep({"pattern": "words", "path": target}, mine)
             self.assertEqual("words" in got, seen, f"grep {target}: {got}")
+        for name in ("plain", "new\nline"):         # a link must not lend it another name
+            os.symlink(theirs, os.path.join(mine, name))
+            self.assertEqual(local_runtime._t_grep({"pattern": "words", "path": name}, mine),
+                             "(no matches)")
+        with open(os.path.join(mine, "feed.txt"), "w") as f:
+            f.write("form\x0cfeed words tail")
+        self.assertIn("words tail", local_runtime._t_grep({"pattern": "words"}, mine))
         hits = local_runtime._t_glob({"pattern": "../l*/f.txt"}, mine)
         self.assertIn("lmine", hits)
         self.assertNotIn("lother", hits)

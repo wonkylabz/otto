@@ -105,7 +105,7 @@ def scratch_dir(transcript=None, session=None):
     _sweep_scratch()
     run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
     name = storage.read_json(_sessions_path(), {}).get(session) if session else None
-    if not (isinstance(name, str) and re.fullmatch(r"\w[\w.-]*", name)):
+    if not (isinstance(name, str) and re.fullmatch(r"\w[^/\0]*", name)):
         name = None
     return enter_scratch(os.path.join(config.SCRATCH_DIR, name or run))
 

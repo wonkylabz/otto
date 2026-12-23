@@ -495,7 +495,8 @@ def _t_read(args, cwd):
 
 
 def _t_grep(args, cwd):
-    root = _abspath(args.get("path") or ".", cwd)
+    # Resolved, so a link can't lend a protected file a name the filter below doesn't know.
+    root = os.path.realpath(_abspath(args.get("path") or ".", cwd))
     res = subprocess.run(["grep", "-rnIH", "--null", "--exclude-dir=.git", "-e", args["pattern"], "--", root],
                          capture_output=True, text=True, timeout=config.LOCAL_TOOL_TIMEOUT_S)
     # Grep returns matching LINES, so it reads contents exactly as Read does. Guarding the ROOT
@@ -504,7 +505,7 @@ def _t_grep(args, cwd):
     # the OUTPUT — that is precise wherever the search started, including `/`. `-H`: for a single
     # file grep names no path, and the guard then judged the line number instead.
     denied, out = {}, []
-    for ln in res.stdout.splitlines():
+    for ln in res.stdout.split("\n"):
         path, nul, rest = ln.partition("\0")
         if nul and path not in denied:
             denied[path] = file_safety.is_read_denied(path, allow_cwd=cwd)
