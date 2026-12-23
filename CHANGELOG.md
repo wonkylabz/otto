@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-23
+
 ### Security
 
 - **A local model can no longer read Otto's stored keys with Grep.** Pointed at one protected file, such as `data/models.json`, the tool printed the matching lines, API keys included. Searching the folder was already refused. If a local model has run on untrusted input, consider rotating the keys in `data/models.json`. Restart the worker to pick it up.
@@ -951,7 +953,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.18.4...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/wonkylabz/otto/compare/v0.18.4...v0.19.0
 [0.18.4]: https://github.com/wonkylabz/otto/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/wonkylabz/otto/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/wonkylabz/otto/compare/v0.18.1...v0.18.2
