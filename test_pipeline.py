@@ -3037,6 +3037,21 @@ class SupervisorCadenceTests(unittest.TestCase):
         self.assertTrue(summary["shadow"])
         self.assertEqual(summary["verdicts"][0]["verdict"], "retry")
 
+    def test_the_live_checkpoint_says_whether_the_supervisor_acted(self):
+        """The chat reads this line; it used to claim shadow mode whatever had happened."""
+        gateway.complete = lambda task, prompt: "RETRY: chasing the wrong service"
+        for abort, acted in ((None, False), (supervisor.Abort(), True)):
+            with self.subTest(acted=acted), tempfile.NamedTemporaryFile("r", suffix=".jsonl") as f:
+                self.now = 0.0
+                sup = supervisor.Supervisor("w1", 1, "req", "democap", clock=lambda: self.now,
+                                            spawn=lambda fn: (fn(), None)[1],
+                                            transcript=f.name, abort=abort)
+                self.now = 61
+                sup.note(self._evt(0))
+                sup.note(self._evt(1))
+                line = json.loads(f.read().splitlines()[-1])
+                self.assertEqual((line["verdict"], line["acted"]), ("retry", acted))
+
     def test_prompt_fences_transcript_and_states_task(self):
         prompts = []
         gateway.complete = lambda task, prompt: prompts.append(prompt) or "CONTINUE"

@@ -377,7 +377,8 @@ def _run_progress(wid):
             continue
         if isinstance(event, dict) and event.get("type") == "otto-supervisor":
             supervisor_last = {"at_s": event.get("at_s"), "verdict": event.get("verdict"),
-                               "critique": event.get("critique")}
+                               "critique": event.get("critique"),
+                               "acted": bool(event.get("acted"))}
             break
     # The reply streaming into its draft file writes no transcript line, so the draft's mtime
     # counts as activity too, or a long answer reads as a stalled run.

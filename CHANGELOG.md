@@ -25,6 +25,9 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **The browser tab shows how many runs need you**, as in "(2) Otto", also while you are on another tab, and a screen reader announces a new one.
+- **The chat says what the supervisor actually did.** It always claimed the supervisor never intervenes, although by default it corrects or restarts a run that goes off course, and a correction showed as "on track".
+- **On a narrow window the chat names the stage a run is in**, such as "picking a capability", instead of only "Working…". Reload the page and restart the worker to pick these up.
 - **Data health no longer flags a project workstream as sprawl.** A workstream you filed many ticket chats under (one ticket each) showed up in Audit → Data as "N refs (> 10)" with no fix, and came back with every new ticket. A chat that names too many tickets is still flagged, with its Detach fix. Restart the server to pick it up.
 - **A long QA or review report is now judged whole.** The judge read only its first 6,000 characters, so it stopped good PRs for a report that "cuts off" or a check it "never shows". It now reads 12,000, and a longer report keeps its start and its closing verdict, with the cut marked. Restart the worker to pick it up.
 - **The factory no longer pushes "Otto needs you" for a ticket it is about to retry itself.** The Needs-you board already hid those cards, but the phone push never checked. A reason the factory can't handle, a held factory or a stopped one still pushes. Restart the worker to pick it up.

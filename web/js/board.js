@@ -3,7 +3,18 @@
 /* Counter on the Board tab: how many runs are waiting on a HUMAN (approval, clarification,
    needs-human, failed). Fed by loadBoard's own data while the tab is open (its 3.5s poll);
    a slower /api/needs-you poll below keeps it fresh from any other tab. */
+const PAGE_TITLE=document.title;
+let _needs=0;
+const NEEDS_STATUS=document.createElement("div");   // in place before it speaks, or it isn't read
+NEEDS_STATUS.className="sr-only"; NEEDS_STATUS.setAttribute("role","status");
+document.body.appendChild(NEEDS_STATUS);
 function setBoardBadge(n){
+  // The tab title is the one thing visible from another tab; the status line is for a screen
+  // reader, and only when the count goes UP.
+  document.title=n?`(${n>99?"99+":n}) ${PAGE_TITLE}`:PAGE_TITLE;
+  const s=NEEDS_STATUS;
+  s.textContent = n>_needs ? `${n} ${n===1?"run needs":"runs need"} you` : (n?s.textContent:"");
+  _needs=n;
   const b=document.getElementById("tabbadge-board");
   if(!b) return;
   b.hidden=!n;
@@ -59,7 +70,7 @@ poll(pollAdminBadge, 15000);
 pollAdminBadge();
 async function pollBoardBadge(){
   const bv=document.getElementById("boardview");
-  if(bv && !bv.hidden) return POLL_SKIP;   // Board tab open — loadBoard owns the badge AND the mascot
+  if(bv && !bv.hidden && !document.hidden) return POLL_SKIP;   // Board tab open — loadBoard owns the badge AND the mascot
   try{
     const d=await (await fetch("/api/needs-you")).json();
     const c=d.counts||{}, bk=d.buckets||{};
@@ -71,7 +82,7 @@ async function pollBoardBadge(){
                  needs:(c.needs_human||0)+(c.failed||0)});
   }catch(e){ return false; }
 }
-poll(pollBoardBadge, 15000);
+poll(pollBoardBadge, 15000, 60000, 60000);   // the title is read from OTHER tabs
 pollBoardBadge();
 // A run "needs a look" when it ended needing a human: verify/QA/budget flagged it (needs_human),
 // it was delivered unverified, or the workflow failed outright. Those are pulled OUT of the

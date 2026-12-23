@@ -6415,7 +6415,7 @@ class PollerBackoffTests(unittest.TestCase):
         return ui_src()
 
     def _poll(self):
-        fn = re.search(r"function poll\(fn, ms, cap\)\{.*?\n\}", self._html(), re.S)
+        fn = re.search(r"function poll\(fn, ms, cap, bg\)\{.*?\n\}", self._html(), re.S)
         self.assertIsNotNone(fn, "util.poll is gone or was renamed")
         return fn.group(0)
 
@@ -6430,7 +6430,7 @@ class PollerBackoffTests(unittest.TestCase):
         run's clock) — they own a `clearInterval`, which is what tells them apart."""
         html = self._html()
         for name in ("loadBoard(true)", "loadChatList()", "loadJobs(true)",
-                     "poll(pollAdminBadge, 15000)", "poll(pollBoardBadge, 15000)",
+                     "poll(pollAdminBadge, 15000)", "poll(pollBoardBadge, 15000, 60000, 60000)",
                      "poll(applyMood, 20000)"):
             self.assertIn(name, html)
         bare = re.findall(r"(?<![=\w])\s*setInterval\(", html)
@@ -6454,9 +6454,21 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
         """Pausing alone is not the fix: a tab that resumes on the next scheduled tick shows
         stale data for up to a full period at the exact moment someone is looking at it."""
         fn = self._poll()
-        self.assertRegex(fn, r"if\s*\(\s*document\.hidden\s*\)\s*\{\s*arm\(\)\s*;\s*return\s*;\s*\}")
+        self.assertRegex(fn, r"if\s*\(\s*document\.hidden\s*&&\s*!bg\s*\)\s*\{\s*arm\(\)\s*;\s*return\s*;\s*\}")
         self.assertIn('addEventListener("visibilitychange"', fn)
         self.assertRegex(fn, r"if\s*\(\s*!\s*document\.hidden\s*\)\s*tick\(\)")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_only_a_background_poller_runs_in_a_hidden_tab_and_slower(self):
+        """The tab title is read from OTHER tabs, so its poll is the one that must not pause."""
+        js = (self._poll() + """
+const document={hidden:true, addEventListener(){}, removeEventListener(){}};
+const POLL_SKIP=Symbol(); let normal=0, bg=0;
+poll(async()=>{ normal++; }, 5); poll(async()=>{ bg++; }, 5, 1000, 60);
+setTimeout(()=>{ console.log(normal, bg>=1 && bg<=5); process.exit(0); }, 200);
+""")
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.stdout.strip(), "0 true", out.stderr)
 
     def test_the_backoff_doubles_caps_and_resets_only_on_success(self):
         """Consecutive failures, not elapsed time: one bad tick in a healthy run must not slow
@@ -6509,6 +6521,51 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
         reports success to the poller, which is the one case the backoff exists for."""
         for path in ("/api/board", "/api/chats", "/api/runbooks"):
             self.assertRegex(self._html(), r'getJSON\("' + re.escape(path) + r'"\)')
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class RunStatusUiTests(unittest.TestCase):
+    """What a waiting or supervised run tells someone who is not looking straight at it."""
+
+    def _node(self, start, end, script):
+        src = ui_src()
+        i = src.index(start)
+        js = src[i:src.index(end, i)] + script
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_the_tab_title_carries_the_count_and_only_a_rise_is_announced(self):
+        i = "const el={textContent:'', setAttribute(){}}, badge={}; const document={title:'Otto'," \
+            "body:{appendChild(){}}, createElement:()=>el, getElementById:()=>badge};"
+        src = ui_src()
+        body = src[src.index("const PAGE_TITLE="):src.index("/* Warning badge on the Admin tab")]
+        js = i + body + """
+const seen=[]; for(const n of [0,1,3,2,0,120]){ setBoardBadge(n); seen.push([document.title, el.textContent]); }
+console.log(JSON.stringify(seen));"""
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout), [
+            ["Otto", ""], ["(1) Otto", "1 run needs you"], ["(3) Otto", "3 runs need you"],
+            ["(2) Otto", "3 runs need you"], ["Otto", ""], ["(99+) Otto", "120 runs need you"]],
+            out.stderr)
+
+    def test_the_supervisor_badge_says_what_it_did(self):
+        cases = [None, *({"at_s": 60, "verdict": v, "critique": "c", "acted": a}
+                         for v in ("continue", "steer", "retry") for a in (True, False))]
+        got = self._node("function supervisorText(", "function showSupervisor(",
+                         f"console.log(JSON.stringify({json.dumps(cases)}.map(c=>supervisorText(c).text)));")
+        self.assertEqual(got, ["AI supervisor watching", "supervisor: on track",
+                               "supervisor: on track", "supervisor sent a correction",
+                               "supervisor would correct this", "supervisor is restarting this",
+                               "supervisor would restart this"])
+
+    def test_the_thinking_line_names_the_stage_until_the_run_starts(self):
+        src = ui_src()
+        pipe = src[src.index("const PIPE = ["):src.index("const pipeEl")]
+        got = self._node("let stageNow=", "function setNode(", pipe + """
+const e={}; const document={querySelectorAll:()=>[e]};
+console.log(JSON.stringify(["ROUTER","GATE","RUN"].map(s=>{ paintStage(s); return e.textContent; })));""")
+        self.assertEqual(got, ["picking a capability · ", "approval check · ", ""])
 
 
 class EstopUiTests(unittest.TestCase):
