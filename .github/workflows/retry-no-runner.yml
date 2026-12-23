@@ -1,0 +1,29 @@
+# GitHub sometimes finds no macOS machine for a job and fails the run. Retry those runs, never one
+# where a job started: that is a real failure.
+name: retry-no-runner
+
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - run: |
+          never_started=$(gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --jq '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | length > 0 and all(.[]; (.steps | length) == 0)')
+          echo "every failed job never started: $never_started"
+          if [ "$never_started" = true ]; then gh run rerun "$RUN" --failed; fi

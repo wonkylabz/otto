@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- **For contributors: CI retries by itself when GitHub has no macOS machine free.** Those jobs never started, but they still turned the whole run red. A run where a job started and failed is never retried. Nothing to do on a running install.
+
 ## [0.19.1] - 2026-12-23
 
 ### Security
