@@ -32,11 +32,14 @@ import regress_cases
 import test_support
 
 
+_UNFENCED = {"on": False, "calls": 0}
+
+
 def _run_one(case, repeats):
     """Run one case `repeats` times; return (passes, total, lines)."""
     passes, lines = 0, []
     for i in range(repeats):
-        t0 = time.time()
+        t0, calls = time.time(), _UNFENCED["calls"]
         try:
             out = case["run"]()
             ok, detail = case["check"](out)
@@ -44,9 +47,28 @@ def _run_one(case, repeats):
             ok, detail = False, f"raised {type(e).__name__}: {e}"
             if "--debug" in sys.argv:
                 traceback.print_exc()
+        if _UNFENCED["on"] and _UNFENCED["calls"] == calls:
+            detail += "  [no ||| markers in this prompt: --unfenced changed nothing]"
         passes += bool(ok)
         lines.append(f"      {'PASS' if ok else 'FAIL'}  {time.time() - t0:5.1f}s  {detail}")
     return passes, repeats, lines
+
+
+def _drop_fences():
+    """Every loaded module's binding: a `from contracts import _fenced` copy keeps its own."""
+    import contracts
+
+    def bare(text):
+        _UNFENCED["calls"] += 1
+        return str(text or "")
+    _UNFENCED["on"] = True
+    fenced, preamble = contracts._fenced, contracts._DATA_FENCE_PREAMBLE
+    for mod in list(sys.modules.values()):
+        for name, value in list(vars(mod).items()) if hasattr(mod, "__dict__") else ():
+            if value is fenced:
+                setattr(mod, name, bare)
+            elif value is preamble:
+                setattr(mod, name, "")
 
 
 def stability_stats(verdicts, expect):
@@ -138,8 +160,15 @@ def main():
                     help="with --stability: measure the production verdict, confirmations on")
     ap.add_argument("--judge", default="",
                     help="with --stability: serve every judge tier sampled from this pool label")
+    ap.add_argument("--unfenced", action="store_true",
+                    help="replay without the shared ||| data markers and preamble, to see what they "
+                         "hold; a prompt that spells out its own fence keeps it")
     args = ap.parse_args()
+    if args.unfenced and args.stability:
+        ap.error("--unfenced has no effect with --stability: those judge prompts carry no ||| markers")
     test_support.redirect_records()
+    if args.unfenced:
+        _drop_fences()
 
     if args.stability:
         fixtures = [f for f in regress_cases.STABILITY if f["id"].startswith(args.only)]

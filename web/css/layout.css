@@ -92,3 +92,8 @@ body.mascot-offstage .mascot { display: none; }
 .ptr.ready .spin { border-top-color: var(--accent); }
 .ptr.busy { transform: translate(-50%, 12px); transition: transform .15s; }
 .ptr.busy .spin { animation: spin .8s linear infinite; border-top-color: var(--accent); }
+
+/* A held control's help (util.js): any touch screen, whatever its width. */
+.touchtip { position: fixed; z-index: 500; max-width: min(300px, calc(100vw - 24px)); padding: 9px 12px; pointer-events: none;
+  font-size: calc(13px*var(--fs)); line-height: 1.45; color: var(--text); background: var(--raised);
+  border: 1px solid var(--line-strong); border-radius: var(--r-md); box-shadow: 0 6px 20px var(--shadow); }

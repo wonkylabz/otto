@@ -34,18 +34,18 @@ inside an Otto run: every run is denied the API token by design (`api_auth.py`).
 
 ```bash
 TOKEN=$(cat data/.api/token)                     # created on first server start
-PORT=$(lsof -nP -a -iTCP -sTCP:LISTEN -p "$(pgrep -f 'server.py' | head -1)" 2>/dev/null \
-       | awk -F: 'NR>1{print $NF+0; exit}')   # the server takes the first FREE port from 8765
-PORT=${PORT:-8765}
-api() { curl -sS -H "X-Otto-Token: $TOKEN" -H 'Content-Type: application/json' \
-          "http://localhost:$PORT$1" ${2:+-d "$2"}; }
+PORT=$(./.venv/bin/python api_auth.py port)       # fails with the reason if Otto is not running
+api() { [ -n "$PORT" ] || { echo "Otto is not running: start it first" >&2; return 1; }
+        curl -sS -H "X-Otto-Token: $TOKEN" -H 'Content-Type: application/json' \
+          "http://127.0.0.1:$PORT$1" ${2:+-d "$2"}; }
 api /api/health                                  # GET
 api /api/settings '{"settings":{"max_attempts":3}}'   # POST when a body is given
 ```
 
 Before you POST to a route for the first time, read its handler (`_post_<route>` in `srv_*.py`,
 routed from `server.py`'s `_POST_ROUTES`) for the exact body. Several routes **replace a whole list**: GET it,
-change your item, POST the full list back. `/api/event-rules` and `/api/slack-triggers` are two.
+change your item, POST the full list back. `/api/event-rules`, `/api/slack-triggers` and
+`/api/policy` are three. Board, Slack, PR review and sweep settings merge: send only what changes.
 
 ## The conversation
 

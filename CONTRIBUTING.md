@@ -16,7 +16,7 @@ on a Claude **subscription** via `claude -p` — no API key required. Linux and 
 ## Tests
 
 ```bash
-./.venv/bin/python -m unittest
+./.venv/bin/python run_tests.py      # everything, in parallel; or `-m unittest`, one at a time
 ```
 
 **Use the venv interpreter, never bare `python3`.** Temporal is the only production run path

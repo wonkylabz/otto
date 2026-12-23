@@ -119,6 +119,25 @@ class AuthoredPlanTests(unittest.TestCase):
         self.assertIn("ghost", str(cm.exception))
         self.assertEqual(seen, [])                 # nothing ran
 
+    def test_a_plan_past_its_hard_budget_starts_no_further_wave(self):
+        seen = []
+
+        def costly(request, cap, wid, **k):
+            seen.append(wid)
+            return {"result": "out", "passed": True, "critique": "", "cost": 0,
+                    "tokens_out": 5000, "attempts": 1}
+        orig = engine._run_ladder
+        engine._run_ladder = costly
+        try:
+            out = engine.run_plan("task", self._cap(),
+                                  self._steps(("s1", "", ()), ("s2", "", ("s1",))), wid="w1",
+                                  settings={"budget_hard_tokens": 1000, "budget_hard_usd": 0})
+        finally:
+            engine._run_ladder = orig
+        self.assertEqual(len(seen), 1, "the second wave ran past the ceiling")
+        self.assertTrue(out["budget_stop"])
+        self.assertFalse(out["passed"])
+
     def test_a_human_authored_graph_is_never_rewritten_by_a_replan(self):
         # The steps ARE the intent; substituting LLM-invented ones would deliver something the
         # author never approved.
@@ -288,6 +307,24 @@ class DoctorTests(unittest.TestCase):
         loops = [self._cap(n, source="stock") for n in
                  (config.QA_CAP, config.REVIEW_CAP, config.WORKER_CAP)]
         return doctor, loops
+
+    def test_temporal_is_looked_for_where_run_sh_starts_it(self):
+        doctor, _ = self._full()
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
+                mock.patch.object(doctor.shutil, "which", lambda n: "/usr/bin/" + n), \
+                mock.patch.object(doctor, "_temporal_answers", lambda: up):
+            up = True
+            self.assertEqual(doctor.check_temporal()["status"], "warn", "someone else's server")
+            up = False
+            c = doctor.check_temporal()
+            self.assertEqual(c["status"], "fail", "one on PATH is not the one run.sh starts")
+            self.assertNotIn("server.py", c["hint"])     # there is no run path without Temporal
+            cli = os.path.join(home, ".temporalio", "bin", "temporal")
+            os.makedirs(os.path.dirname(cli))
+            with open(cli, "w"):
+                pass
+            os.chmod(cli, 0o755)
+            self.assertEqual(doctor.check_temporal()["status"], "ok")
 
     def test_catalogue_empty_fails_and_stock_only_warns(self):
         doctor, loops = self._full()
@@ -1367,8 +1404,8 @@ class AdminBadgeSourcesTests(unittest.TestCase):
 
     def test_the_poll_reads_every_source_the_health_endpoint_publishes(self):
         srv_text = server_src()
-        i = srv_text.index('elif self.path == "/api/health"')
-        payload = srv_text[i:srv_text.index("elif", i + 10)]
+        i = srv_text.index("def _get_health(")
+        payload = srv_text[i:srv_text.index("    def ", i + 10)]
         poll = re.search(r"async function pollAdminBadge\(\).*?\n}", self._html(), re.S).group(0)
         for key in ("mcp", "models"):
             self.assertIn(f'"{key}": {{"unhealthy"', payload,
@@ -1930,6 +1967,42 @@ class OpenSourceHygieneTests(unittest.TestCase):
                          f"this repo is PUBLIC: {hits}. Rewrite the example onto the fictional "
                          "acme-corp / example.com fleet — the reasoning in the comment is worth "
                          "keeping, the real name never is.")
+
+
+class ParallelRunnerTests(unittest.TestCase):
+    """`run_tests.py` is what CI trusts, so a test it silently skipped would be a green lie."""
+
+    def _in(self, files):
+        import run_tests
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        for name, body in files.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write("import unittest\n" + body)
+        env = {**os.environ, "PYTHONPATH": d}
+        shutil.copy(run_tests.__file__, d)
+        return subprocess.run([sys.executable, os.path.join(d, "run_tests.py")], cwd=d, env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    CASE = "class {}(unittest.TestCase):\n def test_a(self): {}\n def test_b(self): pass\n"
+
+    def test_every_test_runs_and_a_failure_fails_the_run(self):
+        ok = self._in({"test_x.py": self.CASE.format("A", "pass") + self.CASE.format("B", "pass"),
+                       "test_y.py": self.CASE.format("C", "pass")})
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        self.assertIn("6 tests", ok.stdout)
+        skip = self._in({"test_x.py": self.CASE.format("A", "self.skipTest('no bwrap')")})
+        self.assertIn("(skipped=1)", skip.stdout)
+        self.assertEqual(self._in({"test_x.py": self.CASE.format("A", "self.fail()")}).returncode, 1)
+
+    def test_a_file_that_cannot_be_imported_fails_the_run(self):
+        out = self._in({"test_x.py": self.CASE.format("A", "pass"), "test_z.py": "import nope_x\n"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("nope_x", out.stdout)
+
+    def test_a_process_that_dies_early_or_runs_too_few_is_a_failure(self):
+        out = self._in({"test_x.py": self.CASE.format("A", "__import__('os')._exit(0)")})
+        self.assertEqual(out.returncode, 1, out.stdout)
 
 
 class TemporalPinTests(unittest.TestCase):
@@ -2884,7 +2957,7 @@ class OnboardingTests(unittest.TestCase):
 
     def test_a_finished_install_is_not_probed_on_every_page_load(self):
         src = server_src()
-        block = src[src.index('self.path.startswith("/api/onboarding?")'):][:600]
+        block = src[src.index("def _get_onboarding("):][:600]
         self.assertIn('st["auto_open"] or "warm=1"', block)
         self.assertIn("/api/onboarding?warm=1", ui_src())
 
@@ -3052,7 +3125,7 @@ class OnboardingTests(unittest.TestCase):
                 t.join(2)
         self.assertEqual(len(ran), 3, "both Slack identities and the gh login were warmed")
         self.assertNotIn("_warm_onboarding_caches", inspect.getsource(server.main), "never at boot")
-        get = server_src()[server_src().index('startswith("/api/onboarding?")'):][:900]
+        get = server_src()[server_src().index("def _get_onboarding("):][:900]
         self.assertNotIn("mcp=True", get, "a GET must never spawn MCP servers")
 
     def test_a_failed_reask_keeps_the_resolved_login(self):
@@ -4101,7 +4174,6 @@ class RuleEnforcementTests(unittest.TestCase):
         "run-pipeline.md:conventions._SOURCES is the whole input set.",
         "run-pipeline.md:engine.critique_plan",
         # --- tools-mcp.md (10) ---
-        "tools-mcp.md:--setting-sources user for any run with no cwd of its own",
         "tools-mcp.md:--strict-mcp-config only on tool-free calls",
         "tools-mcp.md:A cap needing a connector must not run locally",
         "tools-mcp.md:A deny rule covers rm through Bash, not just writes",
@@ -5011,6 +5083,22 @@ class JudgeStabilityHarnessTests(unittest.TestCase):
         self.assertEqual(regress.stability_stats([], True)["n"], 0)
         edge = regress.stability_stats([True] * 7 + [False] * 3, None)
         self.assertEqual((edge["flip"], edge["wrong"]), (0.3, None))
+
+    def test_unfenced_drops_the_data_markers_from_every_prompt(self):
+        """In a child process: it patches every loaded module, and must not outlive the check."""
+        code = ("import test_support; test_support.redirect_live_state()\n"
+                "import regress, gateway, engine, memory, regress_cases as rc\n"
+                "seen = []\n"
+                "gateway.complete = lambda task, prompt, *a, **k: seen.append(prompt) or 'READ'\n"
+                "def ask():\n"
+                "    seen.clear()\n"
+                "    engine.followup_write_intent('hello', rc._cap(), repo='r')\n"
+                "    memory._gc_classify_batch([{'store': 'fact', 'text': 't'}])\n"
+                "    return ['|||' in p for p in seen]\n"
+                "a = ask(); regress._drop_fences(); print(a, ask())\n")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                             cwd=os.path.dirname(os.path.abspath(__file__)), stdin=subprocess.DEVNULL)
+        self.assertEqual(out.stdout.strip().splitlines()[-1:], ["[True, True] [False, False]"], out.stderr[-500:])
 
     def test_corpus_holds_both_known_good_and_known_bad(self):
         import regress_cases

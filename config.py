@@ -200,7 +200,7 @@ PLAN_DISALLOWED_TOOLS = DISALLOWED_TOOLS + ["Task"]
 
 # Handed to the cheap tiers (routing/clarify/verify/memory — `gateway._claude_complete`),
 # which are pure text completions that never call a tool yet still paid the full tool+skill
-# preamble on every call. Measured: 45.4k -> 9.3k tokens per call.
+# preamble on every call (`gateway._claude_complete` has the measurement).
 ALL_BUILTIN_TOOLS = list(_BUILTIN_TOOLS)
 
 # How hard the model thinks before answering. `claude -p --effort <low|medium|high|xhigh|max>`
@@ -853,6 +853,10 @@ def secret_status():
 
 
 DATA_DIR = os.path.join(_HERE, "data")
+
+# Where a run with no repo of its own starts. Outside the checkout, whose files are the live service.
+# Not configurable: `file_safety.scratch_dir` deletes agent config it finds there.
+SCRATCH_DIR = os.path.expanduser("~/.otto/scratch")
 
 
 def mcp_config_path(name):

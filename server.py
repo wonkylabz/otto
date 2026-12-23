@@ -16,6 +16,7 @@ workflow — the browser only watches state and sends signals. Temporal is requi
 """
 import asyncio
 import datetime
+import gzip
 import json
 import os
 import re
@@ -47,6 +48,7 @@ import gateway
 import datahealth
 import insights
 import knowledge
+import ledger
 import mcp_client
 import memory_gc
 import onboarding
@@ -105,6 +107,37 @@ class PayloadTooLarge(Exception):
 
 class UnsupportedMediaType(Exception):
     """A JSON route got a body not labelled application/json — HTTP 415."""
+
+
+class BadRequest(Exception):
+    """A body no handler could act on — HTTP 400 with the reason."""
+
+
+# What a route's fields must arrive as: (type, required). The required ones replace a whole
+# store, so without them an incomplete request would save "nothing" over what is there.
+_BODY_FIELDS = {
+    "/api/policy": {"capabilities": (dict, True), "mcps": (dict, True)},
+    "/api/event-rules": {"rules": (list, True)},
+    "/api/slack-triggers": {"rules": (list, True)},
+    "/api/models": {"pool": (list, False), "assign": (dict, False), "endpoints": (list, False)},
+    **{f"/api/{r}": {"config": (dict, False)}
+       for r in ("board-config", "slack-config", "pr-review-config", "sweep")},
+}
+
+
+def _check_body(path, body):
+    if not isinstance(body, dict):
+        raise BadRequest("the request body must be a JSON object")
+    for key, (kind, required) in _BODY_FIELDS.get(path, {}).items():
+        value = body.get(key)
+        bad = not isinstance(value, kind) if required or key in body else False
+        # Every row of a store is an object; one that is not breaks each later read of it.
+        if bad or (path in ("/api/policy", "/api/models") and key != "assign" and value and not all(
+                isinstance(v, dict) for v in (value.values() if kind is dict else value))):
+            raise BadRequest(f"nothing was saved: '{key}' is missing or malformed")
+    return body
+
+
 PAUSED_MSG = "Otto is paused — release the stop to start new work"
 TASK_QUEUE = tc.TASK_QUEUE
 TEMPORAL_UI = os.environ.get("TEMPORAL_UI_ADDR", "http://localhost:8233")
@@ -377,7 +410,8 @@ def _run_progress(wid):
             continue
         if isinstance(event, dict) and event.get("type") == "otto-supervisor":
             supervisor_last = {"at_s": event.get("at_s"), "verdict": event.get("verdict"),
-                               "critique": event.get("critique")}
+                               "critique": event.get("critique"),
+                               "acted": bool(event.get("acted"))}
             break
     # The reply streaming into its draft file writes no transcript line, so the draft's mtime
     # counts as activity too, or a long answer reads as a stalled run.
@@ -969,7 +1003,7 @@ _GENERATION_RE = re.compile(r"^(gh-issue-\d+(?:-.+?)?)(?:-r(\d+))?$")
 
 def _carries(e):
     """The card is on the board still owning its ticket's outcome: running, or in Needs a look.
-    Never a run the operator STOPPED — its own card suggests Dismiss, so leaning on it would hand
+    Never a run the operator STOPPED — its own card suggests Mark as seen, so leaning on it would hand
     the same advice to the card before it, and both go."""
     if e.get("status") == "TERMINATED" or e.get("needs_human") == "terminated":
         return False
@@ -1053,6 +1087,10 @@ async def _board_full_result(wid):
         return {"status": status, "result": None}
     return {"status": status, "result": f"workflow {status.lower()}"}
 
+
+# Phones reach Otto over a VPN or tunnel; below a packet or so, compressing gains nothing.
+_GZIP_MIN = 1400
+_GZIP_TYPES = ("text/", "application/json", "application/manifest+json", "image/svg+xml")
 
 # Derived from config.DATA_DIR like every other store, not from HERE — the DATA_DIR spelling is
 # what the test suite's redirect table and the .gitignore scan both key on (issue #41).
@@ -1192,10 +1230,11 @@ async def _needs_you(limit=40):
     what's in flight — plus a health strip (Temporal, board poll, reaper). Read-only, best-effort."""
     buckets = {"needs_human": [], "awaiting_clarification": [], "awaiting_approval": [],
                "failed": [], "in_flight": []}
+    error = None
     try:
         rows = await _board(limit=limit)
-    except Exception:  # noqa: BLE001 - Temporal visibility unavailable
-        rows = []
+    except Exception as e:  # noqa: BLE001 - Temporal visibility unavailable
+        rows, error = [], str(e)[:200] or type(e).__name__
     for r in rows:
         b = _classify(r)
         if b:
@@ -1220,7 +1259,8 @@ async def _needs_you(limit=40):
               "board_poll": poll, "reaper": reaper,
               "board_enabled": board.enabled()}
     counts = {k: len(v) for k, v in buckets.items()}
-    return {"health": health, "buckets": buckets, "counts": counts, "ui": TEMPORAL_UI}
+    return {"health": health, "buckets": buckets, "counts": counts, "ui": TEMPORAL_UI,
+            **({"error": error} if error else {})}
 
 
 def _board_health():
@@ -1256,7 +1296,10 @@ def _costs(days=30):
             by_model[model] = round(by_model.get(model, 0) + cost, 4)
     recent = dict(sorted(by_day.items())[-days:])
     top_caps = dict(sorted(by_cap.items(), key=lambda kv: kv[1], reverse=True)[:15])
+    checks = ledger.spent_by_day()
     return {"total_usd": round(total, 4), "output_tokens": tokens_out,
+            "checks": {"total_usd": round(sum(checks.values()), 4), "by_day": checks,
+                       "keep_days": round(config.TIER_LEDGER_TTL_H / 24)},
             "by_day": recent, "by_capability": top_caps, "by_model": by_model,
             "budget": {"soft_tokens": config.setting("budget_soft_tokens"),
                        "hard_tokens": config.setting("budget_hard_tokens"),
@@ -1375,11 +1418,23 @@ def rebuild():
 
 class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
               BaseHTTPRequestHandler):
+    def _takes_gzip(self):
+        for part in (self.headers.get("Accept-Encoding") or "").lower().split(","):
+            name, _, q = part.partition(";")
+            if name.strip() == "gzip":
+                return not re.fullmatch(r"\s*q=0(\.0*)?\s*", q)
+        return False
+
     def _send(self, code, body, ctype="application/json"):
         data = body.encode() if isinstance(body, str) else body
+        packed = len(data) >= _GZIP_MIN and ctype.startswith(_GZIP_TYPES) and self._takes_gzip()
+        if packed:
+            data = gzip.compress(data, compresslevel=5, mtime=0)
         try:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            if packed:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(data)))
             # Local single-user app whose state changes constantly (admin edits, runs, audit).
             # Without this the browser heuristically caches GET JSON, so a re-fetch after an
@@ -1400,7 +1455,11 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if n and ctype != "application/json":
             raise UnsupportedMediaType()
-        return json.loads(self.rfile.read(n) or "{}")
+        try:
+            body = json.loads(self.rfile.read(n) or "{}")
+        except ValueError:
+            raise BadRequest("the request body is not valid JSON") from None
+        return _check_body(self.path, body)
 
     def _csrf_ok(self):
         """Is this POST allowed to mutate state? This is the BROWSER half of the guard (the API
@@ -1596,467 +1655,578 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
         except Exception as e:  # noqa: BLE001 - return the error to the UI
             self._send(500, json.dumps({"error": str(e)}))
 
+    def _query(self, name):
+        """One query-string value, or ""."""
+        return (parse_qs(urlparse(self.path).query).get(name) or [""])[0]
+
     def _dispatch_get(self):
         if self.path.startswith("/api/") and not self._authed():
             return self._refuse_unauthed()
-        if self.path.startswith("/login?") or self.path == "/login":
-            return self._login()
-        if self.path in ("/", "/index.html"):
-            with open(os.path.join(HERE, "web", "index.html"), "rb") as f:
-                self._send(200, f.read(), "text/html; charset=utf-8")
-        elif self.path.startswith(("/css/", "/js/", "/icons/")):
-            self._static(self.path)
-        elif self.path == "/manifest.webmanifest":
-            # The home-screen install record: name, standalone display and the PNG icons.
-            with open(os.path.join(HERE, "web", "manifest.webmanifest"), "rb") as f:
-                self._send(200, f.read(), "application/manifest+json")
-        elif self.path.startswith("/api/attachments/"):
-            self._get_attachment(self.path[len("/api/attachments/"):].split("?", 1)[0])
-        elif self.path == "/api/sessions":
-            self._send(200, json.dumps({"sessions": api_auth.list_sessions(
-                api_auth.cookie_session(self.headers, self.server.server_address[1]))}))
-        elif self.path == "/api/health":
-            # `mcp.unhealthy` and `models.broken` both read CACHED health (no slow re-poll, no
-            # probe) so any tab can feed the Admin-tab warning badge cheaply on its poll.
-            broken = gateway.unhealthy_models()
-            self._send(200, json.dumps({"temporal": TEMPORAL_OK, "connected": _temporal_connected(),
-                                        # Which Otto is actually serving this tab. The sha is the
-                                        # half the version can't answer: Otto runs from a working
-                                        # checkout, so a release tag and every commit after it
-                                        # report the same number.
-                                        "version": config.VERSION, "revision": config.revision(),
-                                        "gateway": gateway.stats(),
-                                        "plan_mode": config.setting("plan_mode"),
-                                        "mcp": {"unhealthy": policy.unhealthy_count(POLICY)},
-                                        # Did the last push a human is blocked behind actually
-                                        # leave the machine? A silently-failed one is invisible
-                                        # otherwise: the run parks at its gate, the phone stays
-                                        # quiet, and the gate deadline declines it a day later.
-                                        "ntfy": delivery.health(),
-                                        "models": {"unhealthy": len(broken), "broken": broken},
-                                        # Folded in rather than given its own poller: it is one
-                                        # os.stat, and every tab already polls this endpoint on a
-                                        # 15s badge tick AND before every turn (refreshHealth), so
-                                        # the pause reaches the header with no extra request.
-                                        "estop": estop.status(),
-                                        # Same reasoning: one small file read, and the header's
-                                        # Factory dot must be visible from every tab.
-                                        "factory": {k: v for k, v in factory.load().items()
-                                                    if k in ("enabled", "repo", "slug", "held")},
-                                        # The header's QUIET chip: held-push count +
-                                        # whether quiet hours are on now. One file read.
-                                        "digest": digest.status(),
-                                        "update": updater.summary(),
-                                        "uptime_s": int(time.time() - _START_TIME)}))
-        elif self.path == "/api/doctor":
-            # Environment doctor (portability): which features are silently degraded on THIS
-            # install. Live checks (gh auth, local-model probes) — slow-ish, on demand only.
-            checks = doctor.run_checks(caps=CAPS)
-            self._send(200, json.dumps({"checks": checks, **doctor.summary(checks)}))
-        elif self.path.startswith("/api/wf"):
-            wid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
-            self._send(200, json.dumps(tc.run(_wf_state(wid))))
-        elif self.path.startswith("/api/progress"):
-            wid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
-            self._send(200, json.dumps(_run_progress(wid)))
-        elif self.path.startswith("/api/run/events"):
-            q = parse_qs(urlparse(self.path).query)
-            try:
-                attempt, since = int((q.get("attempt") or [""])[0]), int((q.get("since") or ["0"])[0])
-            except ValueError:
-                self._send(400, json.dumps({"error": "attempt and since must be integers"}))
-                return
-            self._send(200, json.dumps(_run_events((q.get("id") or [""])[0], attempt, since)))
-        elif self.path.startswith("/api/run/detail"):
-            wid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
-            self._send(200, json.dumps(_run_detail(wid)))
-        elif self.path == "/api/capabilities":
-            self._send(200, json.dumps([
-                {"name": c.name, "kind": c.kind, "risk": c.risk,
-                 "enabled": c.enabled, "description": c.description}
-                for c in CAPS
-            ]))
-        elif self.path == "/api/memory":
-            # GLOBAL facts only, newest first — same scope this endpoint always had. Per-project
-            # namespaces stay unlisted here (engine.memory_events(every=True) exposes them).
-            mem = engine.memory_events()
-            facts_total = sum(len(e.get("facts", [])) for e in mem)
-            self._send(200, json.dumps({
-                "events": list(reversed(mem)),
-                "count": len(mem),
-                "facts_total": facts_total,
-            }))
-        elif self.path == "/api/solutions":
-            # Solved-task approaches (issue #66) — how a verified run accomplished its task,
-            # recalled into similar future runs. A second store beside facts.
-            sols = engine.solutions()
-            self._send(200, json.dumps({"solutions": sols, "count": len(sols)}))
-        elif self.path == "/api/behaviors":
-            # Behaviour rules (issue #68) — how the user wants the agent to work, injected as
-            # directives. A third store beside facts and solutions.
-            rules = engine.behaviors()
-            self._send(200, json.dumps({"behaviors": rules, "count": len(rules)}))
-        elif self.path == "/api/memory/gc/status":
-            self._send(200, json.dumps(memory_gc.status()))
-        elif self.path == "/api/knowledge":
-            # Imported reference docs (issue #67) — RAG-retrieved + injected on fresh runs.
-            docs = knowledge.documents()
-            # only LOCAL models can embed (Claude has no embeddings API) — offer those for the picker
-            embed_models = [m["name"] for m in gateway.load().get("pool", [])
-                            if gateway.is_local(m)]
-            self._send(200, json.dumps({"docs": docs, "count": len(docs),
-                                        "settings": knowledge.settings(), "embed_models": embed_models}))
-        elif self.path.startswith("/api/audit/content"):
-            q = parse_qs(urlparse(self.path).query)
-            wid = (q.get("wid") or [""])[0]
-            at = (q.get("at") or [""])[0]
-            attempt_raw = (q.get("attempt") or [""])[0]
-            attempt = int(attempt_raw) if attempt_raw.strip().isdigit() else None
-            self._send(200, json.dumps(_audit_content(wid, at, attempt)))
-        elif self.path.startswith("/api/audit"):
-            q = parse_qs(urlparse(self.path).query)
-            num = lambda k: int(v) if (v := (q.get(k) or [""])[0]).isdecimal() else 0
-            self._send(200, json.dumps(_audit_view(
-                wid=(q.get("wid") or [""])[0], cap=(q.get("cap") or [""])[0],
-                verified=(q.get("verified") or [""])[0],
-                offset=num("offset"), limit=min(num("limit"), 1000))))
-        elif self.path == "/api/models":
-            cfg = gateway.load()
-            # The Admin view asking for the models IS the refresh trigger. Safe to keep inline
-            # (unlike the MCP health check, which moved off /api/policy): only stale LOCAL entries
-            # are probed and a GET /models is milliseconds — a Claude probe is a real `claude -p`
-            # turn and waits for the Recheck button below.
-            health = gateway.probe_models(cfg=cfg)     # needs the REAL keys — mask after
-            safe = gateway.masked(cfg)
-            self._send(200, json.dumps({"pool": safe["pool"], "assign": cfg["assign"],
-                                        "endpoints": gateway.endpoints(safe),
-                                        "cap_exec": cfg.get("cap_exec", {}),
-                                        "cap_local_exec": cfg.get("cap_local_exec", {}),
-                                        # Pins naming a pool label that no longer exists. They
-                                        # are silently ignored at dispatch, so Admin has to say
-                                        # so — otherwise the panel shows the operator's pick
-                                        # while every run uses the default model.
-                                        "dangling": cfg.get("dangling", {}),
-                                        "kinds": list(gateway.KINDS),
-                                        "hosted_hosts": list(gateway.HOSTED_HOSTS),
-                                        # What a Claude fallback lands on when the pool holds no
-                                        # Claude entry at all — now reachable, since Admin can
-                                        # delete those rows. It is a model id, NOT a pool label,
-                                        # so nothing in the table would otherwise name it.
-                                        "router_model": config.ROUTER_MODEL,
-                                        "health": health,
-                                        "tasks": gateway.TASKS}))
-        elif self.path == "/api/onboarding" or self.path.startswith("/api/onboarding?"):
-            st = onboarding.state()
-            # Only when a wizard is about to show: it opens by itself, or Setup asked (?warm=1).
-            # Every page load GETs this, and a finished install must not probe Slack/gh each time.
-            if st["auto_open"] or "warm=1" in self.path:
-                # An explicit ask (Setup) skips the throttle; each lookup still backs off its own
-                # failures, so this cannot hammer Slack or GitHub. Nothing here spawns MCP
-                # servers — that is the POST /api/onboarding/recheck, behind the origin check.
-                _warm_onboarding_caches(force="warm=1" in self.path)
-            self._send(200, json.dumps(st))
-        elif self.path == "/api/settings":
-            # UI-editable runtime knobs (config._SETTING_SPECS). Each entry carries value + kind +
-            # env var + env_pinned so Admin can render an env-pinned knob as locked instead of
-            # offering a control whose clicks env precedence would silently discard.
-            # `secrets` rides along READ-ONLY (presence + source per secret, never a value). The
-            # helper command is not in _SETTING_SPECS on purpose — see config.SECRET_COMMAND.
-            self._send(200, json.dumps({"settings": config.settings_all(),
-                                        "secrets": config.secret_status()}))
-        elif self.path in ("/api/runbooks", "/api/schedules"):
-            # One list: scheduled runbooks (cron) and on-demand ones. `/api/schedules` stays as an
-            # alias so an open tab from before the rename keeps working until it reloads.
-            # `order` is the operator's manual row order and rides alongside the rows rather
-            # than sorting them here: the tab splits them into two sections and each has its own
-            # fallback sort for a runbook the order doesn't name yet.
-            self._send(200, json.dumps({"jobs": scheduler.list(), "temporal": TEMPORAL_OK,
-                                        "tz": scheduler.local_tz_name() or "UTC",
-                                        "order": runbooks.order(),
-                                        "caps": [c.name for c in CAPS if c.enabled]}))
-        elif self.path.startswith("/api/runbook/"):
-            # ONE runbook's full definition (doc + steps), kept out of the list endpoint so the
-            # tab's poll doesn't carry every runbook's prose on every refresh.
-            rid = self.path.rsplit("/", 1)[-1]
-            rb = runbooks.get(rid)
-            if not rb:
-                self._send(404, json.dumps({"error": "no such runbook"})); return
-            self._send(200, json.dumps({"id": rid, "runbook": rb}))
-        elif self.path == "/api/board":
-            if not TEMPORAL_OK:
-                self._send(200, json.dumps({"temporal": False, "items": []})); return
-            try:
-                items = tc.run(_board())
-            except Exception as e:  # noqa: BLE001
-                # 502, not 200 with an empty `items`: a failed read is not an empty board, and
-                # under 200 the two are the same document to every client (issue #48).
-                self._send(502, json.dumps({"temporal": True, "items": [],
-                                            "error": str(e)[:200], "ui": TEMPORAL_UI})); return
-            self._send(200, json.dumps({"temporal": True, "items": items, "ui": TEMPORAL_UI}))
-        elif self.path.startswith("/api/board/full"):
-            # The untruncated result for one card's detail modal — kept OUT of /api/board (polled
-            # every few seconds) so that list stays light regardless of how large any run's result is.
-            if not TEMPORAL_OK:
-                self._send(503, json.dumps({"error": "Temporal not available"})); return
-            wid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0].strip()
-            if not wid:
-                self._send(400, json.dumps({"error": "missing 'id'"})); return
-            try:
-                self._send(200, json.dumps(tc.run(_board_full_result(wid))))
-            except Exception as e:  # noqa: BLE001
-                # 502, not 200: every client list loader reads `.json()` then `d.items or []`,
-                # so an error under 200 renders as an EMPTY result rather than a failed one, and
-                # `util.postJSON` has to treat an `error` key as a failure to compensate.
-                self._send(502, json.dumps({"error": str(e)[:200]}))
-        elif self.path == "/api/needs-you":
-            # Unified "what needs a human / what failed / what's in flight" + health strip.
-            if not TEMPORAL_OK:
-                self._send(200, json.dumps({"temporal": False, "buckets": {}, "counts": {},
-                                            "health": {"temporal": False}})); return
-            try:
-                data = tc.run(_needs_you())
-            except Exception as e:  # noqa: BLE001
-                self._send(200, json.dumps({"temporal": True, "buckets": {}, "counts": {},
-                                            "health": {"temporal": True}, "error": str(e)[:200]})); return
-            self._send(200, json.dumps({"temporal": True, **data}))
-        elif self.path == "/api/update":
-            self._send(200, json.dumps(_update_status()))
-        elif self.path == "/api/estop":
-            # Global pause state. Cheap (one os.stat) — safe for the header to poll.
-            self._send(200, json.dumps(estop.status()))
-        elif self.path == "/api/costs":
-            # Spend observability, aggregated from the audit log (no Temporal needed).
-            self._send(200, json.dumps(_costs()))
-        elif self.path == "/api/bench":
-            self._get_bench()
-        elif self.path.startswith("/api/bench/report"):
-            self._get_bench_report()
-        elif self.path == "/api/stats":
-            # Per-capability reliability scorecard (issue #102), aggregated from the audit log
-            # (no Temporal needed) plus the gateway's per-tier fallback counters.
-            self._send(200, json.dumps(_stats()))
-        elif self.path.startswith("/api/insights"):
-            # The Audit tab's health report: by cause, by judge, by tier, against the window
-            # before it. One trail scan, like /api/stats.
-            q = parse_qs(urlparse(self.path).query)
-            raw = (q.get("days") or ["7"])[0]
-            days = int(raw) if raw.isdecimal() and 0 < int(raw) <= 365 else 7
-            self._send(200, json.dumps(_insights(days)))
-        elif self.path == "/api/board-health":
-            # Cheap health strip for the Board tab (schedules + cost only — no per-workflow queries).
-            self._send(200, json.dumps(_board_health()))
-        elif self.path == "/api/bundle/export":
-            self._send(200, json.dumps(policy.export_bundle(), indent=2))
-        elif self.path == "/api/profile/sections":
-            self._send(200, json.dumps({"sections": [{"id": k, "label": snapshot.LABELS.get(k, k)}
-                                                     for k in snapshot.SECTIONS]}))
-        elif self.path == "/api/profile/export" or self.path.startswith("/api/profile/export?"):
-            # The config snapshot (#166), secret-free; `?sections=a,b` exports only those.
-            raw = (parse_qs(urlparse(self.path).query).get("sections") or [None])[0]
-            try:
-                snap = snapshot.export([x for x in raw.split(",") if x] if raw is not None else None)
-            except ValueError as e:
-                self._send(400, json.dumps({"error": str(e)}))
-            else:
-                self._send(200, json.dumps(snap, indent=2))
-        elif self.path == "/api/event-rules":
-            self._send(200, json.dumps({
-                "rules": events.load_rules(),
-                "enabled": events.enabled(),         # OTTO_EVENT_SECRET set?
-                "caps": [c.name for c in CAPS if c.enabled],  # for the rule form's capability picker
-            }))
-        elif self.path == "/api/slack-triggers":
-            self._send(200, json.dumps({
-                "rules": slack_triggers.load_rules(),
-                "caps": [c.name for c in CAPS if c.enabled],
-                "tokens": {"bot": slack.token_set(slack.BOT), "user": slack.token_set(slack.USER)},
-                **slack_triggers.status(),
-            }))
-        elif self.path == "/api/board-config":
-            # GitHub Projects board used as the async work queue (distinct from /api/board, the
-            # on-screen swarm/approval Board tab).
-            bcfg = board.load()
-            self._send(200, json.dumps({
-                "config": bcfg,
-                "url": board.project_url(bcfg),      # link the operator back to the board
-                "temporal": TEMPORAL_OK,             # the poller needs Temporal
-                "poll": board.poll_status() if TEMPORAL_OK else {"exists": False},
-                "caps": [c.name for c in CAPS if c.enabled],  # for the label->cap picker
-            }))
-        elif self.path == "/api/factory":
-            # Factory mode (factory.py): the one switch, its knobs and where the line stands.
-            st = factory.status()
-            self._send(200, json.dumps({
-                "state": st, "temporal": TEMPORAL_OK,
-                "repos": [r["name"] for r in workspace.git_repos()],
-                "board": board.project_url(board.load()),
-                # The allowlist's choices: enabled servers only, from the CACHED health read.
-                "mcps": [{"name": m["name"], "display": m.get("display") or m["name"],
-                          "source": m["source"]}
-                         for m in policy.all_mcps(policy.load()) if m["enabled"]],
-            }))
-        elif self.path == "/api/sweep":
-            # STATE ONLY: no source is read here, so the Events tab never waits on GitHub/Slack.
-            st = sweep.state()
-            self._send(200, json.dumps({
-                "config": sweep.load(), "sources": sweep_sources.catalog(),
-                "temporal": TEMPORAL_OK,
-                "schedule": sweep.schedule_status() if TEMPORAL_OK else {"exists": False},
-                "last": st.get("last"), "recent": (st.get("recent") or [])[-20:][::-1]}))
-        elif self.path == "/api/pr-review-config":
-            # Auto-review of PRs assigned to the operator (the GitHub ingress's pull half).
-            # `pending` reads STATE ONLY — no gh call — so the Events tab's load time never
-            # depends on GitHub being reachable.
-            pcfg = pr_review.load()
-            self._send(200, json.dumps({
-                "config": pcfg,
-                "temporal": TEMPORAL_OK,             # the poller needs Temporal
-                "viewer": pr_review.viewer(),        # who `gh` is authenticated as
-                "poll": pr_review.poll_status() if TEMPORAL_OK else {"exists": False},
-                "reviews": pr_review.pending(pcfg),
-                "cap": pr_review.review_cap(pcfg),
-                # The registered project repos, so the config form ticks boxes instead of
-                # asking the operator to retype slugs Otto already holds.
-                "known_repos": pr_review.known_repos(),
-                "registered_repos": registry.registered_count(),   # any forge — the guide's count
-                "caps": [c.name for c in CAPS if c.enabled],
-            }))
-        elif self.path.startswith("/api/pr-review/chat"):
-            # Does this chat thread hold a PR review, and what would the button do? Asked by
-            # the Chat view when a thread is opened — the actions live beside the review the
-            # operator is reading, not in the Events tab.
-            cid = (parse_qs(urlparse(self.path).query).get("key") or [""])[0]
-            row = pr_review.for_chat(cid)
-            pcfg2 = pr_review.load()
-            self._send(200, json.dumps({
-                "review": row,
-                "approve_on_pass": bool(pcfg2.get("approve_on_pass")),
-                "auto_post": bool(pcfg2.get("auto_post")),
-            }))
-        elif self.path == "/api/slack-config":
-            # Slack listener (a pull ingress). TWO identities share one poll schedule: the owner's
-            # own account (user token) and the bot user (bot token) — each separately switchable,
-            # so the UI needs a token/self pair for each.
-            scfg = slack.load()
-            self._send(200, json.dumps({
-                "config": scfg,
-                "temporal": TEMPORAL_OK,             # the poller needs Temporal
-                "token_set": slack.token_set(),      # OTTO_SLACK_USER_TOKEN present?
-                "self": slack.whoami() if slack.token_set() else None,
-                "bot_token_set": slack.token_set(slack.BOT),   # OTTO_SLACK_BOT_TOKEN present?
-                "bot_self": slack.whoami(slack.BOT) if slack.token_set(slack.BOT) else None,
-                # A token missing a scope polls happily and answers nobody — the one setup
-                # failure with no symptom. Cached per process (one auth.test per identity).
-                "scopes": slack.scope_gaps(slack.USER, scfg),
-                "bot_scopes": slack.scope_gaps(slack.BOT, scfg),
-                # The scopes the setup guide tells the operator to add — served from the table
-                # scope_gaps checks against, so the guide can't drift from what is enforced.
-                "scope_catalog": {k: slack.scope_catalog(i, scfg) for k, i in
-                                  (("user", slack.USER), ("bot", slack.BOT))},
-                # off|nobody|test|on per identity — the setup guide's "done", by slack's rule.
-                "answering": {k: slack.answering_state(i, scfg) for k, i in
-                              (("user", slack.USER), ("bot", slack.BOT))},
-                "socket": slack_socket.status(),   # instant delivery for the bot, if configured
-                "poll": slack.poll_status() if TEMPORAL_OK else {"exists": False},
-                "caps": [c.name for c in CAPS if c.enabled],  # for the optional pinned-cap picker
-            }))
-        elif self.path == "/api/repos":
-            # Allowlisted git repos a task can be run against in an isolated workspace (#57).
-            self._send(200, json.dumps({"repos": [
-                {"name": r["name"], "origin": r["origin"]} for r in workspace.git_repos()]}))
-        elif self.path == "/api/repos/available":
-            # The add-repo picker's list. Shells out to `gh`, so only the open modal awaits it.
-            rows, err = repos.available()
-            if rows is None:
-                self._send(502, json.dumps({"error": "could not list your GitHub repos: " + err}))
-            else:
-                have = {s.lower() for s in registry.project_slugs()}
-                for r in rows:
-                    r["registered"] = r["slug"].lower() in have
-                self._send(200, json.dumps({"repos": rows}))
-        elif self.path == "/api/chats" or self.path.startswith("/api/chats?"):
-            rows = chats.list_summaries((parse_qs(urlparse(self.path).query).get("q") or [""])[0])
-            hints = workstreams.suggest([c["id"] for c in rows if not c["workstream"]])
-            for c in rows:
-                c["ws_suggest"] = hints.get(c["id"])
-            self._send(200, json.dumps({"chats": rows}))
-        elif self.path == "/api/workstreams":
-            self._send(200, json.dumps({"workstreams": workstreams.list_all()}))
-        elif self.path.startswith("/api/workstreams/get"):
-            wsid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
-            ws = workstreams.get(wsid)
-            self._send(200 if ws else 404, json.dumps(ws or {"error": "no such workstream"}))
-        elif self.path.startswith("/api/chats/get"):
-            cid = (parse_qs(urlparse(self.path).query).get("id") or [""])[0]
-            self._send(200, json.dumps(chats.get(cid) or {}))
-        elif self.path.startswith("/api/mcp/tools"):
-            # ONE server's tool list with each tool's safe/gated tag (issue #193). CACHE ONLY:
-            # listing a server SPAWNS it, and a GET is reachable cross-site (`_csrf_ok` guards
-            # POSTs), so the spawn is `POST /api/mcp/tools/list`.
-            nm = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
-            self._send_mcp_tools(nm, spawn=False)
-        elif self.path.startswith("/api/mcp/def"):
-            # ONE server, in the shape its edit form needs. Separate from /api/policy on
-            # purpose: that payload is fetched on every Admin load and feeds the activation
-            # gate, which shows variable NAMES only. Values (masked by key) travel just when
-            # the operator opens the editor for this one server. Name comes from the query and
-            # is resolved against the stored defs — nothing is echoed back that wasn't stored.
-            nm = (parse_qs(urlparse(self.path).query).get("name") or [""])[0]
-            self._send(200, json.dumps(policy.mcp_editable(nm) or {}))
-        elif self.path == "/api/policy":
-            # `local_blockers`: MCP servers this cap declares that the LOCAL backend can't
-            # serve (claude.ai connectors), so the Execution dropdown can refuse the local
-            # options with a reason instead of letting the pick fail three attempts later.
-            # `local_latched`: the models this cap has PROVED it cannot work on (three
-            # consecutive judged failures). Same column, opposite provenance — one is declared
-            # up front, the other is earned — and a latch nobody can see is a latch nobody can
-            # undo, which is why it ships with its own clear button (/api/cap-latch/clear).
-            latched = {}
-            for (cap_name, model_name), e in gateway.cap_local_latches().items():
-                if not e.get("expired"):
-                    latched.setdefault(cap_name, []).append(model_name)
-            self._send(200, json.dumps({
-                "capabilities": [
-                    {"name": c.name, "kind": c.kind, "risk": c.risk,
-                     "enabled": c.enabled, "source": c.source, "description": c.description,
-                     "prompt": c.prompt or "", "plugin": getattr(c, "plugin", None),
-                     "tool_free": getattr(c, "tool_free", False),
-                     # What the LOCAL backend will spawn for this cap, and what it COULD.
-                     # Declared-empty is not "none": it means the servers are chosen by
-                     # ranking the request, which a request that only points at a ticket
-                     # cannot drive — which is the whole reason this is settable.
-                     "declared_mcp": mcp_client.declared_servers(c),
-                     "frontmatter_mcp": [n for n in mcp_client.declared_servers(c)
-                                         if n not in (getattr(c, "declared_mcp", None) or [])],
-                     "local_blockers": mcp_client.unservable(c, POLICY),
-                     "local_latched": latched.get(c.name, []),
-                     "tier": getattr(c, "tier", None),
-                     "stock_kind": getattr(c, "stock_kind", None)}
-                    for c in CAPS
-                ],
-                # Cache only. This used to refresh, which put an ~8s `claude mcp list` (it health-
-                # checks every server, with network timeouts) inside the request the Admin panel's
-                # spinner waits on — once per TTL, i.e. exactly on the first open. The client now
-                # renders from cache and refreshes health in the background via /api/mcp/recheck.
-                "mcps": policy.all_mcps(POLICY),
-                # The subset a LOCAL run can actually spawn (stdio, enabled, confirmed) —
-                # the only valid picks for a per-capability declaration. Derived here, not in
-                # the client: `all_mcps` also lists claude.ai connectors, which have nothing
-                # to spawn and would render as choices that can never work.
-                "servable_mcps": sorted(mcp_client.servable(POLICY)),
-                "projects": registry.projects(),
-                # per-project namespace + standing instructions (issue #69), keyed by path
-                "project_meta": {p: registry.project_meta(p) for p in registry.projects()},
-                "readTools": config.READ_TOOLS,
-                "writeTools": config.WRITE_TOOLS,
-            }))
-        elif self.path == "/api/conventions":
-            # Cache-only (conventions.status never derives) — this is one of the fetches the
-            # Admin spinner awaits, and deriving here would be N model calls per page load.
-            self._send(200, json.dumps({
-                "repos": [conventions.status(p) for p in registry.projects()]}))
-        else:
+        path = self.path.split("?", 1)[0]
+        handler = _GET_ROUTES.get(path) or next(
+            (h for prefix, h in _GET_PREFIXES if path.startswith(prefix)), None)
+        if handler is None:
             self._send(404, "not found", "text/plain")
+            return
+        handler(self)
+
+    def _get_index(self):
+        """GET /"""
+        with open(os.path.join(HERE, "web", "index.html"), "rb") as f:
+            self._send(200, f.read(), "text/html; charset=utf-8")
+
+    def _get_static(self):
+        """GET /css/*"""
+        self._static(self.path)
+
+    def _get_manifest(self):
+        """GET /manifest.webmanifest"""
+        # The home-screen install record: name, standalone display and the PNG icons.
+        with open(os.path.join(HERE, "web", "manifest.webmanifest"), "rb") as f:
+            self._send(200, f.read(), "application/manifest+json")
+
+    def _get_attachment_file(self):
+        """GET /api/attachments/*"""
+        self._get_attachment(self.path[len("/api/attachments/"):].split("?", 1)[0])
+
+    def _get_sessions(self):
+        """GET /api/sessions"""
+        self._send(200, json.dumps({"sessions": api_auth.list_sessions(
+            api_auth.cookie_session(self.headers, self.server.server_address[1]))}))
+
+    def _get_health(self):
+        """GET /api/health"""
+        # `mcp.unhealthy` and `models.broken` both read CACHED health (no slow re-poll, no
+        # probe) so any tab can feed the Admin-tab warning badge cheaply on its poll.
+        broken = gateway.unhealthy_models()
+        self._send(200, json.dumps({"temporal": TEMPORAL_OK, "connected": _temporal_connected(),
+                                    # Which Otto is actually serving this tab. The sha is the
+                                    # half the version can't answer: Otto runs from a working
+                                    # checkout, so a release tag and every commit after it
+                                    # report the same number.
+                                    "version": config.VERSION, "revision": config.revision(),
+                                    "gateway": gateway.stats(),
+                                    "plan_mode": config.setting("plan_mode"),
+                                    "mcp": {"unhealthy": policy.unhealthy_count(POLICY)},
+                                    # Did the last push a human is blocked behind actually
+                                    # leave the machine? A silently-failed one is invisible
+                                    # otherwise: the run parks at its gate, the phone stays
+                                    # quiet, and the gate deadline declines it a day later.
+                                    "ntfy": delivery.health(),
+                                    "models": {"unhealthy": len(broken), "broken": broken},
+                                    # Folded in rather than given its own poller: it is one
+                                    # os.stat, and every tab already polls this endpoint on a
+                                    # 15s badge tick AND before every turn (refreshHealth), so
+                                    # the pause reaches the header with no extra request.
+                                    "estop": estop.status(),
+                                    # Same reasoning: one small file read, and the header's
+                                    # Factory dot must be visible from every tab.
+                                    "factory": {k: v for k, v in factory.load().items()
+                                                if k in ("enabled", "repo", "slug", "held")},
+                                    # The header's QUIET chip: held-push count +
+                                    # whether quiet hours are on now. One file read.
+                                    "digest": digest.status(),
+                                    "update": updater.summary(),
+                                    "uptime_s": int(time.time() - _START_TIME)}))
+
+    def _get_doctor(self):
+        """GET /api/doctor"""
+        # Environment doctor (portability): which features are silently degraded on THIS
+        # install. Live checks (gh auth, local-model probes) — slow-ish, on demand only.
+        checks = doctor.run_checks(caps=CAPS)
+        self._send(200, json.dumps({"checks": checks, **doctor.summary(checks)}))
+
+    def _get_wf_state(self):
+        """GET /api/wf"""
+        wid = self._query("id")
+        self._send(200, json.dumps(tc.run(_wf_state(wid))))
+
+    def _get_progress(self):
+        """GET /api/progress"""
+        wid = self._query("id")
+        self._send(200, json.dumps(_run_progress(wid)))
+
+    def _get_run_events(self):
+        """GET /api/run/events"""
+        q = parse_qs(urlparse(self.path).query)
+        try:
+            attempt, since = int((q.get("attempt") or [""])[0]), int((q.get("since") or ["0"])[0])
+        except ValueError:
+            self._send(400, json.dumps({"error": "attempt and since must be integers"}))
+            return
+        self._send(200, json.dumps(_run_events((q.get("id") or [""])[0], attempt, since)))
+
+    def _get_run_detail(self):
+        """GET /api/run/detail"""
+        wid = self._query("id")
+        self._send(200, json.dumps(_run_detail(wid)))
+
+    def _get_capabilities(self):
+        """GET /api/capabilities"""
+        self._send(200, json.dumps([
+            {"name": c.name, "kind": c.kind, "risk": c.risk,
+             "enabled": c.enabled, "description": c.description}
+            for c in CAPS
+        ]))
+
+    def _get_memory(self):
+        """GET /api/memory"""
+        # GLOBAL facts only, newest first — same scope this endpoint always had. Per-project
+        # namespaces stay unlisted here (engine.memory_events(every=True) exposes them).
+        mem = engine.memory_events()
+        facts_total = sum(len(e.get("facts", [])) for e in mem)
+        self._send(200, json.dumps({
+            "events": list(reversed(mem)),
+            "count": len(mem),
+            "facts_total": facts_total,
+        }))
+
+    def _get_solutions(self):
+        """GET /api/solutions"""
+        # Solved-task approaches (issue #66) — how a verified run accomplished its task,
+        # recalled into similar future runs. A second store beside facts.
+        sols = engine.solutions()
+        self._send(200, json.dumps({"solutions": sols, "count": len(sols)}))
+
+    def _get_behaviors(self):
+        """GET /api/behaviors"""
+        # Behaviour rules (issue #68) — how the user wants the agent to work, injected as
+        # directives. A third store beside facts and solutions.
+        rules = engine.behaviors()
+        self._send(200, json.dumps({"behaviors": rules, "count": len(rules)}))
+
+    def _get_memory_gc_status(self):
+        """GET /api/memory/gc/status"""
+        self._send(200, json.dumps(memory_gc.status()))
+
+    def _get_knowledge(self):
+        """GET /api/knowledge"""
+        # Imported reference docs (issue #67) — RAG-retrieved + injected on fresh runs.
+        docs = knowledge.documents()
+        # only LOCAL models can embed (Claude has no embeddings API) — offer those for the picker
+        embed_models = [m["name"] for m in gateway.load().get("pool", [])
+                        if gateway.is_local(m)]
+        self._send(200, json.dumps({"docs": docs, "count": len(docs),
+                                    "settings": knowledge.settings(), "embed_models": embed_models}))
+
+    def _get_audit_content(self):
+        """GET /api/audit/content"""
+        q = parse_qs(urlparse(self.path).query)
+        wid = (q.get("wid") or [""])[0]
+        at = (q.get("at") or [""])[0]
+        attempt_raw = (q.get("attempt") or [""])[0]
+        attempt = int(attempt_raw) if attempt_raw.strip().isdigit() else None
+        self._send(200, json.dumps(_audit_content(wid, at, attempt)))
+
+    def _get_audit(self):
+        """GET /api/audit"""
+        q = parse_qs(urlparse(self.path).query)
+        num = lambda k: int(v) if (v := (q.get(k) or [""])[0]).isdecimal() else 0
+        self._send(200, json.dumps(_audit_view(
+            wid=(q.get("wid") or [""])[0], cap=(q.get("cap") or [""])[0],
+            verified=(q.get("verified") or [""])[0],
+            offset=num("offset"), limit=min(num("limit"), 1000))))
+
+    def _get_models(self):
+        """GET /api/models"""
+        cfg = gateway.load()
+        # The Admin view asking for the models IS the refresh trigger. Safe to keep inline
+        # (unlike the MCP health check, which moved off /api/policy): only stale LOCAL entries
+        # are probed and a GET /models is milliseconds — a Claude probe is a real `claude -p`
+        # turn and waits for the Recheck button below.
+        health = gateway.probe_models(cfg=cfg)     # needs the REAL keys — mask after
+        safe = gateway.masked(cfg)
+        self._send(200, json.dumps({"pool": safe["pool"], "assign": cfg["assign"],
+                                    "endpoints": gateway.endpoints(safe),
+                                    "cap_exec": cfg.get("cap_exec", {}),
+                                    "cap_local_exec": cfg.get("cap_local_exec", {}),
+                                    # Pins naming a pool label that no longer exists. They
+                                    # are silently ignored at dispatch, so Admin has to say
+                                    # so — otherwise the panel shows the operator's pick
+                                    # while every run uses the default model.
+                                    "dangling": cfg.get("dangling", {}),
+                                    "kinds": list(gateway.KINDS),
+                                    "hosted_hosts": list(gateway.HOSTED_HOSTS),
+                                    # What a Claude fallback lands on when the pool holds no
+                                    # Claude entry at all — now reachable, since Admin can
+                                    # delete those rows. It is a model id, NOT a pool label,
+                                    # so nothing in the table would otherwise name it.
+                                    "router_model": config.ROUTER_MODEL,
+                                    "health": health,
+                                    "tasks": gateway.TASKS}))
+
+    def _get_onboarding(self):
+        """GET /api/onboarding"""
+        st = onboarding.state()
+        # Only when a wizard is about to show: it opens by itself, or Setup asked (?warm=1).
+        # Every page load GETs this, and a finished install must not probe Slack/gh each time.
+        if st["auto_open"] or "warm=1" in self.path:
+            # An explicit ask (Setup) skips the throttle; each lookup still backs off its own
+            # failures, so this cannot hammer Slack or GitHub. Nothing here spawns MCP
+            # servers — that is the POST /api/onboarding/recheck, behind the origin check.
+            _warm_onboarding_caches(force="warm=1" in self.path)
+        self._send(200, json.dumps(st))
+
+    def _get_settings(self):
+        """GET /api/settings"""
+        # UI-editable runtime knobs (config._SETTING_SPECS). Each entry carries value + kind +
+        # env var + env_pinned so Admin can render an env-pinned knob as locked instead of
+        # offering a control whose clicks env precedence would silently discard.
+        # `secrets` rides along READ-ONLY (presence + source per secret, never a value). The
+        # helper command is not in _SETTING_SPECS on purpose — see config.SECRET_COMMAND.
+        self._send(200, json.dumps({"settings": config.settings_all(),
+                                    "secrets": config.secret_status()}))
+
+    def _get_runbooks(self):
+        """GET /api/runbooks"""
+        # One list: scheduled runbooks (cron) and on-demand ones. `/api/schedules` stays as an
+        # alias so an open tab from before the rename keeps working until it reloads.
+        # `order` is the operator's manual row order and rides alongside the rows rather
+        # than sorting them here: the tab splits them into two sections and each has its own
+        # fallback sort for a runbook the order doesn't name yet.
+        self._send(200, json.dumps({"jobs": scheduler.list(), "temporal": TEMPORAL_OK,
+                                    "tz": scheduler.local_tz_name() or "UTC",
+                                    "order": runbooks.order(),
+                                    "caps": [c.name for c in CAPS if c.enabled]}))
+
+    def _get_runbook(self):
+        """GET /api/runbook/*"""
+        # ONE runbook's full definition (doc + steps), kept out of the list endpoint so the
+        # tab's poll doesn't carry every runbook's prose on every refresh.
+        rid = self.path.rsplit("/", 1)[-1]
+        rb = runbooks.get(rid)
+        if not rb:
+            self._send(404, json.dumps({"error": "no such runbook"})); return
+        self._send(200, json.dumps({"id": rid, "runbook": rb}))
+
+    def _get_board(self):
+        """GET /api/board"""
+        if not TEMPORAL_OK:
+            self._send(200, json.dumps({"temporal": False, "items": []})); return
+        try:
+            items = tc.run(_board())
+        except Exception as e:  # noqa: BLE001
+            # 502, not 200 with an empty `items`: a failed read is not an empty board, and
+            # under 200 the two are the same document to every client (issue #48).
+            self._send(502, json.dumps({"temporal": True, "items": [],
+                                        "error": str(e)[:200], "ui": TEMPORAL_UI})); return
+        self._send(200, json.dumps({"temporal": True, "items": items, "ui": TEMPORAL_UI}))
+
+    def _get_board_full(self):
+        """GET /api/board/full"""
+        # The untruncated result for one card's detail modal — kept OUT of /api/board (polled
+        # every few seconds) so that list stays light regardless of how large any run's result is.
+        if not TEMPORAL_OK:
+            self._send(503, json.dumps({"error": "Temporal not available"})); return
+        wid = self._query("id").strip()
+        if not wid:
+            self._send(400, json.dumps({"error": "missing 'id'"})); return
+        try:
+            self._send(200, json.dumps(tc.run(_board_full_result(wid))))
+        except Exception as e:  # noqa: BLE001
+            # 502, not 200: every client list loader reads `.json()` then `d.items or []`,
+            # so an error under 200 renders as an EMPTY result rather than a failed one, and
+            # `util.postJSON` has to treat an `error` key as a failure to compensate.
+            self._send(502, json.dumps({"error": str(e)[:200]}))
+
+    def _get_needs_you(self):
+        """GET /api/needs-you"""
+        # Unified "what needs a human / what failed / what's in flight" + health strip.
+        if not TEMPORAL_OK:
+            self._send(200, json.dumps({"temporal": False, "buckets": {}, "counts": {},
+                                        "health": {"temporal": False}})); return
+        try:
+            data = tc.run(_needs_you())
+        except Exception as e:  # noqa: BLE001
+            self._send(200, json.dumps({"temporal": True, "buckets": {}, "counts": {},
+                                        "health": {"temporal": True}, "error": str(e)[:200]})); return
+        self._send(200, json.dumps({"temporal": True, **data}))
+
+    def _get_update(self):
+        """GET /api/update"""
+        self._send(200, json.dumps(_update_status()))
+
+    def _get_estop(self):
+        """GET /api/estop"""
+        # Global pause state. Cheap (one os.stat) — safe for the header to poll.
+        self._send(200, json.dumps(estop.status()))
+
+    def _get_costs(self):
+        """GET /api/costs"""
+        # Spend observability, aggregated from the audit log (no Temporal needed).
+        self._send(200, json.dumps(_costs()))
+
+    def _get_stats(self):
+        """GET /api/stats"""
+        # Per-capability reliability scorecard (issue #102), aggregated from the audit log
+        # (no Temporal needed) plus the gateway's per-tier fallback counters.
+        self._send(200, json.dumps(_stats()))
+
+    def _get_insights(self):
+        """GET /api/insights"""
+        # The Audit tab's health report: by cause, by judge, by tier, against the window
+        # before it. One trail scan, like /api/stats.
+        q = parse_qs(urlparse(self.path).query)
+        raw = (q.get("days") or ["7"])[0]
+        days = int(raw) if raw.isdecimal() and 0 < int(raw) <= 365 else 7
+        self._send(200, json.dumps(_insights(days)))
+
+    def _get_board_health(self):
+        """GET /api/board-health"""
+        # Cheap health strip for the Board tab (schedules + cost only — no per-workflow queries).
+        self._send(200, json.dumps(_board_health()))
+
+    def _get_bundle_export(self):
+        """GET /api/bundle/export"""
+        self._send(200, json.dumps(policy.export_bundle(), indent=2))
+
+    def _get_profile_sections(self):
+        """GET /api/profile/sections"""
+        self._send(200, json.dumps({"sections": [{"id": k, "label": snapshot.LABELS.get(k, k)}
+                                                 for k in snapshot.SECTIONS]}))
+
+    def _get_profile_export(self):
+        """GET /api/profile/export"""
+        # The config snapshot (#166), secret-free; `?sections=a,b` exports only those.
+        raw = (parse_qs(urlparse(self.path).query).get("sections") or [None])[0]
+        try:
+            snap = snapshot.export([x for x in raw.split(",") if x] if raw is not None else None)
+        except ValueError as e:
+            self._send(400, json.dumps({"error": str(e)}))
+        else:
+            self._send(200, json.dumps(snap, indent=2))
+
+    def _get_event_rules(self):
+        """GET /api/event-rules"""
+        self._send(200, json.dumps({
+            "rules": events.load_rules(),
+            "enabled": events.enabled(),         # OTTO_EVENT_SECRET set?
+            "caps": [c.name for c in CAPS if c.enabled],  # for the rule form's capability picker
+        }))
+
+    def _get_slack_triggers(self):
+        """GET /api/slack-triggers"""
+        self._send(200, json.dumps({
+            "rules": slack_triggers.load_rules(),
+            "caps": [c.name for c in CAPS if c.enabled],
+            "tokens": {"bot": slack.token_set(slack.BOT), "user": slack.token_set(slack.USER)},
+            **slack_triggers.status(),
+        }))
+
+    def _get_board_config(self):
+        """GET /api/board-config"""
+        # GitHub Projects board used as the async work queue (distinct from /api/board, the
+        # on-screen swarm/approval Board tab).
+        bcfg = board.load()
+        self._send(200, json.dumps({
+            "config": bcfg,
+            "url": board.project_url(bcfg),      # link the operator back to the board
+            "temporal": TEMPORAL_OK,             # the poller needs Temporal
+            "poll": board.poll_status() if TEMPORAL_OK else {"exists": False},
+            "caps": [c.name for c in CAPS if c.enabled],  # for the label->cap picker
+        }))
+
+    def _get_factory(self):
+        """GET /api/factory"""
+        # Factory mode (factory.py): the one switch, its knobs and where the line stands.
+        st = factory.status()
+        self._send(200, json.dumps({
+            "state": st, "temporal": TEMPORAL_OK,
+            "repos": [r["name"] for r in workspace.git_repos()],
+            "board": board.project_url(board.load()),
+            # The allowlist's choices: enabled servers only, from the CACHED health read.
+            "mcps": [{"name": m["name"], "display": m.get("display") or m["name"],
+                      "source": m["source"]}
+                     for m in policy.all_mcps(policy.load()) if m["enabled"]],
+        }))
+
+    def _get_sweep(self):
+        """GET /api/sweep"""
+        # STATE ONLY: no source is read here, so the Events tab never waits on GitHub/Slack.
+        st = sweep.state()
+        self._send(200, json.dumps({
+            "config": sweep.load(), "sources": sweep_sources.catalog(),
+            "temporal": TEMPORAL_OK,
+            "schedule": sweep.schedule_status() if TEMPORAL_OK else {"exists": False},
+            "last": st.get("last"), "recent": (st.get("recent") or [])[-20:][::-1]}))
+
+    def _get_pr_review_config(self):
+        """GET /api/pr-review-config"""
+        # Auto-review of PRs assigned to the operator (the GitHub ingress's pull half).
+        # `pending` reads STATE ONLY — no gh call — so the Events tab's load time never
+        # depends on GitHub being reachable.
+        pcfg = pr_review.load()
+        self._send(200, json.dumps({
+            "config": pcfg,
+            "temporal": TEMPORAL_OK,             # the poller needs Temporal
+            "viewer": pr_review.viewer(),        # who `gh` is authenticated as
+            "poll": pr_review.poll_status() if TEMPORAL_OK else {"exists": False},
+            "reviews": pr_review.pending(pcfg),
+            "cap": pr_review.review_cap(pcfg),
+            # The registered project repos, so the config form ticks boxes instead of
+            # asking the operator to retype slugs Otto already holds.
+            "known_repos": pr_review.known_repos(),
+            "registered_repos": registry.registered_count(),   # any forge — the guide's count
+            "caps": [c.name for c in CAPS if c.enabled],
+        }))
+
+    def _get_pr_review_chat(self):
+        """GET /api/pr-review/chat"""
+        # Does this chat thread hold a PR review, and what would the button do? Asked by
+        # the Chat view when a thread is opened — the actions live beside the review the
+        # operator is reading, not in the Events tab.
+        cid = self._query("key")
+        row = pr_review.for_chat(cid)
+        pcfg2 = pr_review.load()
+        self._send(200, json.dumps({
+            "review": row,
+            "approve_on_pass": bool(pcfg2.get("approve_on_pass")),
+            "auto_post": bool(pcfg2.get("auto_post")),
+        }))
+
+    def _get_slack_config(self):
+        """GET /api/slack-config"""
+        # Slack listener (a pull ingress). TWO identities share one poll schedule: the owner's
+        # own account (user token) and the bot user (bot token) — each separately switchable,
+        # so the UI needs a token/self pair for each.
+        scfg = slack.load()
+        self._send(200, json.dumps({
+            "config": scfg,
+            "temporal": TEMPORAL_OK,             # the poller needs Temporal
+            "token_set": slack.token_set(),      # OTTO_SLACK_USER_TOKEN present?
+            "self": slack.whoami() if slack.token_set() else None,
+            "bot_token_set": slack.token_set(slack.BOT),   # OTTO_SLACK_BOT_TOKEN present?
+            "bot_self": slack.whoami(slack.BOT) if slack.token_set(slack.BOT) else None,
+            # A token missing a scope polls happily and answers nobody — the one setup
+            # failure with no symptom. Cached per process (one auth.test per identity).
+            "scopes": slack.scope_gaps(slack.USER, scfg),
+            "bot_scopes": slack.scope_gaps(slack.BOT, scfg),
+            # The scopes the setup guide tells the operator to add — served from the table
+            # scope_gaps checks against, so the guide can't drift from what is enforced.
+            "scope_catalog": {k: slack.scope_catalog(i, scfg) for k, i in
+                              (("user", slack.USER), ("bot", slack.BOT))},
+            # off|nobody|test|on per identity — the setup guide's "done", by slack's rule.
+            "answering": {k: slack.answering_state(i, scfg) for k, i in
+                          (("user", slack.USER), ("bot", slack.BOT))},
+            "socket": slack_socket.status(),   # instant delivery for the bot, if configured
+            "poll": slack.poll_status() if TEMPORAL_OK else {"exists": False},
+            "caps": [c.name for c in CAPS if c.enabled],  # for the optional pinned-cap picker
+        }))
+
+    def _get_repos(self):
+        """GET /api/repos"""
+        # Allowlisted git repos a task can be run against in an isolated workspace (#57).
+        self._send(200, json.dumps({"repos": [
+            {"name": r["name"], "origin": r["origin"]} for r in workspace.git_repos()]}))
+
+    def _get_repos_available(self):
+        """GET /api/repos/available"""
+        # The add-repo picker's list. Shells out to `gh`, so only the open modal awaits it.
+        rows, err = repos.available()
+        if rows is None:
+            self._send(502, json.dumps({"error": "could not list your GitHub repos: " + err}))
+        else:
+            have = {s.lower() for s in registry.project_slugs()}
+            for r in rows:
+                r["registered"] = r["slug"].lower() in have
+            self._send(200, json.dumps({"repos": rows}))
+
+    def _get_chats(self):
+        """GET /api/chats"""
+        rows = chats.list_summaries(self._query("q"))
+        hints = workstreams.suggest([c["id"] for c in rows if not c["workstream"]])
+        for c in rows:
+            c["ws_suggest"] = hints.get(c["id"])
+        self._send(200, json.dumps({"chats": rows}))
+
+    def _get_workstreams(self):
+        """GET /api/workstreams"""
+        self._send(200, json.dumps({"workstreams": workstreams.list_all()}))
+
+    def _get_workstreams_get(self):
+        """GET /api/workstreams/get"""
+        wsid = self._query("id")
+        ws = workstreams.get(wsid)
+        self._send(200 if ws else 404, json.dumps(ws or {"error": "no such workstream"}))
+
+    def _get_chats_get(self):
+        """GET /api/chats/get"""
+        cid = self._query("id")
+        self._send(200, json.dumps(chats.get(cid) or {}))
+
+    def _get_mcp_tools(self):
+        """GET /api/mcp/tools"""
+        # ONE server's tool list with each tool's safe/gated tag (issue #193). CACHE ONLY:
+        # listing a server SPAWNS it, and a GET is reachable cross-site (`_csrf_ok` guards
+        # POSTs), so the spawn is `POST /api/mcp/tools/list`.
+        nm = self._query("name")
+        self._send_mcp_tools(nm, spawn=False)
+
+    def _get_mcp_def(self):
+        """GET /api/mcp/def"""
+        # ONE server, in the shape its edit form needs. Separate from /api/policy on
+        # purpose: that payload is fetched on every Admin load and feeds the activation
+        # gate, which shows variable NAMES only. Values (masked by key) travel just when
+        # the operator opens the editor for this one server. Name comes from the query and
+        # is resolved against the stored defs — nothing is echoed back that wasn't stored.
+        nm = self._query("name")
+        self._send(200, json.dumps(policy.mcp_editable(nm) or {}))
+
+    def _get_policy(self):
+        """GET /api/policy"""
+        # `local_blockers`: MCP servers this cap declares that the LOCAL backend can't
+        # serve (claude.ai connectors), so the Execution dropdown can refuse the local
+        # options with a reason instead of letting the pick fail three attempts later.
+        # `local_latched`: the models this cap has PROVED it cannot work on (three
+        # consecutive judged failures). Same column, opposite provenance — one is declared
+        # up front, the other is earned — and a latch nobody can see is a latch nobody can
+        # undo, which is why it ships with its own clear button (/api/cap-latch/clear).
+        latched = {}
+        for (cap_name, model_name), e in gateway.cap_local_latches().items():
+            if not e.get("expired"):
+                latched.setdefault(cap_name, []).append(model_name)
+        self._send(200, json.dumps({
+            "capabilities": [
+                {"name": c.name, "kind": c.kind, "risk": c.risk,
+                 "enabled": c.enabled, "source": c.source, "description": c.description,
+                 "prompt": c.prompt or "", "plugin": getattr(c, "plugin", None),
+                 "tool_free": getattr(c, "tool_free", False),
+                 # What the LOCAL backend will spawn for this cap, and what it COULD.
+                 # Declared-empty is not "none": it means the servers are chosen by
+                 # ranking the request, which a request that only points at a ticket
+                 # cannot drive — which is the whole reason this is settable.
+                 "declared_mcp": mcp_client.declared_servers(c),
+                 "frontmatter_mcp": [n for n in mcp_client.declared_servers(c)
+                                     if n not in (getattr(c, "declared_mcp", None) or [])],
+                 "local_blockers": mcp_client.unservable(c, POLICY),
+                 "local_latched": latched.get(c.name, []),
+                 "tier": getattr(c, "tier", None),
+                 "stock_kind": getattr(c, "stock_kind", None)}
+                for c in CAPS
+            ],
+            # Cache only. This used to refresh, which put an ~8s `claude mcp list` (it health-
+            # checks every server, with network timeouts) inside the request the Admin panel's
+            # spinner waits on — once per TTL, i.e. exactly on the first open. The client now
+            # renders from cache and refreshes health in the background via /api/mcp/recheck.
+            "mcps": policy.all_mcps(POLICY),
+            # The subset a LOCAL run can actually spawn (stdio, enabled, confirmed) —
+            # the only valid picks for a per-capability declaration. Derived here, not in
+            # the client: `all_mcps` also lists claude.ai connectors, which have nothing
+            # to spawn and would render as choices that can never work.
+            "servable_mcps": sorted(mcp_client.servable(POLICY)),
+            "projects": registry.projects(),
+            # per-project namespace + standing instructions (issue #69), keyed by path
+            "project_meta": {p: registry.project_meta(p) for p in registry.projects()},
+            "readTools": config.READ_TOOLS,
+            "writeTools": config.WRITE_TOOLS,
+        }))
+
+    def _get_conventions(self):
+        """GET /api/conventions"""
+        # Cache-only (conventions.status never derives) — this is one of the fetches the
+        # Admin spinner awaits, and deriving here would be N model calls per page load.
+        self._send(200, json.dumps({
+            "repos": [conventions.status(p) for p in registry.projects()]}))
 
     def _handle_event(self):
         """Event/webhook ingress: verify signature on the RAW body, normalize via a rule, and
@@ -2089,37 +2259,44 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
         # it, or the sender's retry with the identical body is swallowed as a duplicate for the
         # whole replay window and the alert is simply lost (issue #32). That includes a raising
         # _wf_start — a Temporal hiccup is exactly what a sender retries.
+        # Released BEFORE the answer goes out: a sender retrying the moment it reads the response
+        # must not find its own signature still claimed.
         committed = False
         try:
-            try:
-                payload = json.loads(raw or b"{}")
-            except ValueError:
-                self._send(400, json.dumps({"error": "invalid JSON"})); return
-            source = self.path[len("/api/events/"):].strip("/")
-            norm = events.to_request(source, payload)
-            if not norm:
-                # No rule matched -> no-op. The claim IS released: nothing ran, and a rule the
-                # operator adds a minute later must still see the sender's next delivery.
-                self._send(200, json.dumps({"ignored": True})); return
-            cap = None
-            if norm.get("cap"):
-                # Resolve a pinned capability from the trusted registry (don't take risk from a rule).
-                c = next((c for c in CAPS if c.name == norm["cap"]), None)
-                if c is None:
-                    self._send(400, json.dumps({"error": f"rule pins unknown capability '{norm['cap']}'"})); return
-                cap = c.ref()
-            wid = "evt-" + uuid.uuid4().hex
-            # Each delivery opens its OWN Chat thread (keyed on its own wid): without one an
-            # event run reached the audit trail and nobody's sidebar.
-            tc.run(_wf_start(wid, {"request": norm["request"], "cap": cap, "unattended": True,
-                                   "approval": norm["approval"], "reply_to": norm.get("reply_to"),
-                                   "chat_key": wid, "chat_title": f"{source}: {norm['request']}"[:80],
-                                   "chat_labels": ["event"]}))
-            committed = True
-            self._send(202, json.dumps({"id": wid, "request": norm["request"]}))
+            code, body = self._start_event(raw)
+            committed = code == 202
         finally:
             if not committed:
                 events.release_signature(sig)
+        self._send(code, json.dumps(body))
+
+    def _start_event(self, raw):
+        """`(status, body)` for one verified delivery. Only a 202 means a run started."""
+        try:
+            payload = json.loads(raw or b"{}")
+        except ValueError:
+            return 400, {"error": "invalid JSON"}
+        source = self.path[len("/api/events/"):].strip("/")
+        norm = events.to_request(source, payload)
+        if not norm:
+            # No rule matched -> no-op. The claim IS released: nothing ran, and a rule the
+            # operator adds a minute later must still see the sender's next delivery.
+            return 200, {"ignored": True}
+        cap = None
+        if norm.get("cap"):
+            # Resolve a pinned capability from the trusted registry (don't take risk from a rule).
+            c = next((c for c in CAPS if c.name == norm["cap"]), None)
+            if c is None:
+                return 400, {"error": f"rule pins unknown capability '{norm['cap']}'"}
+            cap = c.ref()
+        wid = "evt-" + uuid.uuid4().hex
+        # Each delivery opens its OWN Chat thread (keyed on its own wid): without one an
+        # event run reached the audit trail and nobody's sidebar.
+        tc.run(_wf_start(wid, {"request": norm["request"], "cap": cap, "unattended": True,
+                               "approval": norm["approval"], "reply_to": norm.get("reply_to"),
+                               "chat_key": wid, "chat_title": f"{source}: {norm['request']}"[:80],
+                               "chat_labels": ["event"]}))
+        return 202, {"id": wid, "request": norm["request"]}
 
     def do_POST(self):
         if not self._csrf_ok():
@@ -2165,6 +2342,8 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
             self._send(413, json.dumps({"error": "payload too large"}))
         except UnsupportedMediaType:
             self._send(415, json.dumps({"error": "Content-Type must be application/json"}))
+        except BadRequest as e:
+            self._send(400, json.dumps({"error": str(e)}))
         except Paused:
             self._send(409, json.dumps({"error": PAUSED_MSG, "paused": True}))
         except Exception as e:  # noqa: BLE001 - return the error to the UI
@@ -2269,6 +2448,75 @@ def _mcp_view():
     return {"mcps": policy.all_mcps(POLICY, status=status),
             "connectors_checked": policy.connectors_polled(status),
             "health": policy.mcp_health(status=status)}
+
+
+# GET dispatch, same shape as the POST table below: exact path (query string ignored), then prefix.
+_GET_ROUTES = {
+    "/login": Handler._login,
+    "/": Handler._get_index,
+    "/index.html": Handler._get_index,
+    "/manifest.webmanifest": Handler._get_manifest,
+    "/api/sessions": Handler._get_sessions,
+    "/api/health": Handler._get_health,
+    "/api/doctor": Handler._get_doctor,
+    "/api/wf": Handler._get_wf_state,
+    "/api/progress": Handler._get_progress,
+    "/api/run/events": Handler._get_run_events,
+    "/api/run/detail": Handler._get_run_detail,
+    "/api/capabilities": Handler._get_capabilities,
+    "/api/memory": Handler._get_memory,
+    "/api/solutions": Handler._get_solutions,
+    "/api/behaviors": Handler._get_behaviors,
+    "/api/memory/gc/status": Handler._get_memory_gc_status,
+    "/api/knowledge": Handler._get_knowledge,
+    "/api/audit/content": Handler._get_audit_content,
+    "/api/audit": Handler._get_audit,
+    "/api/models": Handler._get_models,
+    "/api/onboarding": Handler._get_onboarding,
+    "/api/settings": Handler._get_settings,
+    "/api/runbooks": Handler._get_runbooks,
+    "/api/schedules": Handler._get_runbooks,
+    "/api/board": Handler._get_board,
+    "/api/board/full": Handler._get_board_full,
+    "/api/needs-you": Handler._get_needs_you,
+    "/api/update": Handler._get_update,
+    "/api/estop": Handler._get_estop,
+    "/api/costs": Handler._get_costs,
+    "/api/bench": Handler._get_bench,
+    "/api/bench/report": Handler._get_bench_report,
+    "/api/stats": Handler._get_stats,
+    "/api/insights": Handler._get_insights,
+    "/api/board-health": Handler._get_board_health,
+    "/api/bundle/export": Handler._get_bundle_export,
+    "/api/profile/sections": Handler._get_profile_sections,
+    "/api/profile/export": Handler._get_profile_export,
+    "/api/event-rules": Handler._get_event_rules,
+    "/api/slack-triggers": Handler._get_slack_triggers,
+    "/api/board-config": Handler._get_board_config,
+    "/api/factory": Handler._get_factory,
+    "/api/sweep": Handler._get_sweep,
+    "/api/pr-review-config": Handler._get_pr_review_config,
+    "/api/pr-review/chat": Handler._get_pr_review_chat,
+    "/api/slack-config": Handler._get_slack_config,
+    "/api/repos": Handler._get_repos,
+    "/api/repos/available": Handler._get_repos_available,
+    "/api/chats": Handler._get_chats,
+    "/api/workstreams": Handler._get_workstreams,
+    "/api/workstreams/get": Handler._get_workstreams_get,
+    "/api/chats/get": Handler._get_chats_get,
+    "/api/mcp/tools": Handler._get_mcp_tools,
+    "/api/mcp/def": Handler._get_mcp_def,
+    "/api/policy": Handler._get_policy,
+    "/api/conventions": Handler._get_conventions,
+}
+
+_GET_PREFIXES = [
+    ("/css/", Handler._get_static),
+    ("/js/", Handler._get_static),
+    ("/icons/", Handler._get_static),
+    ("/api/attachments/", Handler._get_attachment_file),
+    ("/api/runbook/", Handler._get_runbook),
+]
 
 
 # POST dispatch. Built from Handler's methods rather than a 52-branch `elif` chain:
@@ -2411,6 +2659,8 @@ def main():
     if port != PORT:
         print(f"port {PORT} was busy — using {port} instead")
     api_auth.token()     # exists before any run starts, so the sandboxes can mask it
+    if not api_auth.record_server(port):
+        print("Another Otto is already serving this install; ./run.sh login opens that one.")
     print(f"Otto web ingress  ->  http://localhost:{port}   (Ctrl-C to stop)", flush=True)
     print("Log a browser in with: ./run.sh login", flush=True)
     print(f"Discovered {len(CAPS)} capabilities "

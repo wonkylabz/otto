@@ -1857,7 +1857,8 @@ class OttoWorkflow(RepoFlowMixin, PostPrMixin, SwarmMixin, FrontmanMixin):
                      # What the attempt posted, read off its own tool calls: a contract shaping
                      # the POST is judged against it, not the report. Mirrors engine._ladder_core.
                      "published_posts": out.get("published_posts"),
-                     "skills_loaded": out.get("skills_loaded")},
+                     "skills_loaded": out.get("skills_loaded"),
+                     "workdir": out.get("workdir")},
                     start_to_close_timeout=_JUDGE_CEILING, retry_policy=_RETRY)
             await self._audit_attempt(
                 {"wid": wid, "request": request, "name": cap["name"], "result": out["result"],

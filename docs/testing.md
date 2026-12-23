@@ -2,7 +2,9 @@
 
 ## Unit + integration suite
 
-`./.venv/bin/python -m unittest -v`
+`./.venv/bin/python run_tests.py` — everything, in parallel (about 30s), or the modules and
+classes you name. It runs what `./.venv/bin/python -m unittest -v` runs, and fails if any
+process ran fewer tests than were found. CI uses it.
 
 **Use the venv interpreter, not bare `python3`.** Temporal is the only production path and its
 tests need `temporalio`: without it some self-skip and the rest error on import, so the run is
@@ -12,7 +14,7 @@ that names the fix.
 The suite spends no tokens. Its one network call is the Temporal SDK fetching the ephemeral
 test-server binary on first use; `OTTO_TEST_SERVER_DIR` points that download at a directory of
 your choice, which is how `.github/workflows/test.yml` caches it across jobs instead of having
-all six re-download it (that fetch was most of the "failed connecting to test server" flake
+every one re-download it (that fetch was most of the "failed connecting to test server" flake
 `_time_skipping_env` retries around). That cache is keyed on the `temporalio` pin **alone** — the
 binary is named for the SDK version, so an unrelated pin bump in `requirements.txt` must not
 evict it.
@@ -30,8 +32,9 @@ opener carrying the temp install's `X-Otto-Token`. `http.client`, `curl` or a fr
 
 ## Lint
 
-`ruff check` (pyflakes rules only, configured in `pyproject.toml`) and `shellcheck` over the
-four shell scripts. Both run in CI; both are clean today.
+`ruff check` (pyflakes rules only, configured in `pyproject.toml`), `shellcheck` over the four
+shell scripts, and `npx eslint@9.39.0` over `web/js` (undefined names and unused locals only;
+`eslint.config.mjs`). All run in CI; all are clean today.
 
 A linter cannot tell a re-export from a dead import. `engine.py`'s facade, `test_support.py`'s
 `sys.modules` imports for the store-redirect table, and the `import activities` that IS the
@@ -46,6 +49,9 @@ nothing" trap from the other direction.
 Unit tests only assert a prompt *contains* a clause, never that the model still *obeys* it.
 The corpus is the other half.
 
+- `python3 regress.py --only hostile --unfenced` — replay without the shared `|||` data
+  markers. A case that passes both ways is not evidence for them, and the output says when a prompt
+  had none. Fences a prompt spells out itself stay.
 - `python3 regress.py` — cheap tier, ~2min
 - `--tier all` — real `claude -p`, ~10min
 - `--only <prefix>`, `-n <N>` — narrow a run

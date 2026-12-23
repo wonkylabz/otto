@@ -2026,43 +2026,17 @@ def reconcile_schedule():
 
 async def _reconcile_schedule(cfg):
     import temporal_client as tc
-    from temporalio.client import (
-        Schedule, ScheduleActionStartWorkflow, ScheduleIntervalSpec, ScheduleOverlapPolicy,
-        SchedulePolicy, ScheduleSpec, ScheduleUpdate,
-    )
     from datetime import timedelta
     from workflows import SlackPollWorkflow
-    c = await tc.client()
-    h = c.get_schedule_handle(SCHED_ID)
     # ANY identity keeps the schedule alive — one poll pass serves both, so tearing it down when
     # the user identity goes off would silently stop the bot too. Slack triggers ride it as well.
     import slack_triggers
     if not (any_enabled(cfg) or slack_triggers.any_active()):
-        try:
-            await h.delete()
-        except Exception:  # noqa: BLE001 - not there to begin with
-            pass
+        await tc.delete_schedule(SCHED_ID)
         return "disabled (no poll schedule)"
     every = timedelta(seconds=max(20, int(cfg.get("poll_seconds") or 60)))
-    fresh = Schedule(
-        action=ScheduleActionStartWorkflow(
-            SlackPollWorkflow.run, id="slack-poll-run", task_queue=tc.TASK_QUEUE,
-            execution_timeout=every * config.POLL_TIMEOUT_FACTOR),
-        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
-    )
-    try:
-        await h.describe()
-    except Exception:  # noqa: BLE001 - missing -> create
-        await c.create_schedule(SCHED_ID, fresh)
-        return f"created (every {int(every.total_seconds())}s)"
-
-    def _apply(inp, fresh=fresh):
-        s = inp.description.schedule
-        s.spec, s.action, s.policy = fresh.spec, fresh.action, fresh.policy
-        return ScheduleUpdate(schedule=s)
-    await h.update(_apply)
-    return f"updated (every {int(every.total_seconds())}s)"
+    verb = await tc.ensure_schedule(SCHED_ID, SlackPollWorkflow.run, "slack-poll-run", every)
+    return f"{verb} (every {int(every.total_seconds())}s)"
 
 
 def poll_status():

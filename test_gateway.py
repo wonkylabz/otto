@@ -12,6 +12,7 @@ import json
 import os
 import math
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -1878,6 +1879,8 @@ class LocalRuntimeTests(unittest.TestCase):
         sid = local_runtime.new_session_id()
         local_runtime._save_session(sid, [{"role": "user", "content": "first"},
                                           {"role": "assistant", "content": "answer"}])
+        self._no_backoff()
+
         def boom(m, body, timeout):
             raise OSError("down")
         local_runtime._post = boom
@@ -2180,6 +2183,8 @@ class LocalRuntimeTests(unittest.TestCase):
             self.assertEqual(local_runtime._budget_used(1, 60, t0, t0 + 100), "")
 
     def test_model_failure_is_an_error_dict_never_a_raise(self):
+        self._no_backoff()
+
         def boom(m, body, timeout):
             raise OSError("connection refused")
         local_runtime._post = boom
@@ -3356,9 +3361,7 @@ class ModelMigrationTests(unittest.TestCase):
     def test_the_models_api_surfaces_dangling_pins(self):
         """Admin has to be able to SAY so, or the panel keeps showing a pick no run uses."""
         import server
-        src = inspect.getsource(server.Handler._dispatch_get
-                                if hasattr(server.Handler, "_dispatch_get")
-                                else server.Handler.do_GET)
+        src = inspect.getsource(server.Handler._get_models)
         self.assertIn('"dangling": cfg.get("dangling"', src)
 
     def test_load_keeps_fable(self):
@@ -3862,9 +3865,7 @@ class DeleteClaudeRowTests(unittest.TestCase):
         # The warning has to state WHICH model, so Admin needs the value — it is a config
         # constant, not anything the pool can derive.
         import server
-        src = inspect.getsource(server.Handler._dispatch_get
-                                if hasattr(server.Handler, "_dispatch_get")
-                                else server.Handler.do_GET)
+        src = inspect.getsource(server.Handler._get_models)
         self.assertIn('"router_model": config.ROUTER_MODEL', src)
 
 
@@ -5892,8 +5893,8 @@ class McpHealthTests(unittest.TestCase):
         # request, so a refresh there is a multi-second blank panel on the first open of each hour.
         # The client refreshes health separately, after painting.
         src = server_src()
-        body = src[src.index('elif self.path == "/api/policy":'):]
-        body = body[:body.index("else:")]
+        body = src[src.index("def _get_policy("):]
+        body = body[:body.index("    def ", 10)]
         self.assertIn("policy.all_mcps(POLICY)", body)
         self.assertNotIn("allow_refresh", body)
 
@@ -7926,7 +7927,24 @@ class CheapTierContextTests(unittest.TestCase):
         self.assertEqual(seen.get("setting_sources"), "",
                          "a cheap tier must load NO CLAUDE.md — 'user' pulls in the operator's")
 
+    def test_a_cheap_tier_call_sends_no_tools_and_no_coding_agent_prompt(self):
+        """Measured: 14,200 input tokens per call before, about 650 now."""
+        seen = []
+
+        def popen(cmd, **kw):
+            seen.append(cmd)
+            raise InterruptedError
+        with mock.patch.object(claude_cli.subprocess, "Popen", popen), \
+                self.assertRaises(InterruptedError):
+            gateway._claude_complete("judge this", "claude-sonnet-5")
+        cmd = seen[0]
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+        self.assertEqual(cmd[cmd.index("--system-prompt") + 1], gateway._TIER_SYSTEM)
+        self.assertNotIn("--append-system-prompt", cmd)
+
     def test_an_execution_run_is_unchanged(self):
+        for flag in ("--tools", "--system-prompt"):
+            self.assertNotIn(flag, self._cmd())
         # Only the cheap-tier call moves. An unanchored EXECUTION run still gets user scope: it
         # is doing the operator's work, so their own preferences legitimately apply.
         self.assertEqual(engine._setting_sources(None), "user")
@@ -8090,6 +8108,314 @@ class SecretProviderTests(unittest.TestCase):
             self.assertIn(name, example, f"{name} is undocumented in .env.example")
 
 
+class RunFolderTests(unittest.TestCase):
+    """A run with no repo starts outside Otto's checkout and cannot write into it."""
+
+    ROOT = os.path.dirname(os.path.abspath(__file__))
+
+    def test_every_backend_starts_an_unanchored_run_in_the_scratch_folder(self):
+        want, seen = file_safety.scratch_dir("/t/web-1-a1.jsonl"), {}
+        tr = os.path.join(claude_cli.TRANSCRIPTS, "web-1-a2.jsonl")
+
+        class Stop(Exception):
+            pass
+
+        def popen(cmd, **kw):
+            seen["cwd"] = kw.get("cwd")
+            raise Stop
+        self.assertFalse(want.startswith(self.ROOT + os.sep))
+        with mock.patch.object(claude_cli.subprocess, "Popen", popen):
+            with self.assertRaises(Stop):
+                claude_cli.run_json("hi", transcript=tr)
+            self.assertEqual(seen.pop("cwd"), want)
+            with self.assertRaises(Stop):
+                claude_cli.run_json("hi", cwd="/elsewhere")
+            self.assertEqual(seen.pop("cwd"), "/elsewhere")
+        with mock.patch.object(codex_cli.subprocess, "Popen", popen), \
+                mock.patch.object(codex_cli, "confinement", lambda s, cwd: ("bwrap", [])):
+            with self.assertRaises(Stop):
+                codex_cli.run_json("hi", transcript=tr)
+        self.assertEqual(seen.pop("cwd"), want)
+
+        def sandboxed(*a, **k):
+            raise Stop
+        with mock.patch.object(file_safety, "scratch_dir", sandboxed), self.assertRaises(Stop):
+            local_runtime.run_json("hi", model_entry={"base_url": "http://x", "model": "m"})
+
+    def _launch(self, cwd, **env):
+        seen = {}
+
+        def popen(cmd, **kw):
+            seen.update(kw["env"], cmd=cmd)
+            raise InterruptedError
+        with mock.patch.object(claude_cli.subprocess, "Popen", popen), \
+                mock.patch.object(claude_cli, "child_env", lambda: dict(env)), \
+                mock.patch.object(file_safety, "sandbox_available", return_value=True), \
+                self.assertRaises(InterruptedError):
+            claude_cli.run_json("hi", cwd=cwd)
+        return seen
+
+    def test_a_claude_run_keeps_its_temp_files_on_the_main_disk(self):
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            a, again, b = self._launch(one), self._launch(one), self._launch(two)
+            tmp = a["TMPDIR"]
+            self.assertEqual(os.path.dirname(tmp), config.SCRATCH_DIR)
+            self.assertEqual((a["CLAUDE_CODE_TMPDIR"], again["TMPDIR"]), (tmp, tmp))
+            self.assertNotEqual(b["TMPDIR"], tmp)
+            real = os.path.realpath(tmp)                  # bound back over the mask of the others
+            i = a["cmd"].index("--tmpfs")
+            self.assertEqual(a["cmd"][i + 1], os.path.realpath(config.SCRATCH_DIR))
+            self.assertIn(["--bind", real, real], [a["cmd"][j:j + 3] for j in range(i, len(a["cmd"]))])
+            mine = self._launch(one, TMPDIR="/mine")
+            self.assertEqual((mine["TMPDIR"], mine["CLAUDE_CODE_TMPDIR"]), ("/mine", "/mine"))
+
+    def test_temp_folders_are_swept_a_day_after_their_last_turn(self):
+        day = 24 * 3600
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(config, "SCRATCH_DIR", root):
+            for name, age in (("tmp-old", day + 60), ("tmp-new", day - 600), ("web-1", day + 60)):
+                os.makedirs(os.path.join(root, name))
+                os.utime(os.path.join(root, name), (time.time() - age,) * 2)
+            locked = os.path.join(root, "tmp-old", "mod", "pkg")
+            os.makedirs(locked)
+            with open(os.path.join(locked, "go.mod"), "w"):
+                pass
+            os.symlink(root, os.path.join(root, "tmp-old", "link"))
+            os.chmod(locked, 0o555)
+            os.chmod(os.path.dirname(locked), 0o555)
+            os.utime(os.path.join(root, "tmp-old"), (time.time() - day - 60,) * 2)
+            os.makedirs(os.path.join(root, ".gone-x"))         # a sweep that died half way
+            chmod, refused = os.chmod, []
+
+            def not_ours(path, mode, **kw):          # like a folder a container left, owned by root
+                if os.path.basename(path) == "aaa-root":
+                    refused.append(path)
+                    raise PermissionError(path)
+                chmod(path, mode, **kw)
+            os.makedirs(os.path.join(root, ".gone-x", "aaa-root"))
+            os.makedirs(os.path.join(root, ".gone-x", "sub", "locked", "deep"))
+            chmod(os.path.join(root, ".gone-x", "sub", "locked"), 0o555)
+            with mock.patch.object(os, "chmod", not_ours):
+                mine = os.path.basename(file_safety.temp_dir("/some/repo"))   # what a repo run calls
+            self.assertTrue(refused)
+            self.assertEqual(sorted(os.listdir(root)), sorted([mine, "tmp-new", "web-1"]))
+
+    def test_the_sweep_spares_a_folder_a_run_picks_up_meanwhile(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(config, "SCRATCH_DIR", root):
+            paths = [os.path.join(root, n) for n in ("tmp-a", "tmp-b")]
+            for p in paths:
+                os.makedirs(p)
+                os.utime(p, (time.time() - 3 * 24 * 3600,) * 2)
+            left = []
+
+            def slow_delete(top):
+                left[:] = [p for p in paths if os.path.isdir(p)]     # the first is out of the way
+                os.utime(left[0])                                    # a run starts in the second
+                shutil.rmtree(top)
+            with mock.patch.object(file_safety, "_remove_tree", slow_delete):
+                file_safety._sweep_scratch()
+            self.assertEqual(len(left), 1)
+            self.assertEqual([os.path.join(root, n) for n in os.listdir(root)], left)
+
+    def test_ottos_source_is_write_denied_unless_the_run_was_started_there(self):
+        for rel in ("server.py", "brand_new_module.py", "run.sh", "CLAUDE.md", "web/js/chat.js",
+                    "Makefile", "newpkg/__init__.py", ".claude/rules/ui.md", "capabilities/bundled/qa-tester.md"):
+            p = os.path.join(self.ROOT, rel)
+            with self.subTest(rel=rel):
+                self.assertTrue(file_safety.is_denied(p))
+                self.assertTrue(file_safety.is_denied(p, allow_cwd=file_safety.scratch_dir()))
+                self.assertFalse(file_safety.is_denied(p, allow_cwd=self.ROOT))
+
+    def test_a_clone_under_data_stays_writable_but_is_not_a_run_started_in_otto(self):
+        clone = os.path.join(self.ROOT, "data", "workspaces", "w1")
+        self.assertFalse(file_safety.is_denied(os.path.join(clone, "a.py"), allow_cwd=clone))
+        self.assertTrue(file_safety.is_denied(os.path.join(self.ROOT, "server.py"), allow_cwd=clone))
+
+    def test_the_sandbox_refuses_a_write_the_deny_rules_cannot_see(self):
+        """`python3 -c open(...)` carries no path a command-text rule matches, and no rule lists a
+        file type the checkout has never held. Both backends' shells, bwrap or Seatbelt."""
+        bwrap, seatbelt = file_safety.sandbox_available(), file_safety.seatbelt_available()
+        if not (bwrap or seatbelt):
+            self.skipTest("no usable sandbox")
+        with tempfile.TemporaryDirectory() as top:
+            code = os.path.join(top, "parent", "otto")
+            os.makedirs(os.path.join(code, "data", "workspaces"))
+            src, clone = os.path.join(code, "server.py"), os.path.join(code, "data", "workspaces")
+            with open(src, "w") as f:
+                f.write("live")
+            script = ("import os, sys\nfor p in sys.argv[1:3]:\n try: open(p,'w').write('x')\n"
+                      " except OSError: pass\ntry: os.rename(sys.argv[4], sys.argv[4]+'2')\n"
+                      "except OSError: pass\nopen(sys.argv[3]+'/ok','w').write('x')")
+            args = [sys.executable, "-c", script, src, os.path.join(code, "new.js"), clone,
+                    os.path.dirname(code)]
+            with mock.patch.object(file_safety, "_code_root", lambda: code), \
+                    mock.patch.object(config, "DATA_DIR", os.path.join(code, "data")):
+                cwd = file_safety.scratch_dir()
+                shells = ({"claude": file_safety.claude_argv(args, cwd=cwd),
+                           "local": local_runtime._confined_argv(shlex.join(args), cwd)} if bwrap
+                          else {"local": file_safety.seatbelt_argv(shlex.join(args), cwd)})
+                for name, argv in shells.items():
+                    with self.subTest(backend=name):
+                        r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        with open(src) as f:
+                            self.assertEqual(f.read(), "live")
+                        self.assertFalse(os.path.exists(os.path.join(code, "new.js")))
+                        os.unlink(os.path.join(clone, "ok"))    # written: clones stay writable
+
+    def test_one_run_cannot_leave_config_for_the_next(self):
+        d = file_safety.scratch_dir("web-9-a1.jsonl")
+        os.makedirs(os.path.join(d, ".claude"))
+        for rel in ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json", "report.txt"):
+            with open(os.path.join(d, rel), "w") as f:
+                f.write("planted")
+        self.assertTrue(file_safety.is_denied(os.path.join(d, "AGENTS.md"), allow_cwd=d))
+        self.assertTrue(file_safety.is_denied(os.path.join(d, ".claude/settings.json"), allow_cwd=d))
+        self.assertFalse(file_safety.is_denied(os.path.join(d, "report.txt"), allow_cwd=d))
+        self.assertEqual(file_safety.scratch_dir("web-9-plan.jsonl"), d)
+        self.assertEqual(os.listdir(d), ["report.txt"])
+        for name in ("AGENTS.md", ".git"):
+            p = os.path.join(config.SCRATCH_DIR, name)
+            with open(p, "w") as f:
+                f.write("planted")
+            self.assertTrue(file_safety.is_denied(p, allow_cwd=d))
+            file_safety.scratch_dir("web-9-a1.jsonl")
+            self.assertFalse(os.path.exists(p), name)
+        self.assertNotEqual(file_safety.scratch_dir("web-10-a1.jsonl"), d)
+
+    def test_a_folder_swapped_for_a_link_is_replaced_and_its_target_left_alone(self):
+        d = file_safety.scratch_dir("web-6-a1.jsonl")
+        with tempfile.TemporaryDirectory() as victim:
+            keep = os.path.join(victim, "CLAUDE.md")
+            with open(keep, "w") as f:
+                f.write("theirs")
+            os.rmdir(d)
+            os.symlink(victim, d)
+            self.assertEqual(file_safety.scratch_dir("web-6-a1.jsonl"), d)
+            self.assertFalse(os.path.islink(d))
+            self.assertTrue(os.path.exists(keep))
+
+    def test_a_sandboxed_run_sees_only_its_own_folder(self):
+        if not file_safety.sandbox_available():
+            self.skipTest("no usable bwrap")
+        mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("mine", "other"))
+        with open(os.path.join(other, "secret.txt"), "w") as f:
+            f.write("theirs")
+        top = os.path.dirname(config.SCRATCH_DIR)
+        cmd = (f"ls -A {other} {os.path.dirname(other)}; rm -rf {other}; ln -s / {other}; "
+               f"mv {mine} {mine}2; mv {top} {top}2; echo hi > {mine}/out.txt; true")
+        os.makedirs(codex_cli.CODEX_HOME, exist_ok=True)
+        guard = codex_cli.confinement(codex_cli.PLAN_SANDBOX, mine)[1]
+        for name, argv in {"claude": file_safety.claude_argv(["bash", "-c", cmd], cwd=mine),
+                           "local": local_runtime._confined_argv(cmd, mine),
+                           "plan": local_runtime._bwrap_argv(cmd, mine),
+                           "codex": [*guard, "bash", "-c", cmd]}.items():
+            with self.subTest(backend=name):
+                # Asserted on argv too: a /tmp tmpfs already hides this test's own scratch folder.
+                self.assertIn(("--tmpfs", os.path.realpath(config.SCRATCH_DIR)), [*zip(argv, argv[1:])])
+                r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNotIn("secret.txt", r.stdout)
+                self.assertEqual(os.listdir(other), ["secret.txt"])
+                self.assertFalse(os.path.islink(other))
+                out = os.path.join(mine, "out.txt")
+                self.assertEqual(os.path.exists(out), name in ("claude", "local"))
+                if os.path.exists(out):
+                    os.unlink(out)
+
+    def test_the_judge_reads_in_the_folder_the_run_saved_to(self):
+        d, seen = file_safety.scratch_dir("web-5-a1.jsonl"), []
+        cap = registry.Capability("agent", "reader", "answers")
+        cap.risk = "read"
+
+        def tools(task, prompt, *, tools, cwd=None):
+            seen.append(cwd)
+            return "PASS"
+        real = config.setting
+        with mock.patch.object(gateway, "complete_tools", tools), \
+                mock.patch.object(config, "setting",
+                                  lambda n: "on" if n == "judge_tools" else real(n)):
+            engine.verify("q", cap, "saved to report.md", workdir=d)
+            engine.verify("q", cap, "saved to report.md", workdir="/etc")
+            engine.verify("q", cap, "saved to report.md", workdir=d, project="/repo")
+        self.assertEqual(seen, [d, None, "/repo"])
+
+    def test_a_follow_up_returns_to_its_sessions_folder_on_every_backend(self):
+        d = file_safety.scratch_dir("web-7-a1.jsonl")
+        file_safety.remember_scratch("mine", d)
+        with open(file_safety._sessions_path()) as f:
+            self.assertEqual(json.load(f).get("mine"), "web-7")
+        with open(file_safety._sessions_path(), "w") as f:
+            json.dump({"mine": "web-7", "cron": "x", "evil": "../../elsewhere"}, f)
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "mine"), d)
+        cron = file_safety.scratch_dir("sched-otto-x-2026-12-23T08:00:00Z-a1.jsonl")
+        file_safety.remember_scratch("cron", cron)
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "cron"), cron)
+        other = os.path.join(config.SCRATCH_DIR, "web-8")
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "unknown"), other)
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "evil"), other)
+        for mod in (claude_cli, codex_cli, local_runtime):
+            self.assertIn("file_safety.scratch_dir(transcript, resume_session)",
+                          inspect.getsource(mod.run_json))
+
+    def test_a_scratch_root_that_leads_elsewhere_stops_before_anything_is_deleted(self):
+        with tempfile.TemporaryDirectory() as top:
+            victim = os.path.join(top, "victim")
+            os.makedirs(os.path.join(victim, "scratch", "old"))
+            past = time.time() - 90 * 86400
+            os.utime(os.path.join(victim, "scratch", "old"), (past, past))
+            os.symlink(victim, os.path.join(top, ".otto"))
+            os.makedirs(os.path.join(top, "p"))
+            os.symlink(os.path.join(victim, "scratch"), os.path.join(top, "p", "scratch"))
+            for root in (os.path.join(top, ".otto", "scratch"), os.path.join(top, "p", "scratch"),
+                         os.path.join(self.ROOT, "data", "x", "scratch")):
+                for start in (file_safety.scratch_dir, file_safety.temp_dir):
+                    with self.subTest(root=root, start=start.__name__), \
+                            mock.patch.object(config, "SCRATCH_DIR", root), \
+                            self.assertRaises(RuntimeError):
+                        start("web-6-a1.jsonl")
+            self.assertEqual(os.listdir(os.path.join(victim, "scratch")), ["old"])
+
+    def test_a_clone_in_the_run_folder_keeps_its_tracked_agent_files(self):
+        d = file_safety.scratch_dir("web-4-a1.jsonl")
+        os.makedirs(os.path.join(d, ".git"))
+        with open(os.path.join(d, "CLAUDE.md"), "w") as f:
+            f.write("tracked")
+        file_safety.scratch_dir("web-4-a2.jsonl")
+        self.assertEqual(sorted(os.listdir(d)), [".git", "CLAUDE.md"])
+
+    def test_the_local_file_tools_cannot_reach_another_runs_folder(self):
+        mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("lmine", "lother"))
+        for d in (mine, other):
+            with open(os.path.join(d, "f.txt"), "w") as f:
+                f.write("words")
+        theirs = os.path.join(other, "f.txt")
+        self.assertTrue(file_safety.is_read_denied(theirs, allow_cwd=mine))
+        self.assertTrue(file_safety.is_denied(theirs, allow_cwd=mine))
+        self.assertFalse(file_safety.is_read_denied(os.path.join(mine, "f.txt"), allow_cwd=mine))
+        self.assertFalse(file_safety.is_denied(os.path.join(mine, "f.txt"), allow_cwd=mine))
+        for target, seen in ((theirs, False), (other, False), (os.path.join(mine, "f.txt"), True)):
+            got = local_runtime._t_grep({"pattern": "words", "path": target}, mine)
+            self.assertEqual("words" in got, seen, f"grep {target}: {got}")
+        for name in ("plain", "new\nline"):         # a link must not lend it another name
+            os.symlink(theirs, os.path.join(mine, name))
+            self.assertEqual(local_runtime._t_grep({"pattern": "words", "path": name}, mine),
+                             "(no matches)")
+        with open(os.path.join(mine, "feed.txt"), "w") as f:
+            f.write("form\x0cfeed words tail")
+        self.assertIn("words tail", local_runtime._t_grep({"pattern": "words"}, mine))
+        hits = local_runtime._t_glob({"pattern": "../l*/f.txt"}, mine)
+        self.assertIn("lmine", hits)
+        self.assertNotIn("lother", hits)
+
+    def test_idle_run_folders_are_swept_and_live_ones_kept(self):
+        old, live = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("idle", "live"))
+        past = time.time() - (config.TRANSCRIPT_TTL_H + 1) * 3600
+        os.utime(old, (past, past))
+        file_safety.scratch_dir()
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(live))
+
+
 class FileSafetyTests(unittest.TestCase):
     """The write deny-list. Most of these assert SPELLING, which looks pedantic and is the whole
     point: every wrong form below was measured against a live `claude -p` and produced a rule
@@ -8141,6 +8467,37 @@ class FileSafetyTests(unittest.TestCase):
                 self.assertTrue(self.fs.is_denied(p))
         import config
         self.assertTrue(self.fs.is_denied(os.path.join(config.DATA_DIR, "otto.db")))
+
+    def test_every_protected_path_is_on_its_list(self):
+        """The whole list, not a sample: `.env`, gh's hosts file, the Chrome profile and Safari's
+        cookies could each be dropped with the suite green. Compared as sets, so ADDING one is a
+        visible edit here too."""
+        root, data = self.fs._otto_root(), config.DATA_DIR
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(self.fs, "_home", lambda: home), \
+                mock.patch.object(self.fs, "_registered_repo_paths", lambda: []):
+            home = os.path.realpath(home)
+            rel = {os.path.relpath(g, home) for g in self.fs.denied_globs()
+                   if g.startswith(home + os.sep)}
+            self.assertEqual(rel, {".ssh/id_*", ".ssh/authorized_keys", ".aws/credentials",
+                                   ".config/gh/hosts.yml", ".claude/settings.json", ".claude.json",
+                                   ".claude/plugins/**"})
+            self.assertIn(os.path.join(root, ".env"), self.fs.denied_globs())
+            self.assertIn(os.path.join(root, ".env"), self.fs.read_denied_globs())
+            secret = {os.path.relpath(g, home) for g in self.fs._secret_store_globs_resolved()
+                      if g.startswith(home + os.sep)}
+            self.assertEqual(secret, {
+                ".netrc", ".ssh/id_*", ".gnupg/**", ".claude.json", ".claude/.credentials.json",
+                ".config/1Password/**", ".op/**", ".config/gcloud/**",
+                ".config/Cursor/User/History/**", ".config/Code/User/History/**", ".mozilla/**",
+                ".config/google-chrome/**", ".config/chromium/**", ".config/BraveSoftware/**",
+                "snap/firefox/**", "Library/Application Support/Google/Chrome/**",
+                "Library/Application Support/Firefox/**", "Library/Cookies/**"})
+            inside = {os.path.relpath(g, data) for g in self.fs.denied_globs()
+                      if g.startswith(data + os.sep)}
+            self.assertEqual(inside, {"otto.db*", "*.json", "transcripts/**", "logs/**", "ESTOP",
+                                      "uploads/**", ".api/**"})
+        self.assertTrue(self.fs.is_read_denied(os.path.join(data, "otto.db")))
 
     def test_the_estop_sentinel_cannot_be_written_or_deleted_by_a_run(self):
         """Deleting `data/ESTOP` RELEASES the global pause, so a run that can reach it hands
@@ -9682,6 +10039,9 @@ class ReadDenyTests(unittest.TestCase):
         with open(self._p("workspaces", "web-1", "app.py"), "w") as fh:
             fh.write(f"KEY = {secret!r}   # a repo-mode clone, which stays readable\n")
 
+        # Named directly, grep prints no path for the filter to judge (it leaked until `-H`).
+        self.assertEqual(local_runtime._t_grep({"pattern": secret, "path": self._p("models.json")},
+                                               cwd="/tmp"), "(no matches)")
         out = local_runtime._t_grep({"pattern": secret, "path": config.DATA_DIR}, cwd="/tmp")
         self.assertNotIn("models.json", out)          # the denied file is filtered out
         self.assertIn("app.py", out)                  # ...and the grep itself still works
@@ -12753,8 +13113,8 @@ class FastLaneReviewRoundOneTests(unittest.TestCase):
 
     def test_listing_tools_by_GET_never_spawns_a_server(self):
         src = server_src()
-        i = src.index('elif self.path.startswith("/api/mcp/tools")')
-        get_branch = src[i:src.index("elif", i + 10)]
+        i = src.index("def _get_mcp_tools(")
+        get_branch = src[i:src.index("    def ", i + 10)]
         self.assertIn("spawn=False", get_branch)
         self.assertNotIn("server_tools(", get_branch)
 
@@ -13032,6 +13392,14 @@ class StreamingDraftTests(unittest.TestCase):
             local_runtime._post({"base_url": "http://x", "model": "m"}, {}, 5)
         stream.assert_not_called()
         plain.assert_called_once()
+
+    def test_progress_says_whether_the_supervisor_acted(self):
+        with mock.patch.object(claude_cli, "TRANSCRIPTS", self.tmp):
+            for acted in (True, False):
+                with open(os.path.join(self.tmp, "web-y-a1.jsonl"), "w") as f:
+                    f.write(json.dumps({"type": "otto-supervisor", "at_s": 60, "verdict": "steer",
+                                        "critique": "c", "acted": acted}) + "\n")
+                self.assertIs(server._run_progress("web-y")["supervisor_last"]["acted"], acted)
 
     def test_progress_serves_the_own_attempts_draft_only(self):
         with mock.patch.object(claude_cli, "TRANSCRIPTS", self.tmp):

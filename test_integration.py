@@ -284,6 +284,43 @@ class ApiTokenAuthTests(unittest.TestCase):
         import api_auth
         return {"X-Otto-Token": api_auth.token()}
 
+    def test_the_login_link_goes_only_to_the_recorded_server(self):
+        """It used to offer the token to every port from PORT up until one accepted it."""
+        import api_auth
+        import subprocess
+        api_auth.token()
+        self.assertIsNone(api_auth.serving_port())
+        self.assertTrue(api_auth.record_server(self.port))
+
+        def stop():
+            if api_auth._SERVING is not None:
+                os.close(api_auth._SERVING)
+            api_auth._SERVING = None
+        self.addCleanup(stop)
+        self.assertIn("/login?code=", api_auth.login_urls()[0])
+        # A second server from the same checkout: it must neither take the record nor clear it.
+        second = subprocess.run(
+            [sys.executable, "-c", "import sys, api_auth; api_auth._PATH = sys.argv[1]; "
+             "print(api_auth.record_server(1))", api_auth.path()],
+            cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True, text=True, timeout=30)
+        self.assertEqual(second.stdout.strip(), "False", second.stderr)
+        self.assertEqual(api_auth.serving_port(), self.port)
+        stop()          # exited, record left behind: another app may hold that port by now
+        with mock.patch.object(api_auth.urllib.request, "urlopen") as ask:
+            self.assertIsNone(api_auth.login_urls())
+        ask.assert_not_called()
+
+    def test_the_setup_skill_calls_nothing_when_otto_is_not_running(self):
+        import subprocess
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               ".claude", "skills", "otto-setup", "SKILL.md")) as f:
+            skill = f.read()
+        helper = skill[skill.index("api() {"):skill.index("api /api/health ")]
+        r = subprocess.run(["bash", "-c", "curl() { echo CALLED; }\nPORT=; TOKEN=t\n" + helper
+                            + "api /api/health"], capture_output=True, text=True, timeout=10)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("not running", r.stderr)
+
     def test_an_api_read_needs_the_token(self):
         self.assertEqual(self._req("/api/settings")[0], 401)
         self.assertEqual(self._req("/api/settings", headers={"X-Otto-Token": "wrong"})[0], 401)
@@ -431,7 +468,7 @@ class ApiTokenAuthTests(unittest.TestCase):
 
     def test_claude_runs_through_the_mask(self):
         import claude_cli
-        self.assertIn("file_safety.claude_argv(cmd, cwd=cwd, keep=[mcp_config_path])",
+        self.assertIn("file_safety.claude_argv(cmd, cwd=cwd, keep=[mcp_config_path], temp=temp)",
                       inspect.getsource(claude_cli.run_json))
 
     def test_the_login_screen_trades_a_pasted_token_for_the_cookie(self):
@@ -767,6 +804,27 @@ class HttpApiTests(unittest.TestCase):
             got = json.loads(r.read())
         self.assertEqual(saved, got["rules"])
         self.assertIn("bot", got["tokens"])
+
+    def test_a_large_text_reply_is_compressed_only_for_a_client_that_takes_it(self):
+        import gzip
+        def get(path, accept=None):
+            req = urllib.request.Request(self.base + path)
+            if accept is not None:
+                req.add_header("Accept-Encoding", accept)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                raw = r.read()
+                self.assertEqual(int(r.headers["Content-Length"]), len(raw))
+                return r.headers.get("Content-Encoding"), raw
+        enc, plain = get("/js/chat.js")
+        self.assertIsNone(enc)
+        enc, packed = get("/js/chat.js", "br;q=1.0, GZIP;q=0.8")
+        self.assertEqual((enc, gzip.decompress(packed)), ("gzip", plain))
+        self.assertLess(len(packed), len(plain) / 2)
+        for accept in ("br", "gzip;q=0", "identity"):
+            self.assertEqual(get("/js/chat.js", accept), (None, plain))
+        png = sorted(os.listdir(os.path.join("web", "icons")))[0]
+        self.assertIsNone(get("/icons/" + png, "gzip")[0])          # already compressed
+        self.assertIsNone(get("/api/estop", "gzip")[0])             # too small to gain
 
     def test_a_raising_get_returns_a_500_envelope_not_a_dropped_socket(self):
         """do_POST has always wrapped its dispatch; do_GET did not, so a raising branch produced
@@ -1394,10 +1452,17 @@ class HttpApiTests(unittest.TestCase):
     def test_unmatched_event_does_not_burn_the_signature(self):
         """Nothing ran, so a rule the operator adds a minute later must still see the sender's
         next delivery of that same body."""
-        ts = int(time.time())
-        st, body = _post_event(self.base, "no-such-source", {"what": "x"}, ts=ts)
+        import events
+        ts, sent = int(time.time()), {"what": "unmatched-probe"}
+        real = events.release_signature
+
+        def slow(sig):              # a release after the answer loses to the sender's retry
+            time.sleep(0.2)
+            real(sig)
+        with mock.patch.object(events, "release_signature", slow):
+            st, body = _post_event(self.base, "no-such-source", sent, ts=ts)
         self.assertEqual((st, body.get("ignored")), (200, True))
-        st, body = _post_event(self.base, "no-such-source", {"what": "x"}, ts=ts)
+        st, body = _post_event(self.base, "no-such-source", sent, ts=ts)
         self.assertEqual((st, body.get("ignored")), (200, True))   # not a 409
 
 
@@ -2198,6 +2263,26 @@ class WorkspaceRoundtripTests(unittest.TestCase):
     def tearDown(self):
         self.ws.registry.PROJECTS_FILE = self._orig_proj
         self.ws.WORKSPACES = self._orig_wsdir
+
+    def test_the_sweep_outlasts_the_longest_approval_wait(self):
+        """A resumed chat's clone sits behind the approval gate; deleting it there fails the run
+        the moment someone approves."""
+        def left(gate, revisions, age_h):
+            path = os.path.join(self.ws.WORKSPACES, "web-1", "myrepo")
+            os.makedirs(path, exist_ok=True)
+            old = time.time() - age_h * 3600
+            os.utime(os.path.dirname(path), (old, old))
+            knobs = {"gate_timeout_h": gate, "max_plan_revisions": revisions}
+            with mock.patch.object(config, "setting", side_effect=knobs.__getitem__):
+                self.ws.gc()
+            return os.path.isdir(path)
+        self.assertTrue(left(24, 3, 143))
+        self.assertFalse(left(24, 3, 145))
+        self.assertTrue(left(72, 3, 380))         # five 72h waits, then the run
+        self.assertTrue(left(1, 0, 143))          # lowered while a run was already parked
+        self.assertTrue(left(0, 3, 500))          # no expiry: a month
+        self.assertTrue(left(-1, 3, 500))
+        self.assertFalse(left(0, 3, 24 * 31))
 
     def test_provision_edit_push_roundtrip(self):
         import subprocess
@@ -3730,20 +3815,118 @@ class PollScheduleExecutionTimeoutTests(unittest.TestCase):
     rewritten under a live worker takes the ingress off the air until someone terminates the run
     by hand. A finite execution_timeout is what bounds that to a single expiry."""
 
-    SOURCES = (("slack.py", "SlackPollWorkflow"), ("board.py", "ReaperWorkflow"),
-               ("pr_review.py", "PrReviewPollWorkflow"))
+    # id: (workflow, run id, interval, time limit), in seconds, at the interval floor of each
+    WIRED = {"board-poll": ("BoardPollWorkflow", "board-poll-run", 30, 1800),
+             "reaper": ("ReaperWorkflow", "reaper-run", 60, 600),
+             "digest": ("DigestWorkflow", "digest-run", 60, 600),
+             "memory-gc": ("MemoryGcWorkflow", "memory-gc-run", 60, 600),
+             "pr-review-poll": ("PrReviewPollWorkflow", "pr-review-poll-run", 60, 600),
+             "slack-poll": ("SlackPollWorkflow", "slack-poll-run", 20, 200),
+             "sweep": ("SweepWorkflow", "sweep-run", 900, 9000),
+             "factory-sprint": ("FactorySprintWorkflow", "factory-sprint-run", 300, 14400)}
+
+    def _reconcile_all(self, exists, on=True, trigger=False, down=False):
+        """Every polling schedule, reconciled against a fake Temporal: {id: Schedule}."""
+        import asyncio
+        import board
+        import digest
+        import factory
+        import memory_gc
+        import pr_review
+        import slack
+        import sweep
+        import temporal_client as tc
+        got, was = {}, types.SimpleNamespace
+
+        class Handle:
+            def __init__(self, sid):
+                self.sid = sid
+
+            async def describe(self):
+                if not exists:
+                    raise RuntimeError("no such schedule")
+
+            async def update(self, fn):
+                old = was(spec=None, action=None, policy=None, state="paused by a human")
+                got[self.sid] = fn(was(description=was(schedule=old))).schedule
+
+            async def delete(self):
+                got[self.sid] = "deleted"
+
+            async def trigger(self):
+                got[self.sid + " fired"] = True
+
+        class Client:
+            def get_schedule_handle(self, sid):
+                return Handle(sid)
+
+            async def create_schedule(self, sid, sched):
+                got[sid] = sched
+
+        async def client():
+            if down:
+                raise RuntimeError("Temporal is down")
+            return Client()
+
+        async def go():
+            return [await c for c in (
+                board._reconcile_schedule({"poll_seconds": 1}), board._reconcile_reaper_schedule(),
+                digest._reconcile_schedule(), memory_gc._reconcile_schedule(),
+                pr_review._reconcile_schedule({"poll_seconds": 1}),
+                slack._reconcile_schedule({"poll_seconds": 1}),
+                sweep._reconcile_schedule(), factory._reconcile({"sprint_every_s": 1}, trigger))]
+        import slack_triggers
+        with mock.patch.object(tc, "client", client), \
+                mock.patch.object(config, "REAPER_SECONDS", int(on)), \
+                mock.patch.object(config, "DIGEST_TICK_S", int(on)), \
+                mock.patch.object(config, "MEMORY_GC_TICK_S", int(on)), \
+                mock.patch.object(board, "enabled", return_value=on), \
+                mock.patch.object(pr_review, "enabled", return_value=on), \
+                mock.patch.object(slack, "any_enabled", return_value=on), \
+                mock.patch.object(slack_triggers, "any_active", return_value=False), \
+                mock.patch.object(factory, "enabled", return_value=on), \
+                mock.patch.object(sweep, "load", return_value={"enabled": on, "every_s": 1}):
+            if down:
+                return [c() for c in (board.reconcile_schedule, board.reconcile_reaper_schedule,
+                                      digest.reconcile_schedule, memory_gc.reconcile_schedule,
+                                      pr_review.reconcile_schedule, slack.reconcile_schedule,
+                                      sweep.reconcile_schedule, factory.reconcile_schedule)]
+            return got, asyncio.run(go())
 
     def test_every_skip_schedule_bounds_its_execution(self):
-        for path, wf in self.SOURCES:
-            src = pathlib.Path(path).read_text()
-            i = src.index(wf + ".run")
-            action = src[i:i + 400]
-            self.assertIn("execution_timeout", action,
-                          f"{path}: {wf} is scheduled with OverlapPolicy.SKIP and no "
-                          "execution_timeout — one wedged run deafens this ingress forever")
-            self.assertIn("POLL_TIMEOUT_FACTOR", action,
-                          f"{path}: {wf}'s timeout must scale with its own interval via "
-                          "config.POLL_TIMEOUT_FACTOR, not a literal")
+        from temporalio.client import ScheduleOverlapPolicy
+        for exists, verb in ((False, "created"), (True, "updated")):
+            got, said = self._reconcile_all(exists)
+            self.assertEqual(self.WIRED, {
+                sid: (s.action.workflow, s.action.id, s.spec.intervals[0].every.total_seconds(),
+                      s.action.execution_timeout.total_seconds()) for sid, s in got.items()})
+            self.assertTrue(all(s.startswith(verb) and "every " in s for s in said), said)
+            for sid, s in got.items():
+                with self.subTest(sid, exists=exists):
+                    every = s.spec.intervals[0].every
+                    self.assertEqual(s.policy.overlap, ScheduleOverlapPolicy.SKIP)
+                    self.assertGreaterEqual(s.action.execution_timeout,
+                                            every * config.POLL_TIMEOUT_FACTOR)
+                    if exists:
+                        self.assertEqual(s.state, "paused by a human")
+
+    def test_switched_off_deletes_and_an_unreachable_temporal_never_reads_as_off(self):
+        got, _ = self._reconcile_all(True, on=False)
+        self.assertEqual(got, dict.fromkeys(self.WIRED, "deleted"))
+        for on in (True, False):
+            said = self._reconcile_all(True, on=on, down=True)
+            self.assertEqual(said, ["skipped (Temporal is down)"] * 8)
+
+    def test_starting_the_factory_fires_a_sprint_now(self):
+        for exists in (True, False):
+            self.assertIn("factory-sprint fired", self._reconcile_all(exists, trigger=True)[0])
+        self.assertNotIn("factory-sprint fired", self._reconcile_all(True)[0])
+
+    def test_no_module_builds_its_own_polling_schedule(self):
+        own = [p.name for p in pathlib.Path(".").glob("*.py") if not p.name.startswith("test_")
+               and " SchedulePolicy(" in p.read_text()
+               and p.name not in ("temporal_client.py", "scheduler.py")]
+        self.assertEqual(own, [])
 
     def test_the_factor_leaves_headroom_over_a_healthy_poll(self):
         # A timeout at or near 1x the interval would kill merely-slow polls, which is a worse
@@ -5172,6 +5355,49 @@ class PlanRevisionGateTests(unittest.IsolatedAsyncioTestCase):
                 await h.signal(OttoWorkflow.approve, True)
                 out = await h.result()
                 self.assertEqual(out["result"], "done")
+
+    async def test_a_decline_through_decide_runs_nothing(self):
+        """`decide` is the only door that decides a gate now; the other declines here use the
+        retired `approve` signal, so a `decide` that always approved kept the suite green."""
+        from workflows import OttoWorkflow
+        async with await _time_skipping_env() as env:
+            async for h in self._start(env, "prq6"):
+                await self._await_status(
+                    h, lambda st: st["awaiting_approval"], "never reached awaiting_approval")
+                got = await h.execute_update(OttoWorkflow.decide,
+                                             {"approve": False, "revision": 0})
+                self.assertEqual(got["decision"], "denied")
+                out = await h.result()
+                self.assertTrue(out["result"].startswith("Declined"), out)
+                self.assertEqual(self.run_requests, [])
+
+    async def test_a_decision_sent_before_the_gate_parks_is_refused(self):
+        """Admitted early, an approval would clear the gate on a plan that did not exist yet."""
+        import asyncio
+        import threading
+        from temporalio.client import WorkflowUpdateFailedError
+        from workflows import OttoWorkflow
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def blocking_preview(request, c, cwd=None, resume_session=None, wid=None, **kw):
+            started.set()
+            release.wait(20)
+            return {"plan": "1. plan version 1", "cost": 0, "tokens": None}
+
+        engine.plan_preview = blocking_preview
+        async with await _time_skipping_env() as env:
+            async for h in self._start(env, "prq7"):
+                await asyncio.to_thread(started.wait, 20)
+                with self.assertRaises(WorkflowUpdateFailedError):
+                    await h.execute_update(OttoWorkflow.decide, {"approve": True, "revision": None})
+                release.set()
+                await self._await_status(
+                    h, lambda st: st["awaiting_approval"], "the early approval cleared the gate")
+                self.assertEqual(self.run_requests, [])
+                await h.execute_update(OttoWorkflow.decide, {"approve": False, "revision": None})
+                await h.result()
+                self.assertEqual(self.run_requests, [])
 
     async def test_decide_is_refused_unless_it_is_about_the_gate_standing(self):
         """#261: `approve` was last-write-wins. An approve sent mid re-plan sat in `_decision`
@@ -6839,7 +7065,8 @@ class WorkflowReviewLoopTests(unittest.IsolatedAsyncioTestCase):
                     and not kwargs.get("local_disabled")):
                 return {"workflow": wid or "w", "result": "(timed out)", "cost": 0.0,
                         "is_error": True, "session_id": "local-s", "model": "flash",
-                        "backend": "local", "attempt": attempt}
+                        "backend": "local", "attempt": attempt,
+                        "tokens": {"output": self.dead_round_tokens}}
             if self.fix_errors and cap.name == config.WORKER_CAP and critique:
                 return {"workflow": wid or "w", "result": "(local model produced reasoning but "
                         "no final answer — finish_reason: length)", "cost": 0.0, "is_error": True,
@@ -7271,6 +7498,14 @@ class WorkflowReviewLoopTests(unittest.IsolatedAsyncioTestCase):
             out = await self._run_reviewed("revq9")
         self.assertEqual(len(self._review_runs()), 1, self.runs)
         self.assertEqual(out["review"]["state"], "inconclusive")
+
+    async def test_a_dead_fix_round_that_crossed_the_hard_budget_is_not_re_run(self):
+        """The fix loop has its own backstop, so the review loop's test above does not cover it."""
+        self.fix_local_dies, self.dead_round_tokens = True, 5000
+        with mock.patch.dict(os.environ, {"OTTO_BUDGET_HARD_TOKENS": "1000"}):
+            out = await self._run_reviewed("revq11")
+        self.assertEqual([bool(r["local_disabled"]) for r in self._fix_runs()], [False], self.runs)
+        self.assertNotEqual(out["review"]["state"], "pass")
 
     async def test_a_re_run_round_books_its_move_off_local(self):
         """The audit row holding the verdict is the one the fallback badge and `insights` read."""
@@ -8301,6 +8536,9 @@ class ReaperSweepTests(unittest.TestCase):
         # The general sweep's Temporal listing + audit-trail seams (real ones hit the live
         # Temporal server and the audit DB). Tests set self.wfs / self.audited per case.
         self.wfs, self.audited, self.reasons = [], set(), {}
+        gc = mock.patch.object(activities.workspace, "gc")
+        self.gc = gc.start()
+        self.addCleanup(gc.stop)
         self._orig_list = activities._list_otto_workflows
         activities._list_otto_workflows = lambda window_h, limit=500: self.wfs
         # The reaper reads the `needs_human` COLUMN now, not a decode of every audit row
@@ -8346,6 +8584,27 @@ class ReaperSweepTests(unittest.TestCase):
         self.assertEqual(by_wid["gh-issue-10"]["reason"], "workflow_dead")
         self.assertEqual(by_wid["gh-issue-12"]["reason"], "stuck_timeout")
         self.assertNotIn("gh-issue-11", by_wid)
+
+    def test_a_failed_listing_is_not_reported_as_all_clear(self):
+        import temporal_client as tc
+        self.assertNotIn("listing_failed", self.activities.reap_stuck({}))
+        self.activities._list_otto_workflows = self._orig_list
+        def refuse(coro):
+            coro.close()
+            raise RuntimeError("temporal is down")
+        with mock.patch.object(tc, "run", refuse), \
+                self.assertLogs(self.activities.activity.logger.logger, "WARNING") as logs:
+            out = self.activities.reap_stuck({})
+        self.assertTrue(out["listing_failed"])
+        self.assertIn("temporal is down", " ".join(logs.output))
+
+    def test_the_reaper_sweeps_old_clones(self):
+        self.activities.reap_stuck({})
+        self.gc.assert_called_once_with()
+
+    def test_a_failed_clone_sweep_still_surfaces_stuck_runs(self):
+        self.gc.side_effect = OSError("disk")
+        self.assertEqual(self.activities.reap_stuck({})["reaped"], [10, 12])
 
     def test_card_of_an_already_audited_run_moves_but_writes_no_second_row(self):
         """A human terminating a board run writes its terminal row, but the card stays In

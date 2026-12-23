@@ -239,7 +239,7 @@ function appearanceSection(){
       <div class="fsseg" id="font-seg" role="group" aria-label="Text size">${sizes}</div></div>
     <div class="uigroup"><h4>Companion</h4>
       <p class="sub" style="margin:0 0 8px">Otto animates whatever the pipeline is doing &mdash; on every tab, including the ones that show no runs. Drag him wherever you want him; double-click sends him home. Dismissing him with his own &times; lands back here.</p>
-      <label class="mtoggle${mascotShown()?"":" off"}"><span class="switch${mascotShown()?" on":""}" data-mascot="1" title="show / hide Otto"></span>Show Otto</label></div>
+      <label class="mtoggle${mascotShown()?"":" off"}">${switchHTML(mascotShown(), "Show Otto", 'data-mascot="1" title="show / hide Otto"')}Show Otto</label></div>
     </div></div>`;
 }
 
@@ -271,13 +271,13 @@ function settingsSection(settings){
     const pinned=s.env_pinned;
     let ctl;
     if(s.kind==="bool"){
-      ctl=`<span class="switch${s.value?" on":""}${pinned?" locked":""}" data-setting="${esc(name)}" data-kind="bool"></span>`;
+      ctl=switchHTML(s.value, label, `data-setting="${esc(name)}" data-kind="bool"`, pinned);
     }else if(s.kind.startsWith("choice:")){
-      ctl=`<select class="setsel" data-setting="${esc(name)}" data-kind="${esc(s.kind)}"${pinned?" disabled":""}>${
+      ctl=`<select class="setsel" aria-label="${esc(label)}" data-setting="${esc(name)}" data-kind="${esc(s.kind)}"${pinned?" disabled":""}>${
         s.kind.split(":")[1].split(",").map(o=>`<option value="${esc(o)}"${o===s.value?" selected":""}>${esc(o)}</option>`).join("")}</select>`;
     }else{
       const step=s.kind==="float"?"0.01":"1";
-      ctl=`<input class="setnum" type="number" min="0" step="${step}" value="${esc(String(s.value))}" data-setting="${esc(name)}" data-kind="${esc(s.kind)}"${pinned?" disabled":""}>`;
+      ctl=`<input class="setnum" type="number" aria-label="${esc(label)}" min="0" step="${step}" value="${esc(String(s.value))}" data-setting="${esc(name)}" data-kind="${esc(s.kind)}"${pinned?" disabled":""}>`;
     }
     const tag=pinned?`<span class="srctag" title="pinned by the ${esc(s.env)} environment variable — unset it in .env (and restart) to edit here">env-pinned</span>`
                     :(s.stored?`<span class="srctag" title="changed from the code default (${esc(String(s.default))})">edited</span>`:"");
@@ -393,14 +393,14 @@ function modelsSection(m){
     // is the one phase with no verify rung above it, and its output is what a human approves.
     // memory_gc is HALF servable (batch classifier yes, live tool-check no), so it warns too.
     let title='';
-    if(phase==="fallback") return `<span class="rc">${nonClaude?'':`<input type="radio" name="as-fallback" value="${esc(p.name)}" ${m.assign.fallback===p.name?'checked':''}>`}</span>`;
+    if(phase==="fallback") return `<span class="rc">${nonClaude?'':`<input type="radio" name="as-fallback" aria-label="fallback: ${esc(p.name)}" value="${esc(p.name)}" ${m.assign.fallback===p.name?'checked':''}>`}</span>`;
     if(nonClaude && phase==="execution")
       title=' title="runs execution on Otto&#39;s own agent runtime (OpenAI tool-calling) instead of claude -p — no Claude escalation: retries stay on this model. Caps needing a repo .mcp.json stay on Claude."';
     else if(nonClaude && phase==="preview")
       title=' title="writes the approval plan on Otto&#39;s own read-only tool loop instead of claude -p --permission-mode plan (same Read/Grep/Glob + scoped gh reads, enforced by Otto). This phase has NO retry ladder above it and its output is what you approve — a weak model here is signed, not caught."';
     else if(nonClaude && phase==="memory_gc")
       title=' title="the batch classifier runs on this model; the live tool-verification turn cannot (it needs claude -p with read-only tools) and falls back to the Fall model."';
-    return `<span class="rc"><input type="radio" name="as-${phase}" value="${esc(p.name)}" ${m.assign[phase]===p.name?'checked':''}${title}></span>`;
+    return `<span class="rc"><input type="radio" name="as-${phase}" aria-label="${phase}: ${esc(p.name)}" value="${esc(p.name)}" ${m.assign[phase]===p.name?'checked':''}${title}></span>`;
   };
   const PHASE_HELP=[
     ["Route","Router #1 — picks which capability handles the request (LLM choice over the catalogue)"],
@@ -1121,8 +1121,8 @@ function renderAdmin(data, models, el, settings){
       <td class="c-used r"><span class="cused">${usedCell(c)}</span></td>
       <td class="c-score"><span class="cscore">${scoreChip(c)}</span></td>
       <td class="c-exec"><span class="cmodel">${execSelect(c)}</span></td>
-      <td class="c-risk"><span class="riskpill ${c.risk}" data-cap="${esc(c.name)}" title="click to flip read/write">${c.risk}</span></td>
-      <td class="c-on"><span class="switch ${c.enabled?'on':''}" data-cap="${esc(c.name)}" title="enable / disable"></span></td>
+      <td class="c-risk"><span class="riskpill ${c.risk}" role="button" tabindex="0" aria-label="${esc(c.name)}: ${c.risk}" data-cap="${esc(c.name)}" title="click to flip read/write">${c.risk}</span></td>
+      <td class="c-on">${switchHTML(c.enabled, "Enable "+c.name, `data-cap="${esc(c.name)}" title="enable / disable"`)}</td>
       <td class="c-act r"><span class="ctl r cact">
         ${c.source==='otto'?`<button class="remove edit" data-editcap="${esc(c.name)}" title="edit">&#9998;</button><button class="remove" data-delcap="${esc(c.name)}" title="remove">&times;</button>`:''}
       </span></td>
@@ -1210,7 +1210,7 @@ function renderAdmin(data, models, el, settings){
           placeholder="How to drive this server (not discoverable from its tool schemas)"></textarea>
         <button class="clearbtn mn-save" data-mcpnote="${esc(m.name)}">Save</button>
       </div></td>
-      <td class="c-on"><span class="switch ${m.enabled?'on':''}" data-mcp="${esc(m.name)}" title="enable / disable"></span></td>
+      <td class="c-on">${switchHTML(m.enabled, "Enable "+(m.display||m.name), `data-mcp="${esc(m.name)}" title="enable / disable"`)}</td>
       <td class="c-act r"><span class="ctl r">
         <button class="mcpbtn" data-mcptools="${esc(m.name)}" data-mcpdisplay="${esc(m.display||m.name)}" title="which tools may skip the approval gate">safe ${m.safe||'\u00b7'}</button>
         ${m.source==='otto'?`<button class="mcpbtn" data-editmcp="${esc(m.name)}"
@@ -1252,7 +1252,7 @@ function renderAdmin(data, models, el, settings){
     :`<p class="sub" style="margin:6px 0 0">No project repos imported yet.</p>`;
   el.innerHTML=`
     <div class="phead"><h1>Configuration</h1>
-      <p class="sub"><b style="color:var(--accent)">Read</b> caps run on their own; <b style="color:var(--warn)">write</b> caps wait for approval — click a risk pill to flip it. Hover any control for what it does.</p>
+      <p class="sub"><b style="color:var(--accent)">Read</b> caps run on their own; <b style="color:var(--warn)">write</b> caps wait for approval — click a risk pill to flip it. Hover any control for what it does, or hold it on a touch screen.</p>
       <span class="pside saved" id="saved">saved ✓</span></div>
     ${appearanceSection()}
     ${modelsSection(models)}
@@ -1302,7 +1302,7 @@ ${sessionsSection()}`;
   el.querySelectorAll(".fsopt").forEach(b=>b.addEventListener("click",()=>pickFontSize(b.dataset.fontsize)));
   el.querySelectorAll(".riskpill").forEach(p=>p.addEventListener("click",()=>{
     const n=p.dataset.cap, nx=POLICY_STATE.capabilities[n].risk==="read"?"write":"read";
-    POLICY_STATE.capabilities[n].risk=nx; p.className="riskpill "+nx; p.textContent=nx;
+    POLICY_STATE.capabilities[n].risk=nx; p.className="riskpill "+nx; p.textContent=nx; p.setAttribute("aria-label",n+": "+nx);
     // A write is never tool-free (apply_policy enforces this too), so the Execution control's
     // text-only rows go dead with the flip — and if one was the live choice it has to be
     // unpicked in the STORE, not just in the DOM, or cap_local_exec keeps a dangling entry.
@@ -1328,11 +1328,11 @@ ${sessionsSection()}`;
     if(s.dataset.setting) return;          // runtime settings save through saveSetting(), not queueSave
     if(s.dataset.mascot){                  // browser-local like the theme - never a server setting
       const on=!s.classList.contains("on");
-      s.classList.toggle("on",on); s.closest(".mtoggle").classList.toggle("off",!on);
+      setSwitch(s,on); s.closest(".mtoggle").classList.toggle("off",!on);
       showMascot(on);
       return;
     }
-    const on=!s.classList.contains("on"); s.classList.toggle("on",on);
+    const on=!s.classList.contains("on"); setSwitch(s,on);
     const row=s.closest(".arow"); row.classList.toggle("off",!on);
     if(s.dataset.cap){ POLICY_STATE.capabilities[s.dataset.cap].enabled=on; syncAncestors(row); }
     if(s.dataset.mcp) POLICY_STATE.mcps[s.dataset.mcp].enabled=on;
@@ -1353,7 +1353,7 @@ ${sessionsSection()}`;
   el.querySelectorAll('.switch[data-setting]').forEach(s=>s.addEventListener("click",()=>{
     if(s.classList.contains("locked")) return;     // env-pinned: the click would be discarded
     const on=!s.classList.contains("on");
-    s.classList.toggle("on",on);
+    setSwitch(s,on);
     s.closest(".setrow").classList.toggle("off",!on);
     saveSetting(s.dataset.setting,on,s);
   }));
@@ -1395,7 +1395,7 @@ ${sessionsSection()}`;
     rows.forEach(r=>{
       const sw=r.querySelector(".switch"), name=sw&&sw.dataset.cap;
       if(!name) return;
-      sw.classList.toggle("on",turnOn); r.classList.toggle("off",!turnOn);
+      setSwitch(sw,turnOn); r.classList.toggle("off",!turnOn);
       POLICY_STATE.capabilities[name].enabled=turnOn;
     });
     syncContainer(b.closest(".asub")); syncContainer(b.closest(".agroup"));
@@ -1460,7 +1460,7 @@ ${sessionsSection()}`;
   }));
   const recheck=document.getElementById("mcp-recheck");
   if(recheck) recheck.addEventListener("click",async()=>{
-    recheck.disabled=true; const t=recheck.textContent; recheck.textContent="Checking…";
+    recheck.disabled=true; recheck.textContent="Checking…";
     await postOr("/api/mcp/recheck",{},"the MCP health check");
     loadAdmin();   // re-renders from the now-fresh cached health
   });

@@ -98,7 +98,7 @@ _NEEDS_HUMAN_BANNER = {
     "published_unverified": "⚠️ **Needs human review** — this did not pass automated "
                             "verification, but it had ALREADY posted or filed something "
                             "outside Otto, so it was not retried (a retry posts it again). "
-                            "Check what went out; Accept if it is fine.",
+                            "Check what went out and what the judge objected to (Debug).",
     "factory_no_pr": "⚠️ **Blocked** — factory mode: this ticket ended without a pull request, "
                      "so nothing was built. The next sprint rewrites or re-orders it.",
     "merge_unreviewed": "⚠️ **Needs human review** — QA pushed fixes after the code review, and "

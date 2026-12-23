@@ -190,7 +190,7 @@ PM sprint ─▶ tickets in Ready ─▶ worker builds ─▶ draft PR ─▶ re
 | Backends | `claude_cli.py`, `local_runtime.py`, `codex_cli.py` | `claude -p`, the local tool-calling loop, `codex exec` |
 | Plan gate | `plans.py`, `conventions.py` | a read-only preview pass, critiqued, then approved or revised |
 | Verify / judge | `judging.py`, `contracts.py` | pass/fail + critique, re-sampled before anything adverse is acted on |
-| Run supervisor | `supervisor.py` | cheap mid-run checkpoints over the live stream; shadow by default, can steer or kill |
+| Run supervisor | `supervisor.py` | cheap mid-run checkpoints over the live stream; steers or restarts a run by default, or only records it in shadow mode |
 | Repo work | `workspace.py`, `repos.py`, `chats.py` | isolated clones, branches, draft PRs, review/QA loops |
 | Guardrails | `policy.py`, `file_safety.py`, `mcp_client.py`, `privacy.py` | per-risk tool grants, path deny rules, MCP gating, egress scrubbing |
 | Debugging | `runstory.py`, `insights.py`, `datahealth.py` | one ticket's story, trends over a window, stored data that drifted |
@@ -252,7 +252,7 @@ reports whether the helper actually resolves anything — every way it can fail 
 ## Tests
 
 ```bash
-./.venv/bin/python -m unittest -v      # after ./install.sh
+./.venv/bin/python run_tests.py         # after ./install.sh
 ```
 
 Covers the pure logic (cron, risk classification, routing-invocation, gateway resolution) plus

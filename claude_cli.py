@@ -529,7 +529,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
              resume_session=None, system_context=None, cwd=None, transcript=None,
              on_event=None, abort=None, meta=None, permission_mode=None,
              disallowed_tools=None, setting_sources=None, strict_mcp=False, steer=None,
-             effort=None):
+             effort=None, bare_system=None):
     """One headless Claude Code turn. Returns the parsed final `result` event — the same
     dict shape `--output-format json` produced. With `transcript` set, every stream event
     (and stderr) is appended there as it arrives; without it, nothing is captured (the
@@ -555,6 +555,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
     # contract (see the read loop — it no longer EOFs on its own once the result arrives, it
     # waits for more input), so the two are introduced together and never apart.
     streaming_in = steer is not None
+    cwd = cwd or file_safety.scratch_dir(transcript, resume_session)
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose"]
     if streaming_in:
         # --replay-user-messages echoes our injected messages back on stdout, so the transcript
@@ -601,8 +602,8 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
     # follows instructions worse than one shown the 10 it may.
     if disallowed_tools:
         cmd += ["--disallowedTools", *disallowed_tools]
-    # `user` skips project+local setting sources, i.e. whatever repo the WORKER happens to sit
-    # in. Otto's own CLAUDE.md (a guide to editing Otto) was being loaded into every run that
+    # `user` skips project+local setting sources. When these runs still started in the worker's
+    # own directory, Otto's own CLAUDE.md (a guide to editing Otto) was being loaded into every run that
     # isn't anchored to a repo of its own — thousands of tokens per turn of instructions about
     # an unrelated codebase. Only ever passed when there is no cwd (engine.run_attempt): a
     # repo-mode or project cap MUST keep its repo's CLAUDE.md and .claude/ config.
@@ -631,6 +632,8 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
         cmd += ["--strict-mcp-config"]
     if resume_session:
         cmd += ["--resume", resume_session]
+    if bare_system:     # a call that uses no tools: no tool definitions, and this system prompt only
+        cmd += ["--tools", "", "--system-prompt", bare_system]
     if system_context:
         cmd += ["--append-system-prompt", system_context]
 
@@ -640,11 +643,13 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
     # `start_new_session` is what makes the kill paths able to reach the whole tree: it gives
     # the child its own process group, so `kill_tree` can signal the group without touching
     # the worker or its siblings.
-    env = child_env()
+    env, temp = child_env(), file_safety.temp_dir(cwd)
+    env.setdefault("TMPDIR", temp)                      # an operator's own choice wins
+    env.setdefault("CLAUDE_CODE_TMPDIR", env["TMPDIR"])
     if streaming_in:
         # The read loop ends on the first `result`, before a background task can report back.
         env["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] = "1"
-    proc = subprocess.Popen(file_safety.claude_argv(cmd, cwd=cwd, keep=[mcp_config_path]), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    proc = subprocess.Popen(file_safety.claude_argv(cmd, cwd=cwd, keep=[mcp_config_path], temp=temp), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             cwd=cwd, start_new_session=True, env=env,
                             **({"stdin": subprocess.PIPE} if streaming_in else {}))
     send_lock = threading.Lock()

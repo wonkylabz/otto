@@ -484,7 +484,6 @@ class Supervisor:
             trace("SUPERVISE", f"{self.wid} a{self.attempt} {mode} verdict: "
                                f"{verdict['verdict'].upper()}"
                                + (f" — {verdict['critique'][:120]}" if verdict["critique"] else ""))
-            self._append_marker(verdict)
             if verdict["verdict"] == "steer":
                 # Queue it, or record it as a would-steer when the budget is spent / we are only
                 # shadowing. `delivered` is deliberately NOT asserted here: the backend takes the
@@ -496,18 +495,21 @@ class Supervisor:
                 if verdict["delivered"]:
                     trace("SUPERVISE", f"{self.wid} a{self.attempt} STEER queued: "
                                        f"{verdict['critique'][:120]}")
+            acted = False
             if (verdict["verdict"] == "retry" and self._abort is not None
                     and not self._abort.is_set()):
                 trace("SUPERVISE", f"{self.wid} a{self.attempt} ENFORCE: stopping the attempt — "
                                    "the critique feeds the next verify-ladder rung")
                 self._abort.set(verdict["critique"])
-        except Exception:  # noqa: BLE001
-            pass
+                acted = True
+            self._append_marker(verdict, acted or bool(verdict.get("delivered")))
+        except Exception as e:  # noqa: BLE001
+            trace("SUPERVISE", f"{self.wid} a{self.attempt} checkpoint failed: {str(e)[:160]}")
         finally:
             with self._lock:
                 self._busy = False
 
-    def _append_marker(self, verdict):
+    def _append_marker(self, verdict, acted):
         """Append this checkpoint to the attempt's own transcript, live, so the chat UI's
         progress poll (server._run_progress) can show "supervisor checked Ns ago" while the
         attempt is still running instead of only after-the-fact via the audit row. Only
@@ -522,7 +524,8 @@ class Supervisor:
         with open(self.transcript, "a") as f:
             f.write(claude_cli.transcript_line(
                 {"type": "otto-supervisor", "at_s": verdict["at_s"],
-                 "verdict": verdict["verdict"], "critique": verdict["critique"]}))
+                 "verdict": verdict["verdict"], "critique": verdict["critique"],
+                 "acted": acted}))
 
     def finish(self):
         """End of the attempt: wait briefly for an in-flight checkpoint (abandoning it

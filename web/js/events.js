@@ -49,14 +49,14 @@ async function loadEvents(){
   const el=document.getElementById("eventsview");
   el.innerHTML=spinHTML();
   let data;
-  try { data=await (await fetch("/api/event-rules")).json(); }
+  try { data=await getJSON("/api/event-rules"); }
   catch(e){ el.innerHTML=`<p class="err">Couldn't load event rules (${esc(e.message)}).</p>`; return; }
   EVENT_RULES=data.rules||[]; EVENT_CAPS=data.caps||[];
   const activeRules=EVENT_RULES.filter(r=>r.enabled!==false).length;
   const whBadge = !data.enabled ? '<span class="badge warn">no secret</span>'
     : (activeRules ? '<span class="badge on">on</span>' : '<span class="badge off">off</span>');
   const cards = EVENT_RULES.map((r,i)=>`<div class="job ${r.enabled===false?'off':''}">
-    <div class="jtop"><span class="switch ${r.enabled===false?'':'on'}" data-togglerule="${i}" title="enable / disable"></span>
+    <div class="jtop">${switchHTML(r.enabled!==false, "Webhook "+(r.source||"?"), `data-togglerule="${i}" title="enable / disable"`)}
       <span class="jcron">/api/events/${esc(r.source||'?')}</span>
       <div class="jactions"><button class="addbtn" data-editrule="${i}">edit</button>
         <button class="remove" data-delrule="${i}" title="remove">&times;</button></div></div>
@@ -123,7 +123,7 @@ async function loadSlackConfig(){
   const host=document.getElementById("slack-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/slack-config")).json(); }
+  try { d=await getJSON("/api/slack-config"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load Slack config (${esc(e.message)}).</p>`; return; }
   SLACK_CFG=d.config||{}; SLACK_CAPS=d.caps||[];
   const c=SLACK_CFG, poll=d.poll||{};
@@ -160,8 +160,7 @@ async function loadSlackConfig(){
       <button class="addbtn" id="slack-edit">configure</button></h3>
     <div class="asection-body">
       <p class="sub" style="margin:10px 0 10px">Answers allowlisted DMs and @-mentions on your behalf — acks, runs unattended, replies in-thread. Reads auto-answer; ${appr}.</p>
-      <div class="job ${c.enabled?'':'off'}"><div class="jtop"><span class="switch ${c.enabled?'on':''} ${d.token_set?'':'locked'}" ${d.token_set?'data-toggleslack="1"':''}
-          title="${d.token_set?'enable / disable':'needs OTTO_SLACK_USER_TOKEN before it can be enabled'}"></span>
+      <div class="job ${c.enabled?'':'off'}"><div class="jtop">${switchHTML(c.enabled, "Slack listener", d.token_set?'data-toggleslack="1" title="enable / disable"':'title="needs OTTO_SLACK_USER_TOKEN before it can be enabled"', !d.token_set)}
         <span class="jcron">Slack listener</span></div>
         <div class="jstatus">${status}</div>
         ${scopeWarning(d.scopes)}${scopeNote(d.scopes)}${pollFailureNote(poll)}
@@ -207,8 +206,8 @@ function pollFailureNote(poll){
 }
 function scopeNote(g){
   if(!g || !g.known || !g.optional || !g.optional.length) return "";
-  return `<div class="jstatus sub">not granted: ${g.optional.map(([s])=>`<code>${esc(s)}</code>`).join(", ")}
-    &mdash; private channels / group DMs stay invisible; everything else works.</div>`;
+  return `<div class="jstatus sub">Optional, not granted: ${g.optional.map(([s,why])=>`<code>${esc(s)}</code> (${esc(why)})`).join(", ")}.
+    Everything else works.</div>`;
 }
 
 /* Socket Mode is an OPTIONAL accelerator, so its absence is a one-line offer, not a warning: the
@@ -262,8 +261,7 @@ function slackBotCard(d,c,poll){
       <button class="addbtn" id="slackbot-edit">configure</button></h3>
     <div class="asection-body">
       <p class="sub" style="margin:10px 0 10px">Otto answers under its <b>own name</b> here &mdash; @-mentions in channels it's been invited to, and DMs sent to the bot. It never reads your DMs, and never claims to speak for you. Runs alongside Auto-answer on one poll.</p>
-      <div class="job ${c.bot_enabled?'':'off'}"><div class="jtop"><span class="switch ${c.bot_enabled?'on':''} ${d.bot_token_set?'':'locked'}" ${d.bot_token_set?'data-toggleslackbot="1"':''}
-          title="${d.bot_token_set?'enable / disable':'needs OTTO_SLACK_BOT_TOKEN before it can be enabled'}"></span>
+      <div class="job ${c.bot_enabled?'':'off'}"><div class="jtop">${switchHTML(c.bot_enabled, "Slack bot", d.bot_token_set?'data-toggleslackbot="1" title="enable / disable"':'title="needs OTTO_SLACK_BOT_TOKEN before it can be enabled"', !d.bot_token_set)}
         <span class="jcron">Slack bot</span></div>
         <div class="jstatus">${st}</div>
         ${scopeWarning(d.bot_scopes)}${scopeNote(d.bot_scopes)}${socketNote(d.socket)}${pollFailureNote(poll)}
@@ -279,7 +277,6 @@ function wireSlackBotCard(host,d,c){
   const sw=host.querySelector("[data-toggleslackbot]");
   if(sw) sw.addEventListener("click",async()=>{
     const nU=slackIds(c.bot_allow_users).length, nC=slackIds(c.bot_allow_channels).length;
-  const nA=slackIds(c.bot_approvers).length;
     if(!c.bot_enabled && !nU && !nC){
       toast("Add at least one allowed channel (or a user allowed to DM the bot) in configure first."); return; }
     await postOr("/api/slack-config",{config:{...c, bot_enabled:!c.bot_enabled}},"switching the Slack bot");
@@ -468,9 +465,7 @@ function showSlackForm(){
     if(document.getElementById("sf-enabled").checked && !slackIds(allow_users).length
        && !slackIds(allow_channels).length && !allow_self){
       document.getElementById("sf-err").textContent="add at least one allowed user or channel ID (a #comment alone isn't one) before enabling, or turn on test mode"; return; }
-    /* Spread the loaded config first: this form owns only the user-identity fields, and the
-       server fills anything absent from defaults — so a bare object here would silently reset the
-       bot's allowlist and templates every time Auto-answer was saved. */
+    // This form owns only the user-identity fields; the server keeps what a save leaves out.
     const config={...SLACK_CFG,
       enabled:document.getElementById("sf-enabled").checked,
       watch_dms:document.getElementById("sf-dms").checked,
@@ -506,7 +501,7 @@ async function loadBoardQueue(){
   const host=document.getElementById("board-queue-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/board-config")).json(); }
+  try { d=await getJSON("/api/board-config"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load board config (${esc(e.message)}).</p>`; return; }
   BOARD_CFG=d.config||{}; BOARD_CAPS=d.caps||[]; BOARD_URL=d.url||"";
   const c=BOARD_CFG, poll=d.poll||{}, cols=c.columns||{};
@@ -533,8 +528,7 @@ async function loadBoardQueue(){
     <div class="asection-body">
       <p class="sub" style="margin:10px 0 10px">Cards in <b>${esc(cols.ready||'Ready')}</b> run unattended — moving one there <i>is</i> the approval.
         Results comment back, then the card moves to <b>${esc(cols.review||'Review')}</b> or <b>${esc(cols.done||'Done')}</b>.</p>
-      <div class="job ${c.enabled&&c.project?'':'off'}"><div class="jtop"><span class="switch ${c.enabled?'on':''} ${c.project?'':'locked'}" ${c.project?'data-toggleboard="1"':''}
-          title="${c.project?'enable / disable polling this board':'set a board URL in configure before enabling'}"></span>
+      <div class="job ${c.enabled&&c.project?'':'off'}"><div class="jtop">${switchHTML(c.enabled, "Board polling", c.project?'data-toggleboard="1" title="enable / disable polling this board"':'title="set a board URL in configure before enabling"', !c.project)}
         <span class="jcron">poll ${boardLink}</span></div>
         <div class="jstatus">${status}</div>
         <div class="jstatus">columns: ${esc(cols.ready||'Ready')} &rarr; ${esc(cols.active||'In Progress')} &rarr; ${esc(cols.review||'Review')}/${esc(cols.done||'Done')}
@@ -559,7 +553,7 @@ async function loadPrReviews(){
   const host=document.getElementById("pr-review-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/pr-review-config")).json(); }
+  try { d=await getJSON("/api/pr-review-config"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load PR-review config (${esc(e.message)}).</p>`; return; }
   PRREV_CFG=d.config||{}; PRREV_CAPS=d.caps||[]; PRREV_REPOS=d.known_repos||[];
   const c=PRREV_CFG, poll=d.poll||{};
@@ -594,8 +588,7 @@ async function loadPrReviews(){
         ${c.auto_post
           ? `It is then <b>submitted to GitHub as soon as it finishes, with no click</b> &mdash; under your name, as an ${c.approve_on_pass!==false?`<b>approval</b> when the verdict says approve, otherwise a review comment`:`review comment`}.`
           : `<b>Nothing reaches GitHub until you press the button there</b>. It submits under your name: an <b>approve</b> verdict submits an approval${c.approve_on_pass===false?' (currently off &mdash; a comment instead)':''}, anything else a review comment.`}</p>
-      <div class="job ${c.enabled?'':'off'}"><div class="jtop"><span class="switch ${c.enabled?'on':''}" data-toggleprrev="1"
-          title="enable / disable watching for review requests"></span>
+      <div class="job ${c.enabled?'':'off'}"><div class="jtop">${switchHTML(c.enabled, "PR review requests", 'data-toggleprrev="1" title="enable / disable watching for review requests"')}
         <span class="jcron">watch ${d.viewer?`<code>review-requested:${esc(d.viewer)}</code>`:`review requests`}</span></div>
         <div class="jstatus">${status}</div>
         <div class="jstatus">scope: ${esc(scope)}${skips.length?` · skips ${esc(skips.join(" and "))}`:''} · at most <b>${esc(""+(c.max_per_poll||3))}</b> new review${(c.max_per_poll||3)===1?'':'s'} per poll
@@ -738,7 +731,6 @@ function showPrReviewForm(){
   const started=(c.repos||[]).length>0;
   anyBtn.checked=!started; onlyBtn.checked=started;
   const ticks=()=>[...document.querySelectorAll("[data-prrepo]")];
-  const extraLines=()=>document.getElementById("pf2-repos").value.split("\n").map(x=>x.trim()).filter(Boolean);
   function applyScope(){
     const only=onlyBtn.checked;
     document.getElementById("pf2-repolist").classList.toggle("dim", !only);
@@ -917,7 +909,7 @@ async function loadSlackTriggers(){
   const host=document.getElementById("slacktrig-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/slack-triggers")).json(); }
+  try { d=await getJSON("/api/slack-triggers"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load Slack triggers (${esc(e.message)}).</p>`; return; }
   SLACK_TRIGGERS=d.rules||[]; SLACKTRIG_CAPS=d.caps||[];
   const active=SLACKTRIG_ACTIVE=SLACK_TRIGGERS.filter(r=>r.enabled!==false).length;
@@ -926,7 +918,7 @@ async function loadSlackTriggers(){
   const tok=d.tokens||{};
   const errs=(d.last_errors||[]).map(e=>`<li>${esc(e)}</li>`).join("");
   const cards=SLACK_TRIGGERS.map((r,i)=>`<div class="job ${r.enabled===false?'off':''}">
-    <div class="jtop"><span class="switch ${r.enabled===false?'':'on'}" data-toggletrig="${i}" title="enable / disable"></span>
+    <div class="jtop">${switchHTML(r.enabled!==false, "Trigger "+(r.title||(r.channels||[]).join(" ")), `data-toggletrig="${i}" title="enable / disable"`)}
       <span class="jcron">${r.title?`<b>${esc(r.title)}</b> &middot; `:''}${esc((r.channels||[]).map(c=>"#"+c).join(" "))} &middot; ${esc(trigWho(r))}</span>
       <div class="jactions"><button class="addbtn" data-edittrig="${i}">edit</button>
         <button class="remove" data-deltrig="${i}" title="remove">&times;</button></div></div>

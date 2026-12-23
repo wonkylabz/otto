@@ -13,8 +13,10 @@ other localhost app the browser visits receives this cookie; a session is one re
 the token would be the install. Rotating the token ends every session. A browser gets a session
 from a single-use code (`./run.sh login` -> `GET /login?code=`) or by pasting the token once.
 
-Run as a script, this module prints that login link.
+Run as a script, this module prints that login link (`port`: the port Otto is serving on).
 """
+import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -44,6 +46,8 @@ _PATH = None            # lazily resolved, like estop._PATH, so the suite can re
 _CACHE = {}             # path -> (mtime_ns, token)
 _CODES = {}             # single-use login code -> expiry (monotonic)
 _SESSIONS = "sessions.json"
+_SERVER = "server.json"
+_SERVING = None         # the fd holding this server's lock
 _LOCK = threading.Lock()
 
 
@@ -218,28 +222,72 @@ def clear_cookie_header(port):
     return f"{cookie_name(port)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
 
 
-def login_urls(start=None, span=40, timeout=2):
-    """Find the serving Otto and ask it for a one-time login link. The server walks
-    PORT..PORT+39 when one is busy, so the port a link needs is whichever accepts our token."""
-    start = start or int(os.environ.get("PORT", "8765"))
-    tok = token()
-    for port in range(start, start + span):
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/login-link", method="POST", data=b"{}",
-            headers={"Content-Type": "application/json", HEADER: tok})
+def _server_lock():
+    return os.open(os.path.join(directory(), "server.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+
+
+def record_server(port):
+    """Say where this install is serving, so nothing has to offer the token to a range of ports
+    to find out which one is Otto. The lock is held for this process's life and the kernel drops
+    it on any exit, so it is what makes the record true. False: another server already holds it
+    and keeps its record."""
+    global _SERVING
+    fd = _server_lock()
+    for _ in range(20):            # `serving_port` takes the lock for an instant to test it
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                urls = json.loads(r.read() or b"{}").get("urls")
-        except (OSError, ValueError):
-            continue
-        if urls:
-            return urls
-    return None
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.05)
+    else:
+        os.close(fd)
+        return False
+    _SERVING = fd
+    with contextlib.suppress(FileNotFoundError):        # the last server's port, never trusted
+        os.unlink(os.path.join(directory(), _SERVER))
+    storage.mutate_json(os.path.join(directory(), _SERVER), lambda _: {"port": port}, {})
+    return True
+
+
+def serving_port():
+    """The port this install's running server took, or None when none is running."""
+    try:
+        fd = _server_lock()
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None                # nobody holds it: a record left behind is stale
+    except BlockingIOError:
+        return storage.read_json(os.path.join(directory(), _SERVER), {}).get("port")
+    finally:
+        os.close(fd)
+
+
+def login_urls(timeout=5):
+    """Ask this install's running server for a one-time login link; None when none answers."""
+    port = serving_port()
+    if not port:
+        return None
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/login-link", method="POST", data=b"{}",
+        headers={"Content-Type": "application/json", HEADER: token()})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}").get("urls")
+    except (OSError, ValueError):
+        return None
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["port"]:
+        port = serving_port()
+        if not port:
+            sys.exit("Otto is not running (or was started before this update: restart it).")
+        print(port)
+        sys.exit()
     urls = login_urls()
     if not urls:
-        sys.exit("No running Otto accepted this install's token — is ./run.sh up?")
+        sys.exit("No running Otto found — is ./run.sh up? If you just updated, restart it first.")
     print(f"Open ONE of these within {LOGIN_CODE_TTL_S // 60} min (single use):")
     print("\n".join(urls))

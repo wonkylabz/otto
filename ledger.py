@@ -117,6 +117,16 @@ def calls(wid=None, tier=None, limit=200, since=None):
         return []
 
 
+def spent_by_day():
+    """{day: usd} for every call still held. The audit trail's cost rows never include these."""
+    try:
+        with _conn() as conn:
+            return {d: round(usd or 0, 4) for d, usd in conn.execute(
+                "SELECT substr(at, 1, 10), SUM(cost_usd) FROM tier_calls GROUP BY 1").fetchall()}
+    except sqlite3.Error:
+        return {}
+
+
 def oldest_at():
     """When the oldest row still held was written — how far back the ledger reaches."""
     try:

@@ -278,11 +278,14 @@
   .thinking .tdots i:nth-child(2), .gate .replanbar .tdots i:nth-child(2) { animation-delay: .18s; }
   .thinking .tdots i:nth-child(3), .gate .replanbar .tdots i:nth-child(3) { animation-delay: .36s; }
   .thinking .tlabel { opacity: .9; }
+  .thinking .tstage { display: none; }
+  @media (max-width: 1100px) { .thinking .tstage { display: inline; } }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @keyframes tpulse { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
-  /* shadow-mode AI supervisor badge (issue #143) — sits in the message title (.who) while a
+  /* AI supervisor badge (issue #143) — sits in the message title (.who) while a
      fresh write/read attempt is being watched, so its position never depends on the length of
-     the live progress text next to it; ok=dim/accent, flag=amber when a checkpoint would have
-     retried. Advisory only, so this is deliberately understated, never alarming. */
+     the live progress text next to it; ok=dim/accent, flag=amber when a checkpoint
+     corrected or restarted the run, or would have. Deliberately understated. */
   .supwatch { display: inline-flex; align-items: center; gap: 5px; flex: none;
     padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px;
     font-size: calc(11px*var(--fs)); letter-spacing: .02em; text-transform: none; font-weight: 400;
@@ -298,7 +301,7 @@
     border-left: 3px solid var(--warn); border-radius: var(--r-md); padding: 15px 17px; margin-top: 4px; }
   .gate .glabel { font-size: calc(12px*var(--fs)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--warn); margin-bottom: 9px; }
   .gate .cap { font-family: var(--mono); font-size: calc(13px*var(--fs)); color: var(--text); }
-  .gate .inv { font-family: var(--mono); font-size: calc(12px*var(--fs)); color: var(--dim); margin: 7px 0 10px; word-break: break-word; }
+  .gate .inv { font-family: var(--mono); font-size: calc(12px*var(--fs)); color: var(--text-2); margin: 7px 0 10px; word-break: break-word; }
   .gate .inv:empty { display: none; }
   .gate .repo { font-size: calc(12px*var(--fs)); color: var(--accent); margin: 0 0 12px; word-break: break-word; }
   .gate .whygate { font-size: calc(12px*var(--fs)); color: var(--warn); margin: 0 0 10px; word-break: break-word; }
@@ -709,7 +712,7 @@
   .themebar .s1 { background: var(--surface-2); } .themebar .s2 { background: var(--raised); }
   .themebar .s3 { background: var(--accent); flex: 1.4; } .themebar .s4 { background: var(--ok); }
   .themebar .s5 { background: var(--warn); } .themebar .s6 { background: var(--danger); }
-  .themebody { padding: 9px 11px 11px; border-top: 1px solid var(--line); }
+  .themebody { display: block; padding: 9px 11px 11px; border-top: 1px solid var(--line); }
   .themename { font-size: calc(13px*var(--fs)); font-weight: 600; color: var(--text); display: flex; align-items: baseline; gap: 6px; }
   /* Always in the DOM, shown only on the selected card — so switching is one class toggle and
      never a markup rewrite. */
@@ -1299,7 +1302,6 @@
     padding: 2px 4px 10px; display: flex; justify-content: space-between; }
   .bcolhead.run { color: var(--accent); }
   .bcolhead.wait { color: var(--warn); }
-  .bcolhead span { opacity: .7; }
   .bcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 11px; margin-bottom: 9px; }
   .bcard:hover { border-color: var(--line-strong); }
   .bcard:last-child { margin-bottom: 0; }
@@ -1462,7 +1464,7 @@
   /* run count: plain number, no chip — it's a fact, not a verdict, and a bordered pill beside the
      reliability chip would read as a second status. `.zero` for a cap that has never run. */
   .usedchip { font-family: var(--mono); font-size: calc(12px*var(--fs)); color: var(--text); cursor: default; }
-  .usedchip.zero { color: var(--dim); opacity: .6; }
+  .usedchip.zero { color: var(--dim); }
   .riskpill { display: inline-block; font-size: calc(11px*var(--fs)); font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
     padding: 4px 0; width: 52px; text-align: center; border-radius: var(--r-sm); cursor: pointer; border: 1px solid transparent; user-select: none; flex: none; }
   .riskpill.read { background: var(--accent-soft); color: var(--accent); }
@@ -1502,8 +1504,8 @@
   .setinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .setinfo .mn { font-size: calc(13px*var(--fs)); color: var(--text); white-space: normal; }
   .setinfo small { color: var(--dim); font-size: calc(12px*var(--fs)); line-height: 1.45; white-space: normal; }
-  .setinfo .setenv { font-family: var(--mono); font-size: calc(11px*var(--fs)); color: var(--dim); opacity: .7; }
-  .setsel, .setnum { background: var(--raised); color: var(--fg); border: 1px solid var(--line);
+  .setinfo .setenv { font-family: var(--mono); font-size: calc(11px*var(--fs)); color: var(--dim); }
+  .setsel, .setnum { background: var(--raised); color: var(--text); border: 1px solid var(--line);
     border-radius: var(--r-sm); padding: 5px 8px; font-size: calc(12.5px*var(--fs)); font-family: var(--mono); }
   .setnum { width: 96px; }
   .setsel { max-width: 100%; }
@@ -1649,7 +1651,7 @@
 .toast { pointer-events: auto; display: flex; align-items: flex-start; gap: 10px;
          max-width: min(420px, calc(100vw - 32px)); padding: 9px 10px 9px 12px;
          border-radius: 8px; font-size: calc(12.5px*var(--fs)); line-height: 1.45;
-         border: 1px solid var(--warn); background: var(--bg-2); color: var(--text);
+         border: 1px solid var(--warn); background: var(--raised); color: var(--text);
          box-shadow: 0 6px 20px rgba(0,0,0,.28); animation: toastin .18s ease-out; }
 .toast.ok { border-color: var(--ok); }
 .toast.going { opacity: 0; transform: translateY(4px); transition: opacity .18s, transform .18s; }

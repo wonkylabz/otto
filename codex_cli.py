@@ -296,6 +296,7 @@ def confinement(sandbox, cwd):
     # (later mounts win) — the same trap `local_runtime._bwrap_argv` documents.
     argv = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
             "--tmpfs", "/tmp", "--die-with-parent"]
+    argv += file_safety.scratch_mounts(cwd)
     argv += file_safety.read_deny_mounts(cwd)
     argv += ["--bind", CODEX_HOME, CODEX_HOME, "--setenv", "CODEX_HOME", CODEX_HOME]
     if cwd:
@@ -382,6 +383,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=None, resume_sessio
     reported back through `steer_unsupported` rather than silently dropped, so the supervisor's
     steer budget is not spent on a channel that does not exist."""
     timeout = config.LOCAL_RUN_TIMEOUT_S if timeout is None else timeout
+    cwd = cwd or file_safety.scratch_dir(transcript, resume_session)
     sandbox = PLAN_SANDBOX if permission_mode == "plan" else _sandbox_for(allowed_tools)
     os.makedirs(CODEX_HOME, exist_ok=True)
     guard, prefix = confinement(sandbox, cwd)

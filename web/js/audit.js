@@ -185,10 +185,10 @@ function renderInsights(r){
     <div class="kpis">
       ${kpi("Runs",n.runs??0,delta(n.runs,p.runs,true),"distinct runs with any row in the window")}
       ${kpi("Judged pass",auPct(n.pass_rate),delta(n.pass_rate,p.pass_rate,true,auPct),"runs a JUDGE passed, over runs a judge decided — supervisor kills and harness deaths excluded")}
-      ${kpi("Attention",n.attention??0,delta(n.attention,p.attention,false),"runs that were not routine work: needs-human, supervisor kills, steers and would-retry calls, declines, overrides")}
+      ${kpi("Attention",n.attention??0,delta(n.attention,p.attention,false)+(n.steered?`<span class="kdelta flat"> · ${n.steered} corrected</span>`:''),"runs that were not routine work: needs-human, supervisor kills and would-retry calls, declines, overrides. Corrected = the supervisor steered the run and nobody had to step in")}
       ${kpi("Overruled",n.accepted??0,delta(n.accepted,p.accepted,false),"failed runs a human accepted — each one is a judge that was wrong")}
       ${kpi("Attempt p50",auDur(n.attempt_p50_s)||'—',`<span class="kdelta flat">p90 ${auDur(n.attempt_p90_s)||'—'} · ${fb} fallback${fb===1?'':'s'}</span>`,"median wall time of one attempt; fallbacks = attempts another model had to run")}
-      ${kpi("Spend",`$${(n.cost_usd||0).toFixed(2)}`,delta(n.cost_usd,p.cost_usd,false,v=>'$'+(v||0).toFixed(2)),"API-equivalent estimate — on a subscription this is not billed")}
+      ${kpi("Spend",`$${(n.cost_usd||0).toFixed(2)}`,delta(n.cost_usd,p.cost_usd,false,v=>'$'+(v||0).toFixed(2))+(n.checks_usd?`<span class="kdelta flat"> · + $${n.checks_usd.toFixed(2)} checks</span>`:''),"API-equivalent estimate of the runs — on a subscription this is not billed. Checks = routing, judging, supervising and memory calls, not in the main figure")}
     </div>
     <div class="hcard hchart"><div class="hchead"><h4>Runs per day <span class="dim">· last ${d} days</span></h4>
         <div class="hlegend"><span class="lk runs"></span>routine <span class="lk att"></span>needing attention</div></div>
@@ -318,7 +318,7 @@ async function loadAudit(paging){
     <section id="au-health" class="ahealth" aria-label="health report"></section>
     <div class="atrailhead"><h2>Trail <span class="immutable">append-only</span></h2>
       <span class="memstat"><b>${data.count}</b> actions</span>
-      <span class="memstat" title="all-time, API-equivalent — on a subscription this is not billed">≈ <b>$${(data.total_cost||0).toFixed(2)}</b> <span class="aest">API-equiv</span></span>
+      <span class="memstat" title="all-time, runs only, API-equivalent — on a subscription this is not billed">≈ <b>$${(data.total_cost||0).toFixed(2)}</b> <span class="aest">API-equiv on runs</span></span>
     </div>
     ${tiers?`<div class="tokwrap"><div class="asection coll${TOK_OPEN?'':' collapsed'}" data-sect="au-tokens">
       <h3><span class="secttoggle"><span class="gcaret">&#9662;</span>Output tokens by model</span>

@@ -1231,6 +1231,11 @@ def stats():
             "since": data.get("since")}
 
 
+# Keep it this bare. A version that added "you have no tools" and "nothing before or after" made
+# the verify judge pass half-done work 12/12 (regress `verify-fails-a-missing-part`).
+_TIER_SYSTEM = "Answer the request."
+
+
 def _claude_complete(prompt, model):
     """One cheap-tier `claude -p` turn with a BOUNDED timeout, raising on error. The 900s
     default is an execution-attempt budget; a routing/clarify call that stalls (observed: a
@@ -1241,12 +1246,13 @@ def _claude_complete(prompt, model):
     would read as a clarifying question / verify critique."""
     # A cheap tier is a pure text judgement — it never calls a tool — but it was still paying
     # the full preamble (every built-in tool, 26 MCP servers, 75 skills, 16 agents, plus the
-    # worker cwd's CLAUDE.md) on every call, and there are ~10 of these per run. Stripping all
-    # three takes one call from 45.4k to 9.3k tokens. Safe here precisely BECAUSE the call is
+    # worker cwd's CLAUDE.md) on every call, and there are ~10 of these per run. Stripping them
+    # and Claude Code's own prompt takes one call from 45.4k to ~650 tokens. Safe here precisely BECAUSE the call is
     # tool-free: nothing it could invoke has been taken away.
     out = claude_cli.run_json(prompt, model=model, timeout=config.CLAUDE_TIER_TIMEOUT_S,
                               disallowed_tools=config.ALL_BUILTIN_TOOLS,
-                              setting_sources="", strict_mcp=True)
+                              setting_sources="", strict_mcp=True,
+                              bare_system=_TIER_SYSTEM)
     if out.get("is_error"):
         raise RuntimeError(f"claude tier call failed: {str(out.get('result'))[:120]}")
     # (text, cost). Returning the cost is the whole point: every judge-side call — verify,
@@ -1311,6 +1317,22 @@ def _ledgered(task, fn):
                             tokens=acc["tokens"], ok=ok, error=err, out_tokens=acc["out_tokens"],
                             fell_back=bool(acc["local"] and acc["model"]))
         _PENDING.set((task, row) if ok else None)
+
+
+def book_claude(task, model, run):
+    """Run a tool-using Claude turn that isn't a `complete()`, booking its cost as a `task` call."""
+    def fn(acc):
+        acc["model"] = model
+        out = run()
+        acc["cost"] = out.get("total_cost_usd") or 0
+        u = out.get("usage") or {}
+        acc["tokens"] = sum(int(u.get(k) or 0) for k in (
+            "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+        _count_out(u.get("output_tokens"))
+        if acc["cost"]:
+            _bump_cost(task, acc["cost"])
+        return out
+    return _ledgered(task, fn)
 
 
 def decided(task, value):

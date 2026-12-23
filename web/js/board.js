@@ -3,7 +3,19 @@
 /* Counter on the Board tab: how many runs are waiting on a HUMAN (approval, clarification,
    needs-human, failed). Fed by loadBoard's own data while the tab is open (its 3.5s poll);
    a slower /api/needs-you poll below keeps it fresh from any other tab. */
+const PAGE_TITLE=document.title;
+let _needs=0;
+const NEEDS_STATUS=document.createElement("div");   // in place before it speaks, or it isn't read
+NEEDS_STATUS.className="sr-only"; NEEDS_STATUS.setAttribute("role","status");
+document.body.appendChild(NEEDS_STATUS);
 function setBoardBadge(n){
+  // The tab title is the one thing visible from another tab; the status line is for a screen
+  // reader, and only when the count goes UP.
+  document.title=n?`(${n>99?"99+":n}) ${PAGE_TITLE}`:PAGE_TITLE;
+  const s=NEEDS_STATUS;
+  if(n>_needs) s.textContent=`${n} ${n===1?"run needs":"runs need"} you`;
+  else if(n<_needs) s.textContent="";
+  _needs=n;
   const b=document.getElementById("tabbadge-board");
   if(!b) return;
   b.hidden=!n;
@@ -59,9 +71,11 @@ poll(pollAdminBadge, 15000);
 pollAdminBadge();
 async function pollBoardBadge(){
   const bv=document.getElementById("boardview");
-  if(bv && !bv.hidden) return POLL_SKIP;   // Board tab open — loadBoard owns the badge AND the mascot
+  if(bv && !bv.hidden && !document.hidden) return POLL_SKIP;   // Board tab open — loadBoard owns the badge AND the mascot
   try{
-    const d=await (await fetch("/api/needs-you")).json();
+    const d=await (await fetchT("/api/needs-you")).json();
+    // Unknown is not zero: keep the last count, and back off.
+    if(d.error || !d.temporal || (d.health||{}).connected===false) return false;
     const c=d.counts||{}, bk=d.buckets||{};
     setBoardBadge((c.needs_human||0)+(c.awaiting_clarification||0)+(c.awaiting_approval||0)+(c.failed||0));
     // Same payload, no extra request: this is how Otto knows about a Slack or scheduled run
@@ -71,7 +85,7 @@ async function pollBoardBadge(){
                  needs:(c.needs_human||0)+(c.failed||0)});
   }catch(e){ return false; }
 }
-poll(pollBoardBadge, 15000);
+poll(pollBoardBadge, 15000, 60000, 60000);   // the title is read from OTHER tabs
 pollBoardBadge();
 // A run "needs a look" when it ended needing a human: verify/QA/budget flagged it (needs_human),
 // it was delivered unverified, or the workflow failed outright. Those are pulled OUT of the
@@ -111,7 +125,7 @@ const NEEDS_HINT={verify_exhausted:"Didn't pass automated verification after all
                   "unreviewed fix":"Factory mode: QA's fix commits didn't pass a fresh review, so it wasn't merged — read the PR, then merge it or Retry.",
                   "harness kept dying":"The run kept crashing before any judge read it — not a verdict on the work. Retry.",
                   unverified:"Delivered but never passed verification — read the result, then Retry, or press Judge was wrong if the result is good.",
-                  "run failed":"The workflow ended in a failed/terminated state — check the audit log, then Retry."};
+                  "run failed":"The workflow ended in a failed/terminated state — Debug shows what was recorded; then Retry."};
 /* The ONE button a card suggests, and why: Retry when the cause is gone or was never the work
    (a limit, a crash, findings to fix); Mark as seen when nothing is left to decide. No suggestion
    where only reading the result or the PR can tell, so never "Judge was wrong" —
@@ -381,10 +395,12 @@ async function loadBoardHealth(){
   }
   // Spend observability (from the audit log) — today's and all-time cost.
   const c=d.costs||{};
-  const today=new Date().toISOString().slice(0,10);
-  const spentToday=(c.by_day&&c.by_day[today])||0;
-  bits.push(`<span class="hchip" title="notional API-equivalent spend today">$ ${spentToday.toFixed(2)} today</span>`);
-  bits.push(`<span class="hchip" title="notional API-equivalent spend, all runs in the audit log">$ ${(c.total_usd||0).toFixed(2)} total</span>`);
+  const today=new Date().toLocaleDateString("sv");   // YYYY-MM-DD, local like the trail's own days
+  const ck=c.checks||{}, ckToday=(ck.by_day&&ck.by_day[today])||0;
+  const runsToday=(c.by_day&&c.by_day[today])||0;
+  bits.push(`<span class="hchip" title="notional API-equivalent spend today: $${runsToday.toFixed(2)} on runs, $${ckToday.toFixed(2)} on checks (routing, judging, supervising, memory)">$ ${(runsToday+ckToday).toFixed(2)} today</span>`);
+  bits.push(`<span class="hchip" title="notional API-equivalent spend, all runs in the audit log">$ ${(c.total_usd||0).toFixed(2)} total on runs</span>`);
+  if(ck.total_usd) bits.push(`<span class="hchip" title="routing, judging, supervising and memory calls; only the last ${ck.keep_days} days are kept">$ ${ck.total_usd.toFixed(2)} on checks</span>`);
   const b=c.budget||{};
   if(b.hard_tokens||b.hard_usd)
     bits.push(`<span class="hchip" title="per-run hard budget ceiling">budget: ${b.hard_tokens?b.hard_tokens+' tok':''}${b.hard_usd?(' $'+b.hard_usd):''}/run</span>`);

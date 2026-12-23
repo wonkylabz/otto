@@ -21,7 +21,6 @@ function showLoggedOut(){
   if(document.getElementById("loginOverlay")) return;
   const el=document.createElement("div");
   el.className="modalOverlay loginOverlay"; el.id="loginOverlay";
-  el.setAttribute("role","dialog"); el.setAttribute("aria-modal","true");
   el.innerHTML=`<div class="modalBox loginBox">
     <div class="modalHead"><div class="modalTitle"><b>Log in to Otto</b></div></div>
     <div class="modalBody">
@@ -130,6 +129,34 @@ function enhanceToggles(root, sel, box, openClass){
   });
 }
 
+/* The pill switch: a span, so it carries its own role, state and name. `attrs` is trusted markup;
+   `label` is escaped here. */
+function switchHTML(on, label, attrs, locked){
+  return `<span class="switch${on?" on":""}${locked?" locked":""}" role="switch" tabindex="0" aria-checked="${!!on}"${
+    locked?' aria-disabled="true"':""} aria-label="${esc(label)}" ${attrs||""}></span>`;
+}
+document.addEventListener("keydown",e=>{
+  if((e.key!=="Enter" && e.key!==" ") || !e.target.matches(".switch,.riskpill,.htitle")) return;
+  e.preventDefault(); if(e.repeat) return;
+  e.target.click(); focusAgain(e.target);
+});
+function setSwitch(s, on){ s.classList.toggle("on",on); s.setAttribute("aria-checked",!!on); }
+/* A repaint replaces the control that had focus, and focus falls to <body>. Follow it to its
+   replacement: same id, or same class and data-* value. Stops as soon as anything else takes focus. */
+let POINTED=0;   // a click anywhere, even on empty space, is the person choosing a new place
+document.addEventListener("pointerdown",()=>{ POINTED++; }, true);
+function focusAgain(el, tries=30, since=POINTED){
+  const at=document.activeElement;
+  if(since!==POINTED || (at && at!==document.body && at!==el)) return;
+  if(!el.isConnected){
+    const host=el.closest("[data-chat]")||el, id=[...host.attributes].find(x=>x.name.startsWith("data-"));
+    const twin=el.id ? document.getElementById(el.id)
+      : id && [...document.getElementsByClassName(host.classList[0])].find(x=>x.getAttribute(id.name)===id.value);
+    if(twin){ (host===el?twin:twin.querySelector("."+el.classList[0])||twin).focus(); return; }
+  }
+  if(tries) setTimeout(()=>focusAgain(el, tries-1, since), 100);
+}
+
 /* Card timestamps: "14:06" today, "29 Jul 14:06" otherwise — the full ISO stays in the title. */
 function shortWhen(iso){
   if(!iso) return "";
@@ -215,6 +242,42 @@ function toast(msg, kind){
   setTimeout(kill, kind==="ok" ? 3500 : 8000);
 }
 
+/* Touch has no hover, so holding anything with a `title` shows it. Links keep their own menu. */
+const HOLD_MS=500;
+let HELD=null, HOLD_TIMER=0, HOLD_TIP=null;
+function holdEnd(){ clearTimeout(HOLD_TIMER); HOLD_TIMER=0; if(HOLD_TIP){ HOLD_TIP.remove(); HOLD_TIP=null; } }
+// Bound to the touched element too: a repaint can remove it mid-hold, and its events then never bubble here.
+const HOLD_EVENTS={touchmove:holdMove, touchend:holdLift, touchcancel:holdDrop};
+document.addEventListener("touchstart",e=>{
+  holdEnd(); HELD=null;
+  const el=e.target.closest("[title]"), at=e.touches[0];
+  if(!el || !el.title || e.touches.length>1 || e.target.closest("a[href],input,textarea,select")) return;
+  HELD={x:at.clientX, y:at.clientY, shown:false};
+  for(const k in HOLD_EVENTS) e.target.addEventListener(k, HOLD_EVENTS[k], {passive:k!=="touchend"});
+  HOLD_TIMER=setTimeout(()=>{
+    HOLD_TIMER=0; if(!el.isConnected) return;
+    HELD.shown=true;
+    const tip=HOLD_TIP=document.createElement("div");
+    tip.className="touchtip"; tip.setAttribute("role","status"); tip.textContent=el.title;
+    document.body.appendChild(tip);
+    const w=tip.offsetWidth, h=tip.offsetHeight, above=HELD.y-h-24;
+    tip.style.left=Math.max(12, Math.min(HELD.x-w/2, innerWidth-w-12))+"px";
+    tip.style.top=(above>12?above:HELD.y+28)+"px";
+  }, HOLD_MS);
+},{passive:true});
+function holdMove(e){
+  const at=e.touches[0];
+  if(HELD && Math.hypot(at.clientX-HELD.x, at.clientY-HELD.y)>10) holdEnd();
+}
+function holdDrop(){ holdEnd(); HELD=null; }
+// Holding asks what a control does; letting go must not also press it. The tip stays to be read.
+function holdLift(e){
+  if(!HELD || !HELD.shown) return holdDrop();
+  e.preventDefault(); const tip=HOLD_TIP; setTimeout(()=>{ if(tip) tip.remove(); }, 6000);
+  const was=HELD; setTimeout(()=>{ if(HELD===was) HELD=null; }, 50);          // after the browser's own contextmenu for this hold
+}
+document.addEventListener("contextmenu",e=>{ if(HOLD_TIMER || (HELD && HELD.shown)) e.preventDefault(); });
+
 /* `postJSON` + `toast` in one line, for the overwhelmingly common shape: fire a save, re-render,
    say something only if it was refused. Returns true when the write landed, so a caller that
    must NOT re-render on failure can branch on it. `what` names the action in the message —
@@ -275,11 +338,11 @@ function fetchT(url, ms){
    counting that as a success resets a backoff the dead server has done nothing to earn.
    Anything else succeeded. */
 const POLL_SKIP = Symbol("poll-skip");
-function poll(fn, ms, cap){
+function poll(fn, ms, cap, bg){   // `bg`: keep going in a hidden tab, at this slower period
   const ceiling=cap||60000;
   let delay=ms, timer=null, running=false, stopped=false;
   // `stopped`: a disposer called from INSIDE `fn` would otherwise be undone by the re-arm below.
-  const arm=()=>{ clearTimeout(timer); if(!stopped) timer=setTimeout(tick, delay); };
+  const arm=()=>{ clearTimeout(timer); if(!stopped) timer=setTimeout(tick, bg&&document.hidden?Math.max(delay,bg):delay); };
   async function tick(){
     // Disarmed FIRST, not just re-armed at the end: `fn` is awaited, so a tick fired by the
     // visibility handler leaves the scheduled one live across that await — and a slow fetch
@@ -289,7 +352,7 @@ function poll(fn, ms, cap){
     // so flipping away and back while a slow fetch is in flight re-enters it with nothing to
     // clear. Both would then write `delay`, and the loser's write is the one that stands.
     if(running) return;
-    if(document.hidden){ arm(); return; }
+    if(document.hidden && !bg){ arm(); return; }
     running=true;
     let out;
     try { out = await fn(); } catch(e){ out=false; }

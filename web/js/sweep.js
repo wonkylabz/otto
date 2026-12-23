@@ -9,7 +9,7 @@ async function loadSweep(){
   const host=document.getElementById("sweep-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/sweep")).json(); }
+  try { d=await getJSON("/api/sweep"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load the sweep (${esc(e.message)}).</p>`; return; }
   SWEEP_CFG=d.config||{}; SWEEP_SOURCES=d.sources||[];
   const c=SWEEP_CFG, sch=d.schedule||{}, last=d.last||null;
@@ -31,7 +31,7 @@ async function loadSweep(){
       ${r.reason?`<span class="sub"> &mdash; ${esc(r.reason)}</span>`:""}</div>`).join("");
   host.innerHTML=`<p class="sub" style="margin:10px 0 10px">Reads ${on.length?`<b>${esc(on.join(", "))}</b>`:"the sources you tick"} on a schedule and pings you only about what looks like it needs you.
       The rest goes into the digest push (Admin &rarr; Runtime settings &rarr; Notifications), and noise is dropped. It never replies, posts or starts a run.</p>
-    <div class="job ${c.enabled?'':'off'}"><div class="jtop"><span class="switch ${c.enabled?'on':''}" data-togglesweep="1" title="enable / disable the sweep"></span>
+    <div class="job ${c.enabled?'':'off'}"><div class="jtop">${switchHTML(c.enabled, "Attention sweep", 'data-togglesweep="1" title="enable / disable the sweep"')}
       <span class="jcron">attention sweep</span></div>
       <div class="jstatus">${status}</div></div>
     ${rows?`<p class="sub" style="margin:8px 0 4px">Recent:</p>${rows}`:""}`;

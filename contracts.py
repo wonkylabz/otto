@@ -328,8 +328,8 @@ def _mcp_notes_note(cap, pol=None):
 
 def _setting_sources(cwd):
     """Which `claude -p` setting sources a run may load. A run WITHOUT a cwd of its own is
-    not anchored to any repo — the subprocess just inherits the worker's directory, which is
-    Otto's own checkout, so it was silently loading Otto's CLAUDE.md (a guide to editing Otto)
+    not anchored to any repo. It used to inherit the worker's directory, Otto's own checkout
+    (now `file_safety.scratch_dir`), and silently loaded Otto's CLAUDE.md (a guide to editing Otto)
     plus Otto's `.claude/` config into every unrelated Slack/board/schedule run — thousands of
     tokens re-read on every turn, and for a weaker model, thousands of tokens of confidently
     irrelevant instructions competing with the actual task.

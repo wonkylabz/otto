@@ -11,10 +11,12 @@ import http.server
 import importlib
 import inspect
 import io
+import collections
 import json
 import os
 import re
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -23,9 +25,12 @@ import threading
 import time
 import unittest
 import unittest.mock
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
+import api_auth
+import board
 import config
 import contracts
 import delivery
@@ -45,6 +50,7 @@ import scheduler
 import slack
 import slack_state
 import storage
+import sweep
 
 try:                                       # the Temporal layer — absent under a bare python3
     import activities   # noqa: F401 - the import IS the probe; deleting it strands _HAS_TEMPORAL True
@@ -54,7 +60,7 @@ except Exception:  # noqa: BLE001
     _HAS_TEMPORAL = False
 
 from test_support import setUpModule  # noqa: F401 - unittest calls it per module
-from test_support import server_src
+from test_support import redirect_live_state, server_src
 from test_support import (_Cap, _FAKE_MCP_SERVER, _cap_stub, _fake_embed, _patched_registry_dirs, _storage_hammer, ui_src, workflow_src)  # noqa: F401
 
 
@@ -5253,10 +5259,10 @@ class PostDispatchTests(unittest.TestCase):
         exercising them. A route the page calls with nothing to serve it is a 404 in the
         browser and nowhere else."""
         srv, html = server_src(), ui_src()
-        exact = set(re.findall(r'^    "(/api/[^"]+)": Handler\._post_\w+,$', srv, re.M))
-        prefixes = [p for p, _ in re.findall(r'^    \("(/api/[^"]+)", Handler\.(_post_\w+)\),$',
-                                             srv, re.M)]
-        # GET side + the inline POSTs (estop, events) still live in the if-chains
+        import server
+        exact = {*server._POST_ROUTES, *server._GET_ROUTES}
+        prefixes = [p for p, _ in (*server._POST_PREFIXES, *server._GET_PREFIXES)]
+        # The inline POSTs (estop, events, attachments) are answered before the table
         inline = set(re.findall(r'self\.path == "(/api/[^"]+)"', srv))
         inline |= set(re.findall(r'self\.path\.startswith\("(/api/[^"]+)"\)', srv))
         for tup in re.findall(r"self\.path in \(([^)]*)\)", srv):
@@ -5266,6 +5272,41 @@ class PostDispatchTests(unittest.TestCase):
         missing = sorted(u for u in set(re.findall(r'["\'`](/api/[a-zA-Z0-9/_-]+)', html))
                          if u not in served and not any(u.startswith(p) for p in pre))
         self.assertEqual([], missing, "the UI calls these and nothing serves them")
+
+    def test_every_get_handler_is_reachable_and_no_route_is_shadowed(self):
+        import server
+        # `_get_attachment` is the helper `_get_attachment_file` calls with the id.
+        defined = set(re.findall(r"def (_get_\w+)\(self\)", server_src()))
+        table = [*server._GET_ROUTES.items(), *server._GET_PREFIXES]
+        self.assertEqual(defined, {h.__name__ for _, h in table} - {"_login"})
+        keys = re.findall(r'^    "(/[^"]*)": Handler\.(?:_get_\w+|_login),$', server_src(), re.M)
+        self.assertEqual(sorted(set(keys)), sorted(keys), "duplicate key in _GET_ROUTES")
+        self.assertEqual(set(keys), set(server._GET_ROUTES))
+        aliases = {"/login", "/index.html", "/js/", "/icons/", "/api/schedules"}
+        for path, handler in table:
+            if path not in aliases:         # each docstring names its path, so a swapped pair shows
+                self.assertEqual(handler.__doc__.split()[1].split("?")[0].rstrip("*"), path)
+        self.assertIs(server._GET_ROUTES["/api/schedules"], server._GET_ROUTES["/api/runbooks"])
+        for prefix, _ in server._GET_PREFIXES:
+            self.assertEqual([], [r for r in server._GET_ROUTES if r.startswith(prefix)])
+
+    def test_a_get_is_routed_by_its_path_and_needs_the_token(self):
+        import server
+
+        def get(path, authed=True):
+            h, out = object.__new__(server.Handler), []
+            h.path, h._authed = path, lambda: authed
+            h._refuse_unauthed = lambda: out.append("refused")
+            h._send = lambda code, *a, **k: out.append(code)
+            with unittest.mock.patch.dict(server._GET_ROUTES, {"/api/stats": lambda s: out.append("stats")}):
+                h.do_GET()
+            return out
+        self.assertEqual(get("/api/stats"), ["stats"])
+        self.assertEqual(get("/api/stats?days=7"), ["stats"])
+        self.assertEqual(get("/api/statsx"), [404])
+        for path in (*server._GET_ROUTES, *(p for p, _ in server._GET_PREFIXES), "/api/nope"):
+            if path.startswith("/api/"):
+                self.assertEqual(get(path, authed=False), ["refused"], path)
 
     def test_do_post_stays_a_dispatcher(self):
         """193 branches before. It must stay thin — a new endpoint is a table entry plus a
@@ -5278,6 +5319,235 @@ class PostDispatchTests(unittest.TestCase):
         fn = next(m for m in cls.body if getattr(m, "name", "") == "do_POST")
         self.assertLessEqual(sum(1 for n in ast.walk(fn) if isinstance(n, BR)), 20,
                              "do_POST grew branches - add a route, not an elif")
+
+
+class WriteRouteTests(unittest.TestCase):
+    """Every POST route driven through the real dispatcher: bad input is refused with a reason,
+    an incomplete request never erases saved config, and each admin write does what it says."""
+
+    # Reach outside this process whatever the body says; their own tests stub what they call.
+    REACHES_OUT = {"/api/update", "/api/update/check", "/api/behaviors/suggest"}
+    RUNBOOKS = tuple("/api/runbooks/" + a for a in ("add", "edit", "remove", "reorder", "toggle", "run"))
+    RULE = {"source": "nr", "template": "look at {title}"}
+    TRIGGER = {"channels": ["C1"], "template": "look", "authors": "anyone", "id": "t1"}
+
+    def setUp(self):
+        import server
+        self.server = server
+        self.root = redirect_live_state()
+
+        def blocked(*a, **k):
+            raise OSError("blocked in tests")
+        for target, name, new in ((subprocess, "Popen", blocked), (subprocess, "run", blocked),
+                                  (socket.socket, "connect", blocked),
+                                  (server, "TEMPORAL_OK", False), (server, "CAPS", []),
+                                  (server, "POLICY", {"capabilities": {}, "mcps": {}}),
+                                  (server, "rebuild", lambda *a, **k: None)):
+            p = mock.patch.object(target, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def post(self, path, body):
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        h, out = object.__new__(self.server.Handler), []
+        h.path, h.rfile, h.wfile = path, io.BytesIO(raw), io.BytesIO()
+        h.headers = {"Content-Length": str(len(raw)), "Content-Type": "application/json",
+                     "X-Otto-Token": api_auth.token()}
+        h.client_address, h.server = ("127.0.0.1", 1), mock.Mock(server_address=("127.0.0.1", 1))
+        h._send = lambda code, body=b"", *a, **k: out.append((code, body))
+        h.send_response = lambda code, *a: out.append((code, "{}"))
+        h.send_header, h.end_headers = lambda *a: None, lambda: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            h.do_POST()
+        self.assertEqual(len(out), 1, f"{path} must answer exactly once")
+        code, text = out[0]
+        try:
+            return code, json.loads(text)
+        except ValueError:
+            return code, text
+
+    def routes(self):
+        return [r for r in (*self.server._POST_ROUTES, *self.RUNBOOKS) if r not in self.REACHES_OUT]
+
+    def config(self):
+        out = {}
+        for name in sorted(os.listdir(self.root)):
+            if name.endswith(".json"):
+                with open(os.path.join(self.root, name)) as fh:
+                    out[name] = json.load(fh)
+        return out
+
+    def test_a_body_that_is_not_a_json_object_is_refused_with_a_reason(self):
+        for route in (*self.routes(), *self.REACHES_OUT):
+            for body in ([], "text", 5, b"{not json"):
+                with self.subTest(route=route, body=body):
+                    code, out = self.post(route, body)
+                    self.assertEqual(code, 400)
+                    self.assertIn("request body", out["error"])
+
+    def test_an_empty_request_is_an_answer_never_a_crash(self):
+        for route in self.routes():
+            with self.subTest(route=route):
+                code, out = self.post(route, {})
+                self.assertIn(code, (200, 400, 401, 404, 409, 503), out)
+
+    CLEARS = {"/api/chats/clear", "/api/memory/clear", "/api/solutions/clear", "/api/knowledge/clear"}
+
+    def seed(self):
+        sent = {"/api/event-rules": {"rules": [self.RULE]},
+                "/api/slack-triggers": {"rules": [self.TRIGGER]},
+                "/api/policy": {"capabilities": {"a": {"enabled": False}}, "mcps": {"m": {"enabled": False}}},
+                "/api/board-config": {"config": {"enabled": True, "project": "o/3", "poll_seconds": 77,
+                                                 "columns": {"ready": "Go"}, "label_cap": {"x": "y"}}},
+                "/api/slack-config": {"config": {"enabled": True, "bot_enabled": True, "allow_users": ["U1"]}},
+                "/api/pr-review-config": {"config": {"enabled": True, "repos": ["a/b"], "poll_seconds": 77}},
+                "/api/sweep": {"config": {"enabled": True, "preferences": "keep me"}},
+                "/api/models": {"pool": [{"name": "L", "provider": "local", "model": "m",
+                                          "base_url": "http://127.0.0.1:1/v1"}]},
+                "/api/settings": {"settings": {"max_attempts": 2}},
+                "/api/capability/add": {"name": "helper", "description": "d", "risk": "read"},
+                "/api/mcp/add": {"name": "s1", "command": "npx"},
+                "/api/runbooks/add": {"name": "Daily", "requests": ["check disks"], "request": "check disks"}}
+        for route, body in sent.items():
+            before = self.config()
+            self.assertEqual(self.post(route, body)[0], 200, route)
+            self.assertNotEqual(self.config(), before, f"{route} saved nothing: the check is empty")
+        gateway.save(gateway.load())            # settle the store's own normalizing
+        return sent, self.config()
+
+    def test_an_empty_request_to_any_route_erases_nothing(self):
+        """EVERY route, so one added tomorrow is covered: a clear has to be listed on purpose."""
+        _, saved = self.seed()
+        for route in (*self.server._POST_ROUTES, *self.RUNBOOKS):
+            if route in self.REACHES_OUT | self.CLEARS:
+                continue
+            with self.subTest(route=route):
+                self.post(route, {})
+                now = self.config()
+                self.assertEqual({k: now.get(k) for k in saved}, saved)
+
+    def test_a_malformed_save_is_refused_and_keeps_what_was_there(self):
+        sent, saved = self.seed()
+        self.assertEqual({r for r in self.server._BODY_FIELDS}, {"/api/" + r for r in (
+            "policy", "event-rules", "slack-triggers", "models", "board-config", "slack-config",
+            "pr-review-config", "sweep")})
+        for route, fields in self.server._BODY_FIELDS.items():
+            bad = [{**sent[route], k: v} for k in fields for v in (None, 5, "x")]
+            bad += [{k: v for k, v in sent[route].items() if k != gone}
+                    for gone, (_, required) in fields.items() if required]
+            bad += {"/api/policy": [{"capabilities": {"a": 5}, "mcps": {}}],
+                    "/api/models": [{"pool": [5]}, {"endpoints": ["x"]}],
+                    "/api/event-rules": [{"rules": [{"source": "nr"}]}, {"rules": ["x"]}],
+                    "/api/slack-triggers": [{"rules": ["x"]}, {"rules": [{**self.TRIGGER, "channels": 5}]}],
+                    "/api/board-config": [{"config": {"columns": 5}}, {"config": {"label_cap": []}}],
+                    "/api/sweep": [{"config": {"sources": []}}],
+                    "/api/pr-review-config": [{"config": {"repos": "a/b"}}]}.get(route, [])
+            for b in bad:
+                with self.subTest(route=route, body=b):
+                    code, out = self.post(route, b)
+                    self.assertEqual((code, self.config()), (400, saved))
+                    self.assertIn("nothing was saved", out["error"])
+        self.assertEqual(self.post("/api/event-rules", {"rules": []})[0], 200)   # deleting the last one
+        self.assertEqual(events.load_rules(), [])
+
+    def test_a_partial_config_changes_only_what_it_names(self):
+        self.seed()
+        for route, mod in (("/api/board-config", board), ("/api/slack-config", slack),
+                           ("/api/pr-review-config", pr_review), ("/api/sweep", sweep)):
+            for body in ({"config": {"enabled": False}}, {"config": {"enabled": False, "bogus": 1}},
+                         {"enabled": False}, {"config": {k: None for k in mod.load()}}):
+                with self.subTest(route=route, body=body):
+                    mod.save({**mod.load(), "enabled": True})
+                    want = {**mod.load(), "enabled": "enabled" not in (body.get("config") or body)
+                            or (body.get("config") or body)["enabled"] is None}
+                    self.assertEqual(self.post(route, body)[0], 200)
+                    self.assertEqual(mod.load(), want)
+        slack_src = {"enabled": True, "channels": ["C1"], "identity": "bot"}
+        self.post("/api/sweep", {"config": {"sources": {
+            "github": {"enabled": True, "participating": False}, "slack": slack_src}}})
+        self.post("/api/sweep", {"config": {"sources": {"github": {"enabled": False}}}})
+        got = sweep.load()["sources"]
+        self.assertEqual((got["github"]["enabled"], got["github"]["participating"]), (False, False))
+        self.assertEqual({k: got["slack"][k] for k in slack_src}, slack_src)
+        self.post("/api/board-config", {"config": {"columns": {"done": "Shipped", "ready": None}, "label_cap": {}}})
+        cols = board.load()["columns"]
+        self.assertEqual((cols["ready"], cols["done"], board.load()["label_cap"]), ("Go", "Shipped", {}))
+
+    def test_the_page_never_takes_a_failed_load_for_empty_settings(self):
+        for path in ("event-rules", "slack-triggers", "board-config", "slack-config", "pr-review-config", "sweep"):
+            self.assertIn(f'getJSON("/api/{path}")', ui_src())
+            self.assertNotIn(f'fetch("/api/{path}")', ui_src())
+
+    def test_a_custom_capability_is_added_edited_and_removed(self):
+        body = {"name": "helper", "description": "d", "risk": "read", "prompt": "p"}
+        self.assertEqual(self.post("/api/capability/add", body)[0], 200)
+        self.assertEqual([c["name"] for c in policy.custom_caps()], ["helper"])
+        self.assertEqual(self.post("/api/capability/edit", {"name": "helper", "risk": "write"})[0], 200)
+        cap = policy.custom_caps()[0]
+        self.assertEqual((cap["risk"], cap["description"], cap["prompt"]), ("write", "d", "p"))
+        self.assertEqual(policy.load()["capabilities"]["helper"]["risk"], "write")
+        self.assertEqual(self.post("/api/capability/edit", {"name": "ghost"})[0], 400)
+        with mock.patch.object(self.server, "CAPS", [mock.Mock()]) as caps:
+            caps[0].name = "helper"
+            self.assertEqual(self.post("/api/capability/add", body)[0], 400)
+        gateway.set_cap_exec("helper", gateway.load()["pool"][0]["name"])
+        self.assertEqual(self.post("/api/capability/remove", {"name": "helper"})[0], 200)
+        self.assertEqual(policy.custom_caps(), [])
+        self.assertNotIn("helper", gateway.load().get("cap_exec") or {})
+
+    def test_an_mcp_server_is_inert_until_activated_and_gone_once_removed(self):
+        code, out = self.post("/api/mcp/add", {"name": "s1", "command": "npx", "args": ["-y", "x"]})
+        self.assertEqual((code, out["confirmed"], out["command"]), (200, False, "npx -y x"))
+        self.assertFalse(policy.mcp_confirmed(policy.mcp_defs()["s1"]))
+        self.assertEqual(self.post("/api/mcp/activate", {"name": "ghost"})[0], 400)
+        self.assertEqual(self.post("/api/mcp/activate", {"name": "s1"})[0], 200)
+        self.assertTrue(policy.mcp_confirmed(policy.mcp_defs()["s1"]))
+        self.assertEqual(self.post("/api/mcp/remove", {"name": "s1"})[0], 200)
+        self.assertNotIn("s1", policy.mcp_defs())
+
+    def test_a_project_repo_keeps_its_instructions_and_check_command(self):
+        with tempfile.TemporaryDirectory() as repo:
+            self.assertEqual(self.post("/api/project/add", {"path": repo + "/nope"})[0], 400)
+            self.assertEqual(self.post("/api/project/add", {"url": "not a url"})[0], 400)
+            code, out = self.post("/api/project/add", {"path": repo})
+            self.assertEqual((code, "no .claude/" in out["warning"]), (200, True))
+            path = out["path"]
+            self.post("/api/project/instructions", {"path": path, "instructions": "be brief"})
+            code, out = self.post("/api/project/verify", {"path": path, "verify": "make test"})
+            self.assertEqual((code, out["meta"]["instructions"], out["meta"]["verify"]),
+                             (200, "be brief", "make test"))
+            self.assertEqual(self.post("/api/project/verify", {"path": "/x", "verify": "y"})[0], 404)
+            self.assertEqual(self.post("/api/conventions/refresh", {"path": "/x"})[0], 400)
+            self.post("/api/project/remove", {"path": path})
+            self.assertNotIn(path, registry.projects())
+
+    def test_models_are_saved_with_the_stored_key_behind_the_mask(self):
+        entry = {"name": "L", "provider": "local", "base_url": "http://127.0.0.1:1/v1", "model": "m",
+                 "headers": {"Authorization": "Bearer sk-secret"}}
+        self.assertEqual(self.post("/api/models", {"pool": [entry]})[0], 200)
+        shown = gateway.masked(gateway.load())
+        self.assertNotIn("sk-secret", json.dumps(shown))
+        code, out = self.post("/api/models", {"pool": shown["pool"], "endpoints": shown["endpoints"]})
+        self.assertEqual((code, out["ok"]), (200, True))
+        self.assertIn("sk-secret", json.dumps(gateway.load()))
+        self.assertEqual(self.post("/api/models/capexec", {"name": "c", "model": "L"})[1]["cap_exec"], {"c": "L"})
+        self.assertEqual(self.post("/api/models/capexec", {"name": "c"})[1]["cap_exec"], {})
+        self.assertEqual(self.post("/api/models/caplocal", {"name": "c", "model": "L"})[1]["cap_local_exec"],
+                         {"c": "L"})
+        self.assertFalse(self.post("/api/models/discover", {})[1]["ok"])
+
+    def test_a_runbook_is_saved_edited_and_removed_without_temporal(self):
+        body = {"name": "Daily", "requests": ["check disks"], "request": "check disks"}
+        code, out = self.post("/api/runbooks/add", body)
+        self.assertEqual(code, 200, out)
+        rid = out["id"]
+        self.assertEqual(self.post("/api/runbooks/edit", {**body, "id": rid, "name": "Weekly"})[0], 200)
+        self.assertEqual(runbooks.load()[rid]["name"], "Weekly")
+        self.assertEqual(self.post("/api/runbooks/edit", {**body, "id": "ghost"})[0], 404)
+        self.assertEqual(self.post("/api/runbooks/add", {**body, "cron": "0 9 * * *"})[0], 503)
+        self.assertEqual(self.post("/api/runbooks/nope", {})[0], 404)
+        self.assertEqual(self.post("/api/runbooks/remove", {"id": rid})[0], 200)
+        self.assertNotIn(rid, runbooks.load())
 
 
 class KnowledgeTabWidthTests(unittest.TestCase):
@@ -6415,7 +6685,7 @@ class PollerBackoffTests(unittest.TestCase):
         return ui_src()
 
     def _poll(self):
-        fn = re.search(r"function poll\(fn, ms, cap\)\{.*?\n\}", self._html(), re.S)
+        fn = re.search(r"function poll\(fn, ms, cap, bg\)\{.*?\n\}", self._html(), re.S)
         self.assertIsNotNone(fn, "util.poll is gone or was renamed")
         return fn.group(0)
 
@@ -6430,7 +6700,7 @@ class PollerBackoffTests(unittest.TestCase):
         run's clock) — they own a `clearInterval`, which is what tells them apart."""
         html = self._html()
         for name in ("loadBoard(true)", "loadChatList()", "loadJobs(true)",
-                     "poll(pollAdminBadge, 15000)", "poll(pollBoardBadge, 15000)",
+                     "poll(pollAdminBadge, 15000)", "poll(pollBoardBadge, 15000, 60000, 60000)",
                      "poll(applyMood, 20000)"):
             self.assertIn(name, html)
         bare = re.findall(r"(?<![=\w])\s*setInterval\(", html)
@@ -6454,9 +6724,21 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
         """Pausing alone is not the fix: a tab that resumes on the next scheduled tick shows
         stale data for up to a full period at the exact moment someone is looking at it."""
         fn = self._poll()
-        self.assertRegex(fn, r"if\s*\(\s*document\.hidden\s*\)\s*\{\s*arm\(\)\s*;\s*return\s*;\s*\}")
+        self.assertRegex(fn, r"if\s*\(\s*document\.hidden\s*&&\s*!bg\s*\)\s*\{\s*arm\(\)\s*;\s*return\s*;\s*\}")
         self.assertIn('addEventListener("visibilitychange"', fn)
         self.assertRegex(fn, r"if\s*\(\s*!\s*document\.hidden\s*\)\s*tick\(\)")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_only_a_background_poller_runs_in_a_hidden_tab_and_slower(self):
+        """The tab title is read from OTHER tabs, so its poll is the one that must not pause."""
+        js = (self._poll() + """
+const document={hidden:true, addEventListener(){}, removeEventListener(){}};
+const POLL_SKIP=Symbol(); let normal=0, bg=0;
+poll(async()=>{ normal++; }, 5); poll(async()=>{ bg++; }, 5, 1000, 60);
+setTimeout(()=>{ console.log(normal, bg>=1 && bg<=5); process.exit(0); }, 200);
+""")
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.stdout.strip(), "0 true", out.stderr)
 
     def test_the_backoff_doubles_caps_and_resets_only_on_success(self):
         """Consecutive failures, not elapsed time: one bad tick in a healthy run must not slow
@@ -6511,6 +6793,317 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
             self.assertRegex(self._html(), r'getJSON\("' + re.escape(path) + r'"\)')
 
 
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class RunStatusUiTests(unittest.TestCase):
+    """What a waiting or supervised run tells someone who is not looking straight at it."""
+
+    def _node(self, start, end, script):
+        src = ui_src()
+        i = src.index(start)
+        js = src[i:src.index(end, i)] + script
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_the_tab_title_carries_the_count_and_only_a_rise_is_announced(self):
+        i = "let W=0; const el={t:'', get textContent(){return this.t}, set textContent(v){W++;this.t=v}," \
+            "setAttribute(){}}, badge={}; const document={title:'Otto'," \
+            "body:{appendChild(){}}, createElement:()=>el, getElementById:()=>badge};"
+        src = ui_src()
+        body = src[src.index("const PAGE_TITLE="):src.index("/* Warning badge on the Admin tab")]
+        js = i + body + """
+const seen=[]; for(const n of [0,1,1,3,2,0,120]){ setBoardBadge(n); seen.push([document.title, el.textContent]); }
+seen.push(W);
+console.log(JSON.stringify(seen));"""
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout), [
+            ["Otto", ""], ["(1) Otto", "1 run needs you"], ["(1) Otto", "1 run needs you"],
+            ["(3) Otto", "3 runs need you"], ["(2) Otto", ""], ["Otto", ""],
+            ["(99+) Otto", "120 runs need you"], 5],      # an unchanged count writes nothing
+            out.stderr)
+
+    def test_the_supervisor_badge_says_what_it_did(self):
+        cases = [None, *({"at_s": 60, "verdict": v, "critique": "c", "acted": a}
+                         for v in ("continue", "steer", "retry") for a in (True, False))]
+        got = self._node("function supervisorText(", "function showSupervisor(",
+                         f"console.log(JSON.stringify({json.dumps(cases)}.map(c=>supervisorText(c).text)));")
+        self.assertEqual(got, ["AI supervisor watching", "supervisor: on track",
+                               "supervisor: on track", "supervisor sent a correction",
+                               "supervisor would correct this", "supervisor is restarting this",
+                               "supervisor would restart this"])
+
+    def test_the_thinking_line_names_the_stage_that_is_running(self):
+        src = ui_src()
+        pipe = src[src.index("const PIPE = ["):src.index("const pipeEl")]
+        got = self._node("const SKIP_DETAILS=", "// live-tick the timer", pipe + """
+let stageAnchor=0; const fmtDur=x=>x, mascotTurn=()=>{}, mascotReact=()=>{};
+const pipeEl={classList:{remove(){}}, children:PIPE.map(([lbl])=>({className:"node", dataset:{lbl},
+  querySelector:()=>({classList:{add(){},remove(){}}})}))};
+const e={}; const document={querySelectorAll:()=>[e]}; const seen=[];
+for(const [l,s] of [["ROUTER","active"],["ROUTER","done"],["CLARIFY","active"],["CLARIFY","done"],
+                    ["GATE","gatehold"],["GATE","done"],["RUN","active"]]){ setNode(l,s,""); seen.push(e.textContent); }
+console.log(JSON.stringify(seen));""")
+        self.assertEqual(got, ["picking a capability · ", "", "checking for missing info · ", "",
+                               "approval check · ", "", ""])
+
+    def test_a_new_pipeline_forgets_the_old_stage(self):
+        got = self._node("function buildPipe(", "function addPick(", """
+let stageNow="approval check · ", stageAnchor=0; const PIPE=[], pipeEl={classList:{add(){}}};
+buildPipe(); console.log(JSON.stringify(stageNow));""")
+        self.assertEqual(got, "")
+
+    def test_the_missing_info_check_is_shown_while_it_runs(self):
+        self.assertRegex(ui_src(), r'times\.CLARIFY\.start\) setNode\("CLARIFY","active"')
+
+    def test_an_unreadable_count_keeps_the_last_one(self):
+        got = self._node("async function pollBoardBadge(", "poll(pollBoardBadge", """
+let reply, set=[]; const POLL_SKIP="skip", bv={hidden:true};
+const document={hidden:false, getElementById:()=>bv};
+const fetchT=async()=>({json:async()=>reply}), setBoardBadge=n=>set.push(n), mascotFleet=()=>{};
+(async()=>{ const out=[], ok={temporal:true, health:{connected:true}, counts:{failed:2}};
+  for(const r of [ok, {...ok,error:"x"}, {...ok,temporal:false}, {...ok,health:{connected:false}}]){
+    reply=r; out.push(await pollBoardBadge()??null); }
+  reply=ok; bv.hidden=false; out.push(await pollBoardBadge());
+  document.hidden=true; out.push(await pollBoardBadge()??null);
+  console.log(JSON.stringify([out,set])); })();""")
+        self.assertEqual(got, [[None, False, False, False, "skip", None], [2, 2]])
+
+
+class KeyboardAccessTests(unittest.TestCase):
+    """Dialogs hold the keyboard, and the span controls work without a mouse."""
+
+    def _node(self, js):
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_every_switch_is_built_by_the_one_helper_that_names_it(self):
+        self.assertEqual(ui_src().count('class="switch'), 1)
+        for name in ("as-fallback", "as-${phase}"):
+            self.assertIn(f'name="{name}" aria-label=', ui_src())
+        self.assertIn('class="setnum" type="number" aria-label=', ui_src())
+        # Flipping the class alone leaves a screen reader hearing the old state.
+        self.assertEqual(re.findall(r'\b(?:s|sw)\.classList\.toggle\("on"', ui_src()),
+                         ['s.classList.toggle("on"'])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_focus_follows_a_control_to_its_repainted_copy(self):
+        src = ui_src()
+        i = src.index("let POINTED=0;")
+        got = self._node("const on={}, document={addEventListener:(k,f)=>on[k]=f};"
+                         + src[i:src.index("/* Card timestamps:", i)] + """
+const mk=(cls,name,value)=>({isConnected:true, classList:[cls], attributes:[{name:"role",value:"x"},{name,value}],
+  closest:()=>null, getAttribute(n){ return n===name?value:null; }, focus(){ document.activeElement=this; }});
+const old=mk("switch","data-togglejob","2"), other=mk("switch","data-togglejob","1"),
+      twin=mk("switch","data-togglejob","2"), body={}, field={};
+let page=[old]; Object.assign(document,{body, activeElement:old, getElementsByClassName:()=>page, getElementById:()=>twin});
+focusAgain(old);
+setTimeout(()=>{ old.isConnected=false; document.activeElement=body; page=[other,twin]; },150);
+setTimeout(()=>{ const followed=document.activeElement===twin;
+  document.activeElement=field; focusAgain(old); const kept=document.activeElement===field;
+  const byId=mk("add","data-none","x"); byId.id="add-job"; byId.isConnected=false;
+  document.activeElement=body; focusAgain(byId); const idFound=document.activeElement===twin;
+  document.activeElement=body; page=[]; focusAgain(old); on.pointerdown(); page=[twin];
+  setTimeout(()=>{ console.log(JSON.stringify([followed, kept, idFound, document.activeElement===body])); process.exit(0); },250);
+},450);""")
+        self.assertEqual(got, [True, True, True, True])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_switch_has_a_role_a_state_and_an_escaped_name(self):
+        src = ui_src()
+        i = src.index("function switchHTML(")
+        js = src[i:src.index("/* Card timestamps:", i)]
+        got = self._node("const on={}; const document={addEventListener:(k,f)=>on[k]=f};"
+                         "const esc=s=>String(s).replace(/</g,'&lt;');" + js + """
+let after=0; focusAgain=()=>after++;
+let clicks=0; const key=(k,hit)=>on.keydown({key:k, repeat:false, preventDefault(){},
+  target:{matches:s=>hit&&[".switch",".riskpill",".htitle"].every(c=>s.split(",").includes(c)), click:()=>clicks++}});
+key(" ",true); key("Enter",true); key("a",true); key("Enter",false);
+const flip={classList:{toggle(){}}, setAttribute(k,v){ this[k]=v; }}; setSwitch(flip,true);
+console.log(JSON.stringify([switchHTML(true,"<x",'data-a="1"'), switchHTML(false,"y","",true), clicks, after, flip["aria-checked"]]));""")
+        self.assertEqual(got, [
+            '<span class="switch on" role="switch" tabindex="0" aria-checked="true" '
+            'aria-label="&lt;x" data-a="1"></span>',
+            '<span class="switch locked" role="switch" tabindex="0" aria-checked="false" '
+            'aria-disabled="true" aria-label="y" ></span>', 2, 2, True])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_tab_stays_in_the_dialog_and_closing_gives_focus_back(self):
+        src = ui_src()
+        i = src.index("/* ---- keyboard focus for every .modalOverlay")
+        js = src[i:src.index("/* ---- in-app confirm / prompt", i)]
+        got = self._node("""
+const on={}; let ASK_DONE=null;
+const el=(id,x={})=>({id, tabIndex:0, isConnected:true, getClientRects:()=>[1], setAttribute(){},
+  querySelector:()=>null, closest:()=>null, focus(){ document.activeElement=this; }, ...x});
+const opener=el("opener"), a=el("a"), b=el("b"), off=el("off",{disabled:true});
+const box=el("box",{tabIndex:-1}); let extra=false;
+const area=el("area",{tabIndex:-1, dataset:{}, scrollHeight:10, clientHeight:10, scrollWidth:10, clientWidth:10, blur(){}});
+const getComputedStyle=()=>({overflowX:"auto",overflowY:"auto"});
+b.closest=()=>m;   // b sits in the dialog's body, a in its header
+const m=el("m",{hidden:false, matches:()=>true, contains:x=>[box,a,b,area].includes(x), querySelector:s=>s===".modalBox"?box:null,
+  querySelectorAll:s=>s.startsWith("a[href]")?(extra?[a,off,b,area]:[a,off,b]):s.startsWith(".modalBody")?[area]:[]});
+const again=[], focusAgain=x=>again.push(x.id);
+const document={activeElement:opener, body:el("body"), addEventListener:(k,f)=>on[k]=f,
+  querySelectorAll:s=>s.startsWith(".modalOverlay")?[m]:[]};
+let fire; const watched=[];
+class MutationObserver{ constructor(f){ fire=f; } observe(n,o){ watched.push([n.id, !!o.attributes]); } }
+""" + js + """
+const seen=[]; const tab=shiftKey=>{ let held=false;
+  on.keydown({key:"Tab",shiftKey,preventDefault(){held=true;}}); seen.push([document.activeElement.id,held]); };
+fire([{type:"childList", addedNodes:[m], removedNodes:[]}]); seen.push(document.activeElement.id);
+tab(true); tab(false); document.activeElement=opener; tab(false); tab(true);
+document.activeElement=a; tab(false);
+ASK_DONE=()=>{}; document.activeElement=opener; tab(false); ASK_DONE=null; document.activeElement=a;
+document.activeElement=document.body; tab(false);                      // repainted: on into the body
+extra=true; area.scrollWidth=99; document.activeElement=b; tab(false); seen.push(area.tabIndex);
+a.blur=()=>{}; document.activeElement=a;
+m.hidden=true; fire([{type:"attributes", target:m}]); seen.push(document.activeElement.id, [...watched]);
+m.hidden=false; document.activeElement=opener; fire([{type:"attributes", target:m}]);   // a save that repaints the opener away
+opener.isConnected=false; document.activeElement=document.body; again.length=0;
+m.hidden=true; fire([{type:"attributes", target:m}]); seen.push([...again]);
+area.scrollWidth=10; area.scrollHeight=99; area.tabIndex=-1; m.hidden=false; document.activeElement=b; tab(false); seen.push(area.tabIndex);
+console.log(JSON.stringify(seen));""")
+        self.assertEqual(got, ["box", ["b", True], ["a", True], ["a", True], ["b", True],
+                               ["a", False], ["opener", False], ["b", True], ["b", False], 0, "opener",
+                               [["body", False], ["m", True], ["m", True], ["m", True]],
+                               ["opener"], ["b", False], 0])
+
+
+class ReadableUiTests(unittest.TestCase):
+    """Text you can read in every theme, and buttons you can hit with a thumb."""
+
+    CSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "css")
+
+    def _css(self, name):
+        with open(os.path.join(self.CSS, name)) as f:
+            return re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+
+    def test_every_theme_clears_4_5_to_1_on_every_surface(self):
+        def rgb(h):
+            return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
+        def lum(c):
+            return sum(w * (v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4)
+                       for w, v in zip((.2126, .7152, .0722), (x / 255 for x in c)))
+
+        def ratio(a, b):
+            hi, lo = sorted((lum(a), lum(b)), reverse=True)
+            return (hi + .05) / (lo + .05)
+
+        themes, low = 0, []
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self._css("tokens.css")):
+            v = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+)", body))
+            if "--ground" not in v:
+                continue
+            themes += 1
+            name = re.search(r'data-theme="([\w-]+)"', sel).group(1)
+            for ink in ("text", "text-2", "dim", "accent", "ok", "warn", "danger"):
+                for bg in ("ground", "surface", "surface-2", "raised"):
+                    base = rgb(v["--" + bg])
+                    backs = {bg: base}
+                    if f"--{ink}-soft" in v:           # a chip: the colour on its own wash
+                        *c, a = map(float, re.findall(r"[\d.]+", v[f"--{ink}-soft"]))
+                        backs[f"{ink}-soft on {bg}"] = [x * a + y * (1 - a) for x, y in zip(c, base)]
+                    low += [f"{name}: --{ink} on {k} is {r:.2f}" for k, b in backs.items()
+                            if (r := ratio(rgb(v["--" + ink]), b)) < 4.5]
+        self.assertEqual(themes, 10)
+        self.assertEqual(low, [])
+
+    def test_no_rule_uses_a_colour_nobody_defined(self):
+        """An undefined var() is dropped in silence: notices were see-through that way."""
+        css = "".join(self._css(n) for n in os.listdir(self.CSS))
+        known = set(re.findall(r"(--[\w-]+)\s*:", css + ui_src()))
+        self.assertEqual(set(re.findall(r"var\((--[\w-]+)\)", css)) - known, set())
+
+    def test_small_labels_are_not_faded_below_the_theme(self):
+        css = self._css("app.css")
+        for sel in (r"\.setinfo \.setenv", r"\.bcolhead span", r"\.usedchip\.zero"):
+            self.assertNotRegex(css, sel + r" \{[^}]*opacity")
+
+    def test_phone_buttons_are_thumb_sized_and_toasts_stay_off_them(self):
+        css = self._css("mobile.css")
+        self.assertRegex(css, r"\.btn, \.btn\.sm, \.bfoot \.btn \{ min-height: 44px; min-width: 64px; \}")
+        self.assertNotRegex(css, r"\.btn(?:\.sm)? \{ min-height: (?!44)")
+        self.assertRegex(css, r"\.toasts \{[^}]*top: [^}]*bottom: auto; z-index: 3\d\d")
+        self.assertRegex(css, r"\.jactions \.addbtn \{ min-height: 44px")
+        self.assertRegex(css, r"\.bfoot a \{[^}]*min-height: 44px")
+        self.assertRegex(css, r"body\.paused \.toasts \{ top:")
+        self.assertRegex(css, r"\.modalClose, \.toast \.tclose \{ min-width: 44px; min-height: 44px")
+        self.assertRegex(css, r"\.gate \.actions, \.aform \.factions \{ flex-wrap: wrap")
+        self.assertRegex(self._css("layout.css"), r"\.touchtip \{ position: fixed")
+
+    def test_the_installed_app_wears_the_default_accent(self):
+        import struct
+        import zlib
+        web = os.path.dirname(self.CSS)
+        with open(os.path.join(web, "css", "tokens.css")) as f:
+            accent = re.search(r"--accent:\s*(#\w+)", f.read()).group(1).upper()
+        with open(os.path.join(web, "manifest.webmanifest")) as f:
+            self.assertEqual(json.load(f)["theme_color"], accent)
+        for name in os.listdir(os.path.join(web, "icons")):
+            with open(os.path.join(web, "icons", name), "rb") as f:
+                png = f.read()
+            i, idat = 8, b""
+            while i < len(png):
+                size = struct.unpack(">I", png[i:i + 4])[0]
+                if png[i + 4:i + 8] == b"IDAT":
+                    idat += png[i + 8:i + 8 + size]
+                i += size + 12
+            wide, raw = struct.unpack(">I", png[16:20])[0] * 4, zlib.decompress(idat)
+            above, seen = bytearray(wide), collections.Counter()
+            for at in range(0, len(raw), wide + 1):              # undo each row's PNG filter
+                kind, row = raw[at], bytearray(raw[at + 1:at + 1 + wide])
+                for x in range(wide):
+                    a, c = (row[x - 4], above[x - 4]) if x > 3 else (0, 0)
+                    b = above[x]
+                    guess = min((a, b, c), key=lambda v: abs(a + b - c - v))
+                    row[x] = (row[x] + (0, a, b, (a + b) // 2, guess)[kind]) & 255
+                seen.update(row[x:x + 3].hex() for x in range(0, wide, 4))
+                above = row
+            self.assertEqual("#" + seen.most_common(1)[0][0].upper(), accent, name)
+            self.assertIn("6b5600", seen, f"{name} lost its antenna tip")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_holding_a_control_shows_its_title_and_does_not_press_it(self):
+        src = ui_src()
+        i = src.index("const HOLD_MS=")
+        js = src[i:src.index("/* `postJSON` + `toast` in one line", i)].replace("=500", "=20")
+        out = subprocess.run(["node", "-e", """
+const on={}, innerWidth=390; let tips=[];
+const document={addEventListener:(k,f)=>on[k]=f, body:{appendChild:t=>tips.push(t)},
+  createElement:()=>({style:{}, offsetWidth:100, offsetHeight:30, setAttribute(){}, remove(){ tips=tips.filter(t=>t!==this); }})};
+let own={}; const btn={title:"what it does", isConnected:true}, touch=(link,x=200)=>({touches:[{clientX:x,clientY:300}],
+  target:{addEventListener:(k,f)=>own[k]=f, closest:s=>s==="[title]"?btn:(link?btn:null)}});
+const wait=ms=>new Promise(r=>setTimeout(r,ms)); const seen=[];
+const menu=()=>{ let no=false; on.contextmenu({preventDefault(){no=true;}}); return no; };
+const press=async(ms,link,move)=>{ let held=false; own={}; on.touchstart(touch(link)); if(move) own.touchmove(touch(link,240));
+  await wait(ms); (own.touchend||(()=>{}))({preventDefault(){held=true;}}); seen.push([tips.map(t=>t.textContent),held]); };
+""" + js + """
+(async()=>{ await press(60); await press(1); await press(60,true); await press(60,false,true);
+  on.touchstart(touch()); await wait(60); seen.push(menu()); own.touchend({preventDefault(){}}); await wait(80); seen.push(menu());
+  on.touchstart(touch()); await wait(60); own.touchcancel(); seen.push([tips.length, menu()]);
+  on.touchstart(touch()); await wait(60); own.touchend({preventDefault(){}}); on.touchstart(touch()); await wait(70); seen.push(tips.length>0 && menu()); own.touchcancel();
+  on.touchstart(touch()); btn.isConnected=false; await wait(60); seen.push(tips.length);
+  console.log(JSON.stringify(seen)); process.exit(0); })();"""],
+                             capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout or "null"),
+                         [[["what it does"], True], [[], False], [[], False], [[], False],
+                          True, False, [0, False], True, 0], out.stderr)
+
+
+class SlackScopeNoteTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_an_ungranted_scope_says_what_that_scope_is_for(self):
+        """Every gap read "private channels stay invisible", a missing reaction scope included."""
+        fn = re.search(r"function scopeNote\(g\)\{.*?\n\}", ui_src(), re.S).group(0)
+        out = subprocess.run(["node", "-e", "const esc=s=>s;" + fn + """
+console.log(scopeNote({known:true, optional:[["reactions:write","acknowledge with a reaction"]]}));"""],
+                             capture_output=True, text=True, timeout=20).stdout
+        self.assertIn("acknowledge with a reaction", out)
+        self.assertNotIn("private channels", out)
+
+
 class EstopUiTests(unittest.TestCase):
     """The pause control (`web/js/chat.js`, markup in `web/index.html`). Verified in a real browser (click →
     strip + label + server sentinel → submit refused 409 → click → released); what this pins is
@@ -6555,7 +7148,7 @@ class EstopUiTests(unittest.TestCase):
         self.assertIn("applyEstop(h.estop)", html)      # refreshHealth, per turn
         self.assertIn("applyEstop(d.estop)", html)      # pollAdminBadge, 15s
         import server
-        src = inspect.getsource(server.Handler._dispatch_get)
+        src = inspect.getsource(server.Handler._get_health)
         self.assertIn('"estop": estop.status()', src)
 
     def test_a_refused_submit_repaints_the_header(self):
@@ -8612,6 +9205,32 @@ class UiAssetLayoutTests(unittest.TestCase):
         # be a control that silently does nothing.
         self.assertIn("frontmatter", src)
         self.assertIn("box.disabled=isFixed", src)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_every_script_loads_in_page_order(self):
+        """The scripts share one scope, so a `let` read before its line kills everything below
+        it — chat went dead that way with the whole suite green."""
+        with open(os.path.join(self.WEB, "index.html")) as f:
+            files = [os.path.join(self.WEB, p) for p in re.findall(r'<script src="/([^"]+)"', f.read())]
+        self.assertGreater(len(files), 20)
+        out = subprocess.run(["node", "-e", """
+const vm=require("vm"), fs=require("fs");
+// Stands in for any DOM object: every property, call and index gives another one.
+const any=new Proxy(function(){}, {apply:()=>any, construct:()=>any, set:()=>true, has:()=>true,
+  get:(t,k)=>k===Symbol.toPrimitive?()=>"":k===Symbol.iterator?function*(){}:k==="then"?undefined:
+    k==="prototype"?t.prototype:k==="length"?0:any});
+const quiet=()=>0, box={console, document:any, navigator:any, location:any, matchMedia:()=>any, addEventListener:quiet,
+  removeEventListener:quiet, setTimeout:quiet, setInterval:quiet, clearTimeout:quiet, clearInterval:quiet,
+  requestAnimationFrame:quiet, cancelAnimationFrame:quiet, getComputedStyle:()=>any, performance, URL, URLSearchParams,
+  AbortController, innerWidth:1300, innerHeight:800, CSS:any, customElements:{define(){}, get(){}},
+  HTMLElement:class{}, MutationObserver:class{observe(){}}, ResizeObserver:class{observe(){}},
+  localStorage:{getItem:()=>null,setItem(){},removeItem(){}}, sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+  fetch:()=>new Promise(()=>{})};
+box.window=box.self=box; vm.createContext(box); const bad=[];
+for(const f of process.argv.slice(1)) try{ vm.runInContext(fs.readFileSync(f,"utf8"), box, {filename:f}); }
+  catch(e){ bad.push(f.split("/").pop()+": "+e.message); }
+console.log(JSON.stringify(bad)); process.exit(0);""", *files], capture_output=True, text=True, timeout=30)
+        self.assertEqual(json.loads(out.stdout or "null"), [], out.stderr)
 
     def test_no_asset_exceeds_the_ceiling(self):
         for rel, path in self._assets().items():
