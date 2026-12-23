@@ -103,7 +103,6 @@ def scratch_dir(transcript=None, session=None):
     """The working folder for a run anchored to no repo: its own, shared by its retries, and the
     one `session` ran in for a follow-up. Never the worker's cwd, which is the live checkout. A
     call with no transcript (the cheap tiers) shares one, so its prompt cache keeps hitting."""
-    _check_scratch_root()
     _sweep_scratch()
     run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
     name = storage.read_json(_sessions_path(), {}).get(session) if session else None
@@ -204,6 +203,7 @@ def _expired(path):
 
 def _sweep_scratch():
     """Drop run folders idle past the transcript TTL, the window a run can be looked into."""
+    _check_scratch_root()        # here, so no caller can delete through a root that leads elsewhere
     try:
         with os.scandir(config.SCRATCH_DIR) as it:
             old = [e.path for e in it if e.is_dir(follow_symlinks=False) and _expired(e.path)]
@@ -223,14 +223,14 @@ def _sweep_scratch():
 
 def _remove_tree(top):
     """`rmtree` that also empties read-only folders, such as Go's module cache."""
-    try:
-        os.chmod(top, 0o700)
-        for d, subs, _ in os.walk(top):
-            for s in (os.path.join(d, s) for s in subs):
-                if not os.path.islink(s):
-                    os.chmod(s, 0o700)
-    except OSError:
-        pass
+    def open_up(d):
+        with contextlib.suppress(OSError):       # one we don't own must not stop the others
+            if not os.path.islink(d):
+                os.chmod(d, 0o700)
+    open_up(top)
+    for d, subs, _ in os.walk(top):
+        for s in subs:
+            open_up(os.path.join(d, s))
     shutil.rmtree(top, ignore_errors=True)
 
 

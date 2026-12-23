@@ -8167,7 +8167,19 @@ class RunFolderTests(unittest.TestCase):
             os.chmod(os.path.dirname(locked), 0o555)
             os.utime(os.path.join(root, "tmp-old"), (time.time() - day - 60,) * 2)
             os.makedirs(os.path.join(root, ".gone-x"))         # a sweep that died half way
-            mine = os.path.basename(file_safety.temp_dir("/some/repo"))   # what a repo run calls
+            chmod, refused = os.chmod, []
+
+            def not_ours(path, mode, **kw):          # like a folder a container left, owned by root
+                if os.path.basename(path) == "aaa-root":
+                    refused.append(path)
+                    raise PermissionError(path)
+                chmod(path, mode, **kw)
+            os.makedirs(os.path.join(root, ".gone-x", "aaa-root"))
+            os.makedirs(os.path.join(root, ".gone-x", "locked", "deep"))
+            chmod(os.path.join(root, ".gone-x", "locked"), 0o555)
+            with mock.patch.object(os, "chmod", not_ours):
+                mine = os.path.basename(file_safety.temp_dir("/some/repo"))   # what a repo run calls
+            self.assertTrue(refused)
             self.assertEqual(sorted(os.listdir(root)), sorted([mine, "tmp-new", "web-1"]))
 
     def test_the_sweep_spares_a_folder_a_run_picks_up_meanwhile(self):
@@ -8339,9 +8351,11 @@ class RunFolderTests(unittest.TestCase):
             os.symlink(os.path.join(victim, "scratch"), os.path.join(top, "p", "scratch"))
             for root in (os.path.join(top, ".otto", "scratch"), os.path.join(top, "p", "scratch"),
                          os.path.join(self.ROOT, "data", "x", "scratch")):
-                with self.subTest(root=root), mock.patch.object(config, "SCRATCH_DIR", root), \
-                        self.assertRaises(RuntimeError):
-                    file_safety.scratch_dir("web-6-a1.jsonl")
+                for start in (file_safety.scratch_dir, file_safety.temp_dir):
+                    with self.subTest(root=root, start=start.__name__), \
+                            mock.patch.object(config, "SCRATCH_DIR", root), \
+                            self.assertRaises(RuntimeError):
+                        start("web-6-a1.jsonl")
             self.assertEqual(os.listdir(os.path.join(victim, "scratch")), ["old"])
 
     def test_a_clone_in_the_run_folder_keeps_its_tracked_agent_files(self):
