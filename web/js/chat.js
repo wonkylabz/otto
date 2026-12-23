@@ -662,7 +662,7 @@ async function loadChatList(){
   const page=items.slice(0, histShown), rest=items.length-page.length;
   el.innerHTML = items.length ? page.map(c=>`
     <div class="histitem ${activeChat&&activeChat.id===c.id?'active':''}" data-chat="${esc(c.id)}" data-pinned="${c.pinned?1:0}"${c.floated?' data-float="1" title="On top while it runs, then back to where you put it"':(q?'':' draggable="true"')}>
-      <div class="htitle">${c.title?renderInlineMD(c.title):'Untitled'}</div>
+      <div class="htitle" role="button" tabindex="0"${activeChat&&activeChat.id===c.id?' aria-current="true"':''}>${c.title?renderInlineMD(c.title):'Untitled'}</div>
       <div class="hmeta">${(c.labels||[]).map(l=>`<span class="hlabel" title="${esc(l)}">${esc(HLABEL_SHORT[l]||l)}</span>`).join("")}${c.workstream?`<span class="hlabel hws" data-wstl="${esc(c.workstream.id)}" title="workstream: ${esc(c.workstream.title)} — open its timeline">&#9776; ${esc(c.workstream.title)}</span>`:wsSuggestChip(c.id, c.ws_suggest, false)}${c.cap?`<span class="hcap" title="${esc(c.cap)}">${esc(c.cap)}</span>·`:''}<span class="hcount">${c.messages} msg</span></div>
       ${c.run_id?`<span class="hspin spin" title="working…"></span>`:''}
       <button class="hpin ${c.pinned?'on':''}" data-pinchat="${esc(c.id)}" data-pinned="${c.pinned?1:0}" title="${c.pinned?'unpin':'pin'}"><svg viewBox="0 0 24 24" fill="${c.pinned?'currentColor':'none'}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg></button>

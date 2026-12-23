@@ -21,7 +21,6 @@ function showLoggedOut(){
   if(document.getElementById("loginOverlay")) return;
   const el=document.createElement("div");
   el.className="modalOverlay loginOverlay"; el.id="loginOverlay";
-  el.setAttribute("role","dialog"); el.setAttribute("aria-modal","true");
   el.innerHTML=`<div class="modalBox loginBox">
     <div class="modalHead"><div class="modalTitle"><b>Log in to Otto</b></div></div>
     <div class="modalBody">
@@ -128,6 +127,34 @@ function enhanceToggles(root, sel, box, openClass){
       if(e.key==="Enter"||e.key===" "){ e.preventDefault(); t.click(); }
     });
   });
+}
+
+/* The pill switch: a span, so it carries its own role, state and name. `attrs` is trusted markup;
+   `label` is escaped here. */
+function switchHTML(on, label, attrs, locked){
+  return `<span class="switch${on?" on":""}${locked?" locked":""}" role="switch" tabindex="0" aria-checked="${!!on}"${
+    locked?' aria-disabled="true"':""} aria-label="${esc(label)}" ${attrs||""}></span>`;
+}
+document.addEventListener("keydown",e=>{
+  if((e.key!=="Enter" && e.key!==" ") || !e.target.matches(".switch,.riskpill,.htitle")) return;
+  e.preventDefault(); if(e.repeat) return;
+  e.target.click(); focusAgain(e.target);
+});
+function setSwitch(s, on){ s.classList.toggle("on",on); s.setAttribute("aria-checked",!!on); }
+/* A repaint replaces the control that had focus, and focus falls to <body>. Follow it to its
+   replacement: same id, or same class and data-* value. Stops as soon as anything else takes focus. */
+let POINTED=0;   // a click anywhere, even on empty space, is the person choosing a new place
+document.addEventListener("pointerdown",()=>{ POINTED++; }, true);
+function focusAgain(el, tries=30, since=POINTED){
+  const at=document.activeElement;
+  if(since!==POINTED || (at && at!==document.body && at!==el)) return;
+  if(!el.isConnected){
+    const host=el.closest("[data-chat]")||el, id=[...host.attributes].find(x=>x.name.startsWith("data-"));
+    const twin=el.id ? document.getElementById(el.id)
+      : id && [...document.getElementsByClassName(host.classList[0])].find(x=>x.getAttribute(id.name)===id.value);
+    if(twin){ (host===el?twin:twin.querySelector("."+el.classList[0])||twin).focus(); return; }
+  }
+  if(tries) setTimeout(()=>focusAgain(el, tries-1, since), 100);
 }
 
 /* Card timestamps: "14:06" today, "29 Jul 14:06" otherwise — the full ISO stays in the title. */
