@@ -7927,7 +7927,24 @@ class CheapTierContextTests(unittest.TestCase):
         self.assertEqual(seen.get("setting_sources"), "",
                          "a cheap tier must load NO CLAUDE.md — 'user' pulls in the operator's")
 
+    def test_a_cheap_tier_call_sends_no_tools_and_no_coding_agent_prompt(self):
+        """Measured: 14,200 input tokens per call before, about 690 now."""
+        seen = []
+
+        def popen(cmd, **kw):
+            seen.append(cmd)
+            raise InterruptedError
+        with mock.patch.object(claude_cli.subprocess, "Popen", popen), \
+                self.assertRaises(InterruptedError):
+            gateway._claude_complete("judge this", "claude-sonnet-5")
+        cmd = seen[0]
+        self.assertEqual(cmd[cmd.index("--tools") + 1], "")
+        self.assertEqual(cmd[cmd.index("--system-prompt") + 1], gateway._TIER_SYSTEM)
+        self.assertNotIn("--append-system-prompt", cmd)
+
     def test_an_execution_run_is_unchanged(self):
+        for flag in ("--tools", "--system-prompt"):
+            self.assertNotIn(flag, self._cmd())
         # Only the cheap-tier call moves. An unanchored EXECUTION run still gets user scope: it
         # is doing the operator's work, so their own preferences legitimately apply.
         self.assertEqual(engine._setting_sources(None), "user")

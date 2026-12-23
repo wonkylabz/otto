@@ -1231,6 +1231,12 @@ def stats():
             "since": data.get("since")}
 
 
+# Claude Code's own system prompt teaches it to work in a repo with tools. A tier call has neither.
+_TIER_SYSTEM = ("You answer one self-contained request from the text in it. You have no tools and "
+                "cannot look anything up. Follow the request's instructions and reply in exactly "
+                "the format it asks for, with nothing before or after.")
+
+
 def _claude_complete(prompt, model):
     """One cheap-tier `claude -p` turn with a BOUNDED timeout, raising on error. The 900s
     default is an execution-attempt budget; a routing/clarify call that stalls (observed: a
@@ -1246,7 +1252,8 @@ def _claude_complete(prompt, model):
     # tool-free: nothing it could invoke has been taken away.
     out = claude_cli.run_json(prompt, model=model, timeout=config.CLAUDE_TIER_TIMEOUT_S,
                               disallowed_tools=config.ALL_BUILTIN_TOOLS,
-                              setting_sources="", strict_mcp=True)
+                              setting_sources="", strict_mcp=True,
+                              bare_system=_TIER_SYSTEM)
     if out.get("is_error"):
         raise RuntimeError(f"claude tier call failed: {str(out.get('result'))[:120]}")
     # (text, cost). Returning the cost is the whole point: every judge-side call — verify,
