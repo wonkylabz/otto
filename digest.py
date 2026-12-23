@@ -247,36 +247,10 @@ def reconcile_schedule():
 
 async def _reconcile_schedule():
     import temporal_client as tc
-    from temporalio.client import (
-        Schedule, ScheduleActionStartWorkflow, ScheduleIntervalSpec, ScheduleOverlapPolicy,
-        SchedulePolicy, ScheduleSpec, ScheduleUpdate,
-    )
     from workflows import DigestWorkflow
-    c = await tc.client()
-    h = c.get_schedule_handle(SCHED_ID)
     if not config.DIGEST_TICK_S:
-        try:
-            await h.delete()
-        except Exception:  # noqa: BLE001 - not there to begin with
-            pass
+        await tc.delete_schedule(SCHED_ID)
         return "disabled (OTTO_DIGEST_TICK_S=0)"
     every = timedelta(seconds=max(60, int(config.DIGEST_TICK_S)))
-    fresh = Schedule(
-        action=ScheduleActionStartWorkflow(
-            DigestWorkflow.run, id="digest-run", task_queue=tc.TASK_QUEUE,
-            execution_timeout=every * config.POLL_TIMEOUT_FACTOR),
-        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
-    )
-    try:
-        await h.describe()
-    except Exception:  # noqa: BLE001 - missing -> create
-        await c.create_schedule(SCHED_ID, fresh)
-        return f"created (every {int(every.total_seconds())}s)"
-
-    def _apply(inp, fresh=fresh):
-        s = inp.description.schedule
-        s.spec, s.action, s.policy = fresh.spec, fresh.action, fresh.policy
-        return ScheduleUpdate(schedule=s)
-    await h.update(_apply)
-    return f"updated (every {int(every.total_seconds())}s)"
+    verb = await tc.ensure_schedule(SCHED_ID, DigestWorkflow.run, "digest-run", every)
+    return f"{verb} (every {int(every.total_seconds())}s)"

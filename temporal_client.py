@@ -8,6 +8,8 @@ import asyncio
 import os
 import threading
 
+import config
+
 try:
     from temporalio.client import Client  # noqa: F401
     OK = True
@@ -39,6 +41,44 @@ async def client():
     if _client is None:
         _client = await Client.connect(ADDR)
     return _client
+
+
+async def ensure_schedule(sched_id, run, run_id, every, *, timeout=None):
+    """Create or update an interval Schedule that starts `run`; returns "created"/"updated". SKIP
+    never stacks a second run, so every run is bounded: one that never closes would otherwise
+    make the schedule skip forever."""
+    from temporalio.client import (
+        Schedule, ScheduleActionStartWorkflow, ScheduleIntervalSpec, ScheduleOverlapPolicy,
+        SchedulePolicy, ScheduleSpec, ScheduleUpdate,
+    )
+    c = await client()
+    h = c.get_schedule_handle(sched_id)
+    fresh = Schedule(
+        action=ScheduleActionStartWorkflow(
+            run, id=run_id, task_queue=TASK_QUEUE,
+            execution_timeout=timeout or every * config.POLL_TIMEOUT_FACTOR),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+    try:
+        await h.describe()
+    except Exception:  # noqa: BLE001 - missing -> create
+        await c.create_schedule(sched_id, fresh)
+        return "created"
+
+    def _apply(inp):
+        s = inp.description.schedule         # keeps the rest: a schedule a human paused stays paused
+        s.spec, s.action, s.policy = fresh.spec, fresh.action, fresh.policy
+        return ScheduleUpdate(schedule=s)
+    await h.update(_apply)
+    return "updated"
+
+
+async def delete_schedule(sched_id):
+    try:
+        await (await client()).get_schedule_handle(sched_id).delete()
+    except Exception:  # noqa: BLE001 - not there to begin with
+        pass
 
 
 async def _workflow_input(wid):

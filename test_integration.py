@@ -3696,20 +3696,75 @@ class PollScheduleExecutionTimeoutTests(unittest.TestCase):
     rewritten under a live worker takes the ingress off the air until someone terminates the run
     by hand. A finite execution_timeout is what bounds that to a single expiry."""
 
-    SOURCES = (("slack.py", "SlackPollWorkflow"), ("board.py", "ReaperWorkflow"),
-               ("pr_review.py", "PrReviewPollWorkflow"))
+    def _reconcile_all(self, exists):
+        """Every polling schedule, reconciled against a fake Temporal: {id: Schedule}."""
+        import asyncio
+        import board
+        import digest
+        import factory
+        import memory_gc
+        import pr_review
+        import slack
+        import sweep
+        import temporal_client as tc
+        got, was = {}, types.SimpleNamespace
+
+        class Handle:
+            def __init__(self, sid):
+                self.sid = sid
+
+            async def describe(self):
+                if not exists:
+                    raise RuntimeError("no such schedule")
+
+            async def update(self, fn):
+                old = was(spec=None, action=None, policy=None, state="paused by a human")
+                got[self.sid] = fn(was(description=was(schedule=old))).schedule
+
+        class Client:
+            def get_schedule_handle(self, sid):
+                return Handle(sid)
+
+            async def create_schedule(self, sid, sched):
+                got[sid] = sched
+
+        async def client():
+            return Client()
+
+        async def go():
+            return [await c for c in (
+                board._reconcile_schedule({}), board._reconcile_reaper_schedule(),
+                digest._reconcile_schedule(), memory_gc._reconcile_schedule(),
+                pr_review._reconcile_schedule({}), slack._reconcile_schedule({}),
+                sweep._reconcile_schedule(), factory._reconcile({}, False))]
+        with mock.patch.object(tc, "client", client), \
+                mock.patch.object(board, "enabled", return_value=True), \
+                mock.patch.object(pr_review, "enabled", return_value=True), \
+                mock.patch.object(slack, "any_enabled", return_value=True), \
+                mock.patch.object(factory, "enabled", return_value=True), \
+                mock.patch.object(sweep, "load", return_value={"enabled": True}):
+            return got, asyncio.run(go())
 
     def test_every_skip_schedule_bounds_its_execution(self):
-        for path, wf in self.SOURCES:
-            src = pathlib.Path(path).read_text()
-            i = src.index(wf + ".run")
-            action = src[i:i + 400]
-            self.assertIn("execution_timeout", action,
-                          f"{path}: {wf} is scheduled with OverlapPolicy.SKIP and no "
-                          "execution_timeout — one wedged run deafens this ingress forever")
-            self.assertIn("POLL_TIMEOUT_FACTOR", action,
-                          f"{path}: {wf}'s timeout must scale with its own interval via "
-                          "config.POLL_TIMEOUT_FACTOR, not a literal")
+        from temporalio.client import ScheduleOverlapPolicy
+        for exists, verb in ((False, "created"), (True, "updated")):
+            got, said = self._reconcile_all(exists)
+            self.assertEqual(len(got), 8)
+            self.assertTrue(all(s.startswith(verb) and "every " in s for s in said), said)
+            for sid, s in got.items():
+                with self.subTest(sid, exists=exists):
+                    every = s.spec.intervals[0].every
+                    self.assertEqual(s.policy.overlap, ScheduleOverlapPolicy.SKIP)
+                    self.assertGreaterEqual(s.action.execution_timeout,
+                                            every * config.POLL_TIMEOUT_FACTOR)
+                    if exists:
+                        self.assertEqual(s.state, "paused by a human")
+
+    def test_no_module_builds_its_own_polling_schedule(self):
+        own = [p.name for p in pathlib.Path(".").glob("*.py") if not p.name.startswith("test_")
+               and " SchedulePolicy(" in p.read_text()
+               and p.name not in ("temporal_client.py", "scheduler.py")]
+        self.assertEqual(own, [])
 
     def test_the_factor_leaves_headroom_over_a_healthy_poll(self):
         # A timeout at or near 1x the interval would kill merely-slow polls, which is a worse
