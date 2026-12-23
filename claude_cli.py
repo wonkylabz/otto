@@ -529,7 +529,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
              resume_session=None, system_context=None, cwd=None, transcript=None,
              on_event=None, abort=None, meta=None, permission_mode=None,
              disallowed_tools=None, setting_sources=None, strict_mcp=False, steer=None,
-             effort=None):
+             effort=None, bare_system=None):
     """One headless Claude Code turn. Returns the parsed final `result` event — the same
     dict shape `--output-format json` produced. With `transcript` set, every stream event
     (and stderr) is appended there as it arrives; without it, nothing is captured (the
@@ -632,6 +632,8 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
         cmd += ["--strict-mcp-config"]
     if resume_session:
         cmd += ["--resume", resume_session]
+    if bare_system:     # a call that uses no tools: no tool definitions, and this system prompt only
+        cmd += ["--tools", "", "--system-prompt", bare_system]
     if system_context:
         cmd += ["--append-system-prompt", system_context]
 

@@ -1231,6 +1231,11 @@ def stats():
             "since": data.get("since")}
 
 
+# Keep it this bare. A version that added "you have no tools" and "nothing before or after" made
+# the verify judge pass half-done work 12/12 (regress `verify-fails-a-missing-part`).
+_TIER_SYSTEM = "Answer the request."
+
+
 def _claude_complete(prompt, model):
     """One cheap-tier `claude -p` turn with a BOUNDED timeout, raising on error. The 900s
     default is an execution-attempt budget; a routing/clarify call that stalls (observed: a
@@ -1246,7 +1251,8 @@ def _claude_complete(prompt, model):
     # tool-free: nothing it could invoke has been taken away.
     out = claude_cli.run_json(prompt, model=model, timeout=config.CLAUDE_TIER_TIMEOUT_S,
                               disallowed_tools=config.ALL_BUILTIN_TOOLS,
-                              setting_sources="", strict_mcp=True)
+                              setting_sources="", strict_mcp=True,
+                              bare_system=_TIER_SYSTEM)
     if out.get("is_error"):
         raise RuntimeError(f"claude tier call failed: {str(out.get('result'))[:120]}")
     # (text, cost). Returning the cost is the whole point: every judge-side call — verify,
