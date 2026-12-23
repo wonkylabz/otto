@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -729,6 +730,16 @@ class MemoryGcTests(unittest.TestCase):
         _, seen = self._live({"text": "x is up"})
         self.assertEqual((seen["permission_mode"], seen["allowed_tools"]), ("plan", config.PLAN_TOOLS))
         self.assertIn("UNKNOWN", seen["prompt"])
+
+    def test_the_live_check_is_booked_even_when_it_fails(self):
+        booked = []
+        engine._claude = lambda prompt, **k: {"is_error": True, "total_cost_usd": 0.4,
+                                              "usage": {"input_tokens": 7, "output_tokens": 3}}
+        with mock.patch.object(gateway.ledger, "record", lambda **k: booked.append(k)), \
+                mock.patch.object(gateway, "_bump_cost"):
+            self.assertIsNone(memory._gc_verify_live({"text": "x is up"})[0])
+        self.assertEqual([(b["tier"], b["cost_usd"], b["tokens"]) for b in booked],
+                         [("memory_gc", 0.4, 10)])
 
     def test_a_claim_is_never_checked_against_ottos_own_repo(self):
         """Unregistered project or no project: the inherited cwd is Otto's checkout, and "this repo
@@ -2304,6 +2315,10 @@ class InsightsReportTests(unittest.TestCase):
         rep = insights.report([r("2026-10-22T12:00:00", "w6", attempt=1, outcome="supervisor_steer",
                                  reason="supervisor_steer")], days=7, now=self.NOW)
         self.assertEqual((rep["now"]["attention"], rep["now"]["steered"]), (0, 1))
+        stuck = insights.report([r("2026-10-22T12:00:00", "w6", outcome="supervisor_steer"),
+                                 r("2026-10-22T12:05:00", "w6", outcome="needs_human")],
+                                days=7, now=self.NOW)["now"]
+        self.assertEqual((stuck["attention"], stuck["steered"]), (1, 0))
         self.assertEqual(rep["attention"], [])
         self.assertIn("supervisor corrected 1", insights.render_text(rep))
 
@@ -2323,11 +2338,14 @@ class InsightsReportTests(unittest.TestCase):
                 mock.patch.object(server.engine, "iter_audit_entries", return_value=[
                     {"at": "2026-10-22T09:00:00", "cost_usd": 2.0}]):
             self.assertEqual(server._costs()["checks"]["total_usd"], 0)
-            for usd in (0.5, 0.25):
-                ledger.record(wid="w", tier="verify", model="m", duration_ms=1, cost_usd=usd)
+            for at, usd in (("2026-10-21T23:59:59", 0.5), ("2026-10-22T00:00:01", 0.2),
+                            ("2026-10-22T09:00:00", 0.05)):
+                row = ledger.record(wid="w", tier="verify", model="m", duration_ms=1, cost_usd=usd)
+                with contextlib.closing(sqlite3.connect(config.DB_PATH)) as conn, conn:
+                    conn.execute("UPDATE tier_calls SET at = ? WHERE id = ?", (at, row))
             got = server._costs()
         self.assertEqual((got["total_usd"], got["checks"]["total_usd"]), (2.0, 0.75))
-        self.assertEqual(list(got["checks"]["by_day"].values()), [0.75])
+        self.assertEqual(got["checks"]["by_day"], {"2026-10-21": 0.5, "2026-10-22": 0.25})
 
     def test_an_mcp_registry_change_is_not_a_run(self):
         import insights

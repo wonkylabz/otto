@@ -82,12 +82,14 @@ def _window_stats(rows):
     passed = sum(1 for v in runs.values() if any(v))
     durs = [r["duration_s"] for r in rows
             if r.get("attempt") is not None and isinstance(r.get("duration_s"), (int, float))]
+    attention = {_run_of(r) for r in rows if _needs_attention(r)}
     return {
         "runs": len(wids), "judged": judged,
         "pass_rate": round(passed / judged, 3) if judged else None,
         # RUNS, like the day chart's, so the two figures named attention reconcile on screen.
-        "attention": len({_run_of(r) for r in rows if _needs_attention(r)}),
-        "steered": len({_run_of(r) for r in rows if r.get("outcome") == "supervisor_steer"}),
+        "attention": len(attention),
+        # Only the ones the steer settled: a steered run that still needed someone is attention.
+        "steered": len({_run_of(r) for r in rows if r.get("outcome") == "supervisor_steer"} - attention),
         "cost_usd": round(sum((r.get("cost_usd") or 0) for r in rows), 4),
         "fallbacks": len({_run_of(r) for r in rows if r.get("fallback_from")}),
         "accepted": len({_run_of(r) for r in rows if r.get("outcome") == "human_accepted"}),

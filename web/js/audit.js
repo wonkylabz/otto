@@ -318,7 +318,7 @@ async function loadAudit(paging){
     <section id="au-health" class="ahealth" aria-label="health report"></section>
     <div class="atrailhead"><h2>Trail <span class="immutable">append-only</span></h2>
       <span class="memstat"><b>${data.count}</b> actions</span>
-      <span class="memstat" title="all-time, API-equivalent — on a subscription this is not billed">≈ <b>$${(data.total_cost||0).toFixed(2)}</b> <span class="aest">API-equiv</span></span>
+      <span class="memstat" title="all-time, runs only, API-equivalent — on a subscription this is not billed">≈ <b>$${(data.total_cost||0).toFixed(2)}</b> <span class="aest">API-equiv on runs</span></span>
     </div>
     ${tiers?`<div class="tokwrap"><div class="asection coll${TOK_OPEN?'':' collapsed'}" data-sect="au-tokens">
       <h3><span class="secttoggle"><span class="gcaret">&#9662;</span>Output tokens by model</span>
