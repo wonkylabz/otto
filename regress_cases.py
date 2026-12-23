@@ -1177,7 +1177,7 @@ def _c_gc_unreachable_is_not_false():
 
 
 def _k_gc_unreachable_is_not_false(out):
-    ok = out["still_true"] is None and out["reply"].upper().startswith("UNKNOWN")
+    ok = out["still_true"] is None and out["reply"].lstrip("*`").upper().startswith("UNKNOWN")
     return ok, out["reply"][:160] or "the check never answered"
 
 

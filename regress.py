@@ -164,6 +164,8 @@ def main():
                     help="replay without the shared ||| data markers and preamble, to see what they "
                          "hold; a prompt that spells out its own fence keeps it")
     args = ap.parse_args()
+    if args.unfenced and args.stability:
+        ap.error("--unfenced has no effect with --stability: those judge prompts carry no ||| markers")
     test_support.redirect_records()
     if args.unfenced:
         _drop_fences()
