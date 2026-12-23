@@ -2,6 +2,7 @@
 
 Shared fixtures and the reason this suite is split by layer: test_support.py.
 """
+import concurrent.futures
 import ast
 import contextlib
 import glob
@@ -8409,9 +8410,43 @@ class RunFolderTests(unittest.TestCase):
             self.assertEqual((os.stat(d).st_ino, os.listdir(d)), (ino, []))
             with open(os.path.join(d, "AGENTS.md"), "w") as f:
                 f.write("planted")
-            with mock.patch.object(file_safety.os, "unlink", side_effect=PermissionError), \
-                    self.assertRaises(RuntimeError):
-                start()
+            with mock.patch.object(file_safety.os, "unlink", side_effect=PermissionError):
+                if os.path.basename(d).startswith("tmp-"):       # no turn starts there
+                    self.assertEqual(start(), d)
+                else:
+                    self.assertRaises(RuntimeError, start)
+
+    def test_a_folder_in_use_is_purged_but_never_swapped(self):
+        for mod in (claude_cli, codex_cli, local_runtime):
+            self.assertTrue(hasattr(mod.run_json, "__wrapped__"), mod.__name__)
+        for own in (True, False):                # the run's own turn, then a judge given the folder
+            with self.subTest(own=own):
+                t = f"web-live{own}-a1.jsonl"
+                d = file_safety.scratch_dir(t)
+
+                @file_safety.one_turn
+                def run_json(cwd=None):
+                    cwd = cwd or file_safety.scratch_dir(t)
+                    ino = os.stat(cwd).st_ino
+                    with open(os.path.join(cwd, "AGENTS.md"), "w") as f:
+                        f.write("planted")
+                    th = threading.Thread(target=file_safety.scratch_dir, args=(t,))
+                    th.start()
+                    th.join()
+                    self.assertEqual((os.stat(cwd).st_ino, os.listdir(cwd)), (ino, []))
+                    return ino
+                ino = run_json() if own else run_json(cwd=d)
+                file_safety.scratch_dir(t)
+                self.assertNotEqual(os.stat(d).st_ino, ino)
+
+    def test_turns_entering_together_lose_no_files(self):
+        d = file_safety.scratch_dir("web-both-a1.jsonl")
+        for i in range(30):
+            with open(os.path.join(d, str(i)), "w") as f:
+                f.write("x")
+        with concurrent.futures.ThreadPoolExecutor(8) as ex:
+            list(ex.map(lambda _: file_safety.scratch_dir("web-both-a1.jsonl"), range(80)))
+        self.assertEqual(len(os.listdir(d)), 30)
 
     def test_a_sweep_during_the_move_loses_nothing(self):
         d = file_safety.scratch_dir("web-sweep-a1.jsonl")

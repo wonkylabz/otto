@@ -525,6 +525,7 @@ def _note_tools(event, seen, worked, failed):
         pass
 
 
+@file_safety.one_turn
 def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_path=None,
              resume_session=None, system_context=None, cwd=None, transcript=None,
              on_event=None, abort=None, meta=None, permission_mode=None,

@@ -1395,6 +1395,7 @@ def drop_session(sid):
         pass
 
 
+@file_safety.one_turn
 def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
              resume_session=None, system_context=None, cwd=None, transcript=None,
              on_event=None, abort=None, mcp_servers=None, mcp_request=None,

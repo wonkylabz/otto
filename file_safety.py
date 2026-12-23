@@ -49,14 +49,17 @@ Ported in spirit from hermes-agent's `agent/file_safety.py` (MIT), which enforce
 in-process because Hermes owns its own tool loop. Otto delegates execution to `claude -p`, so
 the list has to be handed to the executor instead.
 """
+import collections
 import contextlib
 import contextvars
+import functools
 import glob as globmod
 import hashlib
 import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import uuid
 
@@ -101,6 +104,36 @@ _PARENT_CONFIG = (*_AGENT_CONFIG, ".git")
 
 
 _SHARED = "_shared"
+_LOCK = threading.RLock()          # one worker process runs every turn
+_LIVE = collections.Counter()      # run folder -> turns running in it now
+_TURN = threading.local()
+
+
+def one_turn(run_json):
+    """Marks the scratch folder a backend's `run_json` works in as in use until it returns."""
+    @functools.wraps(run_json)
+    def turn(*args, **kwargs):
+        outer, _TURN.held = getattr(_TURN, "held", None), []
+        try:
+            cwd = kwargs.get("cwd")
+            if cwd and os.path.dirname(cwd) == config.SCRATCH_DIR:
+                _hold(cwd)
+            return run_json(*args, **kwargs)
+        finally:
+            with _LOCK:
+                for p in _TURN.held:
+                    _LIVE[p] -= 1
+                    if not _LIVE[p]:
+                        del _LIVE[p]
+            _TURN.held = outer
+    return turn
+
+
+def _hold(path):
+    if getattr(_TURN, "held", None) is not None:
+        with _LOCK:
+            _LIVE[path] += 1
+        _TURN.held.append(path)
 
 
 def scratch_dir(transcript=None, session=None):
@@ -112,7 +145,10 @@ def scratch_dir(transcript=None, session=None):
     name = storage.read_json(_sessions_path(), {}).get(session) if session else None
     if not (isinstance(name, str) and re.fullmatch(r"\w[^/\0]*", name)):
         name = None
-    return enter_scratch(os.path.join(config.SCRATCH_DIR, name or run))
+    with _LOCK:
+        path = enter_scratch(os.path.join(config.SCRATCH_DIR, name or run))
+        _hold(path)
+    return path
 
 
 _TEMP, _GONE = "tmp-", ".gone-"
@@ -153,6 +189,11 @@ def _check_scratch_root():
 def enter_scratch(path):
     """`path`, made safe to start a turn in. This runs in the worker, outside any sandbox, on a
     folder a run could write, so it never follows a link out of the scratch folder."""
+    with _LOCK:
+        return _enter_scratch(path)
+
+
+def _enter_scratch(path):
     _check_scratch_root()
     root = config.SCRATCH_DIR
     os.makedirs(root, mode=0o700, exist_ok=True)
@@ -167,9 +208,11 @@ def enter_scratch(path):
         raise RuntimeError(f"scratch folder {path} is not directly under {root}")
     os.utime(path)
     # What is left here must never instruct or configure the next turn, not even in a clone: a run
-    # can make a `.git` too. Turns share the temp and `_shared` folders, so those are only purged.
+    # can make a `.git` too. A folder another turn may be using is only purged: swapping it would
+    # lose that turn's files.
     name = os.path.basename(path)
-    alone = name != _SHARED and not name.startswith(_TEMP)
+    temp = name.startswith(_TEMP)
+    alone = name != _SHARED and not temp and not _LIVE[path]
     if not alone:
         os.chmod(path, 0o700)
     elif existed:            # even when empty: a process left there may write later
@@ -186,7 +229,7 @@ def enter_scratch(path):
                 _remove_tree(gone)
             else:
                 os.unlink(p)
-        if os.path.lexists(p):
+        if os.path.lexists(p) and not (temp and p.startswith(path + os.sep)):   # no turn starts there
             raise RuntimeError(f"could not remove {p}: refusing to start a turn beside it")
     return path
 
