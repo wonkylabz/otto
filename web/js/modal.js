@@ -56,7 +56,7 @@ function overlayOpened(m){
 function overlayClosed(m){
   if(!FOCUS_BACK.has(m)) return;
   const from=FOCUS_BACK.get(m), at=document.activeElement; FOCUS_BACK.delete(m);
-  if(from && from.isConnected && (!at || at===document.body || m.contains(at))) from.focus();
+  if(from && from.isConnected && (!at || at===document.body || m.contains(at))){ from.focus(); focusAgain(from); }
 }
 function topOverlay(){
   return [...document.querySelectorAll(".modalOverlay:not([hidden]):not(.askOverlay)")].pop();
@@ -77,6 +77,11 @@ document.querySelectorAll(".modalOverlay:not(.askOverlay)").forEach(watchOverlay
 document.addEventListener("keydown",e=>{
   if(e.key!=="Tab" || ASK_DONE) return;
   const m=topOverlay(); if(!m) return;
+  // Chrome tabs to a scroll area with no controls in it; say so, or the list below misses it.
+  for(const x of m.querySelectorAll("[data-scrollstop]")){ x.removeAttribute("tabindex"); delete x.dataset.scrollstop; }
+  for(const x of m.querySelectorAll(".modalBody, .modalBody *"))
+    if(x.scrollHeight>x.clientHeight+1 && /auto|scroll/.test(getComputedStyle(x).overflowY)
+       && !x.querySelector("a[href],button,input,select,textarea,summary,[tabindex]")){ x.tabIndex=0; x.dataset.scrollstop="1"; }
   const picked=new Set([...m.querySelectorAll("input[type=radio]:checked")].map(r=>r.name));
   const f=[...m.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]")].filter(x=>
     !x.disabled && x.tabIndex>=0 && x.getClientRects().length &&
@@ -85,7 +90,10 @@ document.addEventListener("keydown",e=>{
   const at=document.activeElement, first=f[0], last=f[f.length-1];
   const outside=!m.contains(at), box=at===m.querySelector(".modalBox");
   if(e.shiftKey ? (outside||box||at===first) : (outside||at===last)){
-    e.preventDefault(); (e.shiftKey?last:first).focus(); }
+    e.preventDefault();
+    // Focus lost to <body> means the body was repainted (a wizard step): carry on from there.
+    const next=at===document.body && f.find(x=>x.closest(".modalBody"));
+    (e.shiftKey?last:next||first).focus(); }
 }, true);
 
 /* ---- in-app confirm / prompt ----

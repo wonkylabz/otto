@@ -1121,7 +1121,7 @@ function renderAdmin(data, models, el, settings){
       <td class="c-used r"><span class="cused">${usedCell(c)}</span></td>
       <td class="c-score"><span class="cscore">${scoreChip(c)}</span></td>
       <td class="c-exec"><span class="cmodel">${execSelect(c)}</span></td>
-      <td class="c-risk"><span class="riskpill ${c.risk}" role="button" tabindex="0" data-cap="${esc(c.name)}" title="click to flip read/write">${c.risk}</span></td>
+      <td class="c-risk"><span class="riskpill ${c.risk}" role="button" tabindex="0" aria-label="${esc(c.name)}: ${c.risk}" data-cap="${esc(c.name)}" title="click to flip read/write">${c.risk}</span></td>
       <td class="c-on">${switchHTML(c.enabled, "Enable "+c.name, `data-cap="${esc(c.name)}" title="enable / disable"`)}</td>
       <td class="c-act r"><span class="ctl r cact">
         ${c.source==='otto'?`<button class="remove edit" data-editcap="${esc(c.name)}" title="edit">&#9998;</button><button class="remove" data-delcap="${esc(c.name)}" title="remove">&times;</button>`:''}
@@ -1302,7 +1302,7 @@ ${sessionsSection()}`;
   el.querySelectorAll(".fsopt").forEach(b=>b.addEventListener("click",()=>pickFontSize(b.dataset.fontsize)));
   el.querySelectorAll(".riskpill").forEach(p=>p.addEventListener("click",()=>{
     const n=p.dataset.cap, nx=POLICY_STATE.capabilities[n].risk==="read"?"write":"read";
-    POLICY_STATE.capabilities[n].risk=nx; p.className="riskpill "+nx; p.textContent=nx;
+    POLICY_STATE.capabilities[n].risk=nx; p.className="riskpill "+nx; p.textContent=nx; p.setAttribute("aria-label",n+": "+nx);
     // A write is never tool-free (apply_policy enforces this too), so the Execution control's
     // text-only rows go dead with the flip — and if one was the live choice it has to be
     // unpicked in the STORE, not just in the DOM, or cap_local_exec keeps a dangling entry.
@@ -1328,11 +1328,11 @@ ${sessionsSection()}`;
     if(s.dataset.setting) return;          // runtime settings save through saveSetting(), not queueSave
     if(s.dataset.mascot){                  // browser-local like the theme - never a server setting
       const on=!s.classList.contains("on");
-      s.classList.toggle("on",on); s.closest(".mtoggle").classList.toggle("off",!on);
+      setSwitch(s,on); s.closest(".mtoggle").classList.toggle("off",!on);
       showMascot(on);
       return;
     }
-    const on=!s.classList.contains("on"); s.classList.toggle("on",on);
+    const on=!s.classList.contains("on"); setSwitch(s,on);
     const row=s.closest(".arow"); row.classList.toggle("off",!on);
     if(s.dataset.cap){ POLICY_STATE.capabilities[s.dataset.cap].enabled=on; syncAncestors(row); }
     if(s.dataset.mcp) POLICY_STATE.mcps[s.dataset.mcp].enabled=on;
@@ -1353,7 +1353,7 @@ ${sessionsSection()}`;
   el.querySelectorAll('.switch[data-setting]').forEach(s=>s.addEventListener("click",()=>{
     if(s.classList.contains("locked")) return;     // env-pinned: the click would be discarded
     const on=!s.classList.contains("on");
-    s.classList.toggle("on",on);
+    setSwitch(s,on);
     s.closest(".setrow").classList.toggle("off",!on);
     saveSetting(s.dataset.setting,on,s);
   }));
@@ -1395,7 +1395,7 @@ ${sessionsSection()}`;
     rows.forEach(r=>{
       const sw=r.querySelector(".switch"), name=sw&&sw.dataset.cap;
       if(!name) return;
-      sw.classList.toggle("on",turnOn); r.classList.toggle("off",!turnOn);
+      setSwitch(sw,turnOn); r.classList.toggle("off",!turnOn);
       POLICY_STATE.capabilities[name].enabled=turnOn;
     });
     syncContainer(b.closest(".asub")); syncContainer(b.closest(".agroup"));
