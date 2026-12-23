@@ -15,6 +15,7 @@ from a single-use code (`./run.sh login` -> `GET /login?code=`) or by pasting th
 
 Run as a script, this module prints that login link (`port`: the port Otto is serving on).
 """
+import contextlib
 import fcntl
 import hashlib
 import hmac
@@ -242,6 +243,8 @@ def record_server(port):
         os.close(fd)
         return False
     _SERVING = fd
+    with contextlib.suppress(FileNotFoundError):        # the last server's port, never trusted
+        os.unlink(os.path.join(directory(), _SERVER))
     storage.mutate_json(os.path.join(directory(), _SERVER), lambda _: {"port": port}, {})
     return True
 
