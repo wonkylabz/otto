@@ -163,11 +163,15 @@ def load_rules():
     return []
 
 
+def clean_rules(rules):
+    """The well-formed ones — each needs a `source` and a `template`."""
+    return [r for r in (rules or []) if isinstance(r, dict)
+            and str(r.get("source") or "").strip() and str(r.get("template") or "").strip()]
+
+
 def save_rules(rules):
-    """Replace the whole rule set (the Admin tab edits the list client-side). Keeps only
-    well-formed rules — each needs a `source` and a `template`."""
-    clean = [r for r in (rules or [])
-             if isinstance(r, dict) and (r.get("source") or "").strip() and (r.get("template") or "").strip()]
+    """Replace the whole rule set (the Admin tab edits the list client-side)."""
+    clean = clean_rules(rules)
     storage.write_json(_RULES, clean)
     return clean
 

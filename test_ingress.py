@@ -29,6 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import api_auth
+import board
 import config
 import contracts
 import delivery
@@ -48,6 +49,7 @@ import scheduler
 import slack
 import slack_state
 import storage
+import sweep
 
 try:                                       # the Temporal layer — absent under a bare python3
     import activities   # noqa: F401 - the import IS the probe; deleting it strands _HAS_TEMPORAL True
@@ -5353,32 +5355,79 @@ class WriteRouteTests(unittest.TestCase):
                 code, out = self.post(route, {})
                 self.assertIn(code, (200, 400, 401, 404, 409, 503), out)
 
-    def test_an_incomplete_request_never_erases_saved_config(self):
-        good = {"/api/event-rules": {"rules": [self.RULE]},
+    CLEARS = {"/api/chats/clear", "/api/memory/clear", "/api/solutions/clear", "/api/knowledge/clear"}
+
+    def seed(self):
+        sent = {"/api/event-rules": {"rules": [self.RULE]},
                 "/api/slack-triggers": {"rules": [self.TRIGGER]},
                 "/api/policy": {"capabilities": {"a": {"enabled": False}}, "mcps": {"m": {"enabled": False}}},
-                "/api/board-config": {"config": {"enabled": True}},
-                "/api/slack-config": {"config": {"enabled": True}},
-                "/api/pr-review-config": {"config": {"enabled": True, "repos": ["a/b"]}},
-                "/api/sweep": {"config": {"enabled": True}}}
-        self.assertEqual(set(good), set(self.server._REPLACES))
-        for route, body in good.items():
+                "/api/board-config": {"config": {"enabled": True, "project": "o/3", "poll_seconds": 77,
+                                                 "columns": {"ready": "Go"}, "label_cap": {"x": "y"}}},
+                "/api/slack-config": {"config": {"enabled": True, "bot_enabled": True, "allow_users": ["U1"]}},
+                "/api/pr-review-config": {"config": {"enabled": True, "repos": ["a/b"], "poll_seconds": 77}},
+                "/api/sweep": {"config": {"enabled": True, "preferences": "keep me"}},
+                "/api/models": {"pool": [{"name": "L", "provider": "local", "model": "m",
+                                          "base_url": "http://127.0.0.1:1/v1"}]},
+                "/api/settings": {"settings": {"max_attempts": 2}},
+                "/api/capability/add": {"name": "helper", "description": "d", "risk": "read"},
+                "/api/mcp/add": {"name": "s1", "command": "npx"},
+                "/api/runbooks/add": {"name": "Daily", "requests": ["check disks"], "request": "check disks"}}
+        for route, body in sent.items():
             before = self.config()
             self.assertEqual(self.post(route, body)[0], 200, route)
             self.assertNotEqual(self.config(), before, f"{route} saved nothing: the check is empty")
-        saved = self.config()
-        for route, body in good.items():
-            bad = [{}, {k: None for k in body}, {k: 5 for k in body}, next(iter(body.values()))]
-            bad += [{k: v for k, v in body.items() if k != gone} for gone in body]
-            bad += [{"config": {}}] if "config" in body else []
+        gateway.save(gateway.load())            # settle the store's own normalizing
+        return sent, self.config()
+
+    def test_an_empty_request_to_any_route_erases_nothing(self):
+        """EVERY route, so one added tomorrow is covered: a clear has to be listed on purpose."""
+        _, saved = self.seed()
+        for route in (*self.server._POST_ROUTES, *self.RUNBOOKS):
+            if route in self.REACHES_OUT | self.CLEARS:
+                continue
+            with self.subTest(route=route):
+                self.post(route, {})
+                now = self.config()
+                self.assertEqual({k: now.get(k) for k in saved}, saved)
+
+    def test_a_malformed_save_is_refused_and_keeps_what_was_there(self):
+        sent, saved = self.seed()
+        for route, fields in self.server._BODY_FIELDS.items():
+            bad = [{**sent[route], k: v} for k in fields for v in (None, 5, "x")]
+            bad += [{k: v for k, v in sent[route].items() if k != gone}
+                    for gone, (_, required) in fields.items() if required]
+            bad += {"/api/policy": [{"capabilities": {"a": 5}, "mcps": {}}],
+                    "/api/models": [{"pool": [5]}, {"endpoints": ["x"]}],
+                    "/api/event-rules": [{"rules": [{"source": "nr"}]}, {"rules": ["x"]}],
+                    "/api/slack-triggers": [{"rules": ["x"]}]}.get(route, [])
             for b in bad:
                 with self.subTest(route=route, body=b):
                     code, out = self.post(route, b)
-                    self.assertEqual(code, 400)
-                    self.assertTrue(out["error"])
-                    self.assertEqual(self.config(), saved)
-        self.assertEqual(self.post("/api/event-rules", {"rules": []})[0], 200)   # on purpose: allowed
+                    self.assertEqual((code, self.config()), (400, saved))
+                    self.assertIn("nothing was saved", out["error"])
+        self.assertEqual(self.post("/api/event-rules", {"rules": []})[0], 200)   # deleting the last one
         self.assertEqual(events.load_rules(), [])
+
+    def test_a_partial_config_changes_only_what_it_names(self):
+        self.seed()
+        for route, mod in (("/api/board-config", board), ("/api/slack-config", slack),
+                           ("/api/pr-review-config", pr_review), ("/api/sweep", sweep)):
+            for body in ({"config": {"enabled": False}}, {"config": {"enabled": False, "bogus": 1}},
+                         {"enabled": False}, {"config": {k: None for k in mod.load()}}):
+                with self.subTest(route=route, body=body):
+                    mod.save({**mod.load(), "enabled": True})
+                    want = {**mod.load(), "enabled": "enabled" not in (body.get("config") or body)
+                            or (body.get("config") or body)["enabled"] is None}
+                    self.assertEqual(self.post(route, body)[0], 200)
+                    self.assertEqual(mod.load(), want)
+        self.post("/api/board-config", {"config": {"columns": {"done": "Shipped"}, "label_cap": {}}})
+        cols = board.load()["columns"]
+        self.assertEqual((cols["ready"], cols["done"], board.load()["label_cap"]), ("Go", "Shipped", {}))
+
+    def test_the_page_never_takes_a_failed_load_for_empty_settings(self):
+        for path in ("event-rules", "slack-triggers", "board-config", "slack-config", "pr-review-config", "sweep"):
+            self.assertIn(f'getJSON("/api/{path}")', ui_src())
+            self.assertNotIn(f'fetch("/api/{path}")', ui_src())
 
     def test_a_custom_capability_is_added_edited_and_removed(self):
         body = {"name": "helper", "description": "d", "risk": "read", "prompt": "p"}

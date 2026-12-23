@@ -21,20 +21,41 @@ import sweep
 from facade import srv as _srv
 
 
+def _merged(body, module):
+    """The config a POST asks for: what it names, over what is stored. `save` starts from the
+    defaults, so saving a partial config alone would reset every setting it left out."""
+    stored = module.load()
+    new = {k: v for k, v in body.get("config", body).items() if v is not None}
+    if isinstance(new.get("columns"), dict):                      # the board's one nested map
+        new["columns"] = {**(stored.get("columns") or {}), **new["columns"]}
+    return {**stored, **new}
+
+
 class IngressRoutes:
+    def _refuse_all_dropped(self, rules, kept):
+        """400 when a save would drop every rule sent: that is a mistake, not a clear."""
+        if rules and not kept:
+            self._send(400, json.dumps({"error": "nothing was saved: no rule sent is valid"}))
+            return True
+        return False
+
     def _post_event_rules(self, body):
         """POST /api/event-rules"""
-        self._send(200, json.dumps({"ok": True, "rules": events.save_rules(body.get("rules", []))}))
+        if self._refuse_all_dropped(body["rules"], events.clean_rules(body["rules"])):
+            return
+        self._send(200, json.dumps({"ok": True, "rules": events.save_rules(body["rules"])}))
 
     def _post_slack_triggers(self, body):
         """POST /api/slack-triggers — the first active trigger has to create the poll schedule."""
-        saved = slack_triggers.save_rules(body.get("rules", []))
+        if self._refuse_all_dropped(body["rules"], slack_triggers.clean_rules(body["rules"])):
+            return
+        saved = slack_triggers.save_rules(body["rules"])
         status = slack.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         self._send(200, json.dumps({"ok": True, "rules": saved, "schedule": status}))
 
     def _post_board_config(self, body):
         """POST /api/board-config"""
-        saved = board.save(body["config"])
+        saved = board.save(_merged(body, board))
         # Reconcile the poll schedule so enable/disable + interval changes take effect now.
         status = board.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         self._send(200, json.dumps({"ok": True, "config": saved, "schedule": status}))
@@ -82,14 +103,14 @@ class IngressRoutes:
 
     def _post_pr_review_config(self, body):
         """POST /api/pr-review-config"""
-        saved = pr_review.save(body["config"])
+        saved = pr_review.save(_merged(body, pr_review))
         status = pr_review.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         self._send(200, json.dumps({"ok": True, "config": saved, "schedule": status}))
 
     def _post_sweep_config(self, body):
         """POST /api/sweep — the attention sweep's config; enabling creates its schedule."""
         try:
-            saved = sweep.save(body["config"])
+            saved = sweep.save(_merged(body, sweep))
         except (TypeError, ValueError) as e:
             self._send(400, json.dumps({"error": f"invalid sweep config: {e}"}))
             return
@@ -125,7 +146,7 @@ class IngressRoutes:
 
     def _post_slack_config(self, body):
         """POST /api/slack-config"""
-        saved = slack.save(body["config"])
+        saved = slack.save(_merged(body, slack))
         # Reconcile the Slack poll schedule so the toggle takes effect immediately.
         status = slack.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         # The socket thread follows the same config, so it reconciles at the same moment the

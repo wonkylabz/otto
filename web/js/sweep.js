@@ -9,7 +9,7 @@ async function loadSweep(){
   const host=document.getElementById("sweep-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/sweep")).json(); }
+  try { d=await getJSON("/api/sweep"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load the sweep (${esc(e.message)}).</p>`; return; }
   SWEEP_CFG=d.config||{}; SWEEP_SOURCES=d.sources||[];
   const c=SWEEP_CFG, sch=d.schedule||{}, last=d.last||null;

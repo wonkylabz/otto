@@ -128,8 +128,12 @@ def normalize(rule):
     return out
 
 
+def clean_rules(rules):
+    return [r for r in (normalize(x) for x in (rules or [])) if r]
+
+
 def save_rules(rules):
-    clean = [r for r in (normalize(x) for x in (rules or [])) if r]
+    clean = clean_rules(rules)
     storage.write_json(_RULES, clean)
     return clean
 
