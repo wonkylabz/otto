@@ -158,7 +158,11 @@ def enter_scratch(path):
     os.makedirs(root, mode=0o700, exist_ok=True)
     if os.path.islink(path):
         os.unlink(path)
-    os.makedirs(path, mode=0o700, exist_ok=True)
+    try:
+        os.mkdir(path, 0o700)
+        existed = False
+    except FileExistsError:
+        existed = True
     if os.path.dirname(os.path.realpath(path)) != os.path.realpath(root):
         raise RuntimeError(f"scratch folder {path} is not directly under {root}")
     os.utime(path)
@@ -166,22 +170,32 @@ def enter_scratch(path):
     # can make a `.git` too. Turns share the temp and `_shared` folders, so those are only purged.
     name = os.path.basename(path)
     alone = name != _SHARED and not name.startswith(_TEMP)
-    if alone and os.listdir(path):
+    if not alone:
+        os.chmod(path, 0o700)
+    elif existed:            # even when empty: a process left there may write later
         _renew(path)
     for p in (*(os.path.join(path, n) for n in (() if alone else _AGENT_CONFIG)),
               *(os.path.join(root, n) for n in _PARENT_CONFIG)):
-        if os.path.isdir(p) and not os.path.islink(p):
-            _remove_tree(p)
-        else:
-            with contextlib.suppress(OSError):
+        if not os.path.lexists(p):
+            continue
+        gone = os.path.join(root, _GONE + uuid.uuid4().hex)
+        with contextlib.suppress(OSError):       # aside first: some trees can't be deleted
+            if os.path.isdir(p) and not os.path.islink(p):
+                os.chmod(p, 0o700)
+                os.rename(p, gone)
+                _remove_tree(gone)
+            else:
                 os.unlink(p)
+        if os.path.lexists(p):
+            raise RuntimeError(f"could not remove {p}: refusing to start a turn beside it")
     return path
 
 
 def _renew(path):
     """A new folder at `path` with the old one's files, minus agent config. Deleting in place is not
     enough: a process the last turn left running puts it back, but its mount is the old folder."""
-    old = os.path.join(config.SCRATCH_DIR, _GONE + uuid.uuid4().hex)
+    # Not `.gone-` until it is emptied: a sweep in another process deletes those at once.
+    old = os.path.join(config.SCRATCH_DIR, ".renew-" + uuid.uuid4().hex)
     os.rename(path, old)
     os.mkdir(path, 0o700)
     os.chmod(old, 0o700)
@@ -200,7 +214,9 @@ def _renew(path):
                 os.rename(src, dst)
         except OSError as e:
             trace("SCRATCH", f"{n} could not be kept for the next turn: {e}")
-    _remove_tree(old)
+    gone = os.path.join(config.SCRATCH_DIR, _GONE + uuid.uuid4().hex)
+    os.rename(old, gone)
+    _remove_tree(gone)
 
 
 def foreign_scratch(path, cwd):

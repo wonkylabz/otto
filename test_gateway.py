@@ -8,6 +8,7 @@ import glob
 import importlib
 import inspect
 import io
+import itertools
 import json
 import os
 import math
@@ -8406,22 +8407,42 @@ class RunFolderTests(unittest.TestCase):
             ino = os.stat(d).st_ino
             self.assertEqual(start(), d)
             self.assertEqual((os.stat(d).st_ino, os.listdir(d)), (ino, []))
+            with open(os.path.join(d, "AGENTS.md"), "w") as f:
+                f.write("planted")
+            with mock.patch.object(file_safety.os, "unlink", side_effect=PermissionError), \
+                    self.assertRaises(RuntimeError):
+                start()
+
+    def test_a_sweep_during_the_move_loses_nothing(self):
+        d = file_safety.scratch_dir("web-sweep-a1.jsonl")
+        for n in "abc":
+            with open(os.path.join(d, n), "w") as f:
+                f.write(n)
+        real = os.rename
+
+        def rename(src, dst):
+            if os.path.dirname(dst) == d:
+                file_safety._sweep_scratch()
+            real(src, dst)
+        with mock.patch.object(file_safety.os, "rename", rename):
+            file_safety.scratch_dir("web-sweep-a2.jsonl")
+        self.assertEqual(sorted(os.listdir(d)), ["a", "b", "c"])
 
     @unittest.skipUnless(file_safety.sandbox_available(), "needs a working sandbox")
     def test_a_process_left_running_cannot_replant_config(self):
         os.makedirs(codex_cli.CODEX_HOME, exist_ok=True)
-        for name in ("claude", "local", "codex"):
-            with self.subTest(backend=name):
-                d = file_safety.scratch_dir(f"left{name}-a1.jsonl")
-                cmd = (f"setsid sh -c 'for i in $(seq 40); do echo x > {d}/AGENTS.md; echo x > AGENTS.md; "
-                       f"sleep 0.05; done' >/dev/null 2>&1 & sleep 0.2")
+        for name, wait in itertools.product(("claude", "local", "codex"), (0, 0.5)):
+            with self.subTest(backend=name, waits=wait):
+                d = file_safety.scratch_dir(f"left{name}{wait}-a1.jsonl")
+                cmd = (f"setsid sh -c 'sleep {wait}; for i in $(seq 20); do echo x > {d}/AGENTS.md; "
+                       f"echo x > AGENTS.md; sleep 0.05; done' >/dev/null 2>&1 & sleep 0.2")
                 argv = {"claude": lambda: file_safety.claude_argv(["bash", "-c", cmd], cwd=d),
                         "local": lambda: local_runtime._confined_argv(cmd, d),
                         "codex": lambda: [*codex_cli.confinement(None, d)[1], "bash", "-c", cmd]}[name]()
                 subprocess.run(argv, capture_output=True, timeout=30, cwd=d)
-                self.assertIn("AGENTS.md", os.listdir(d))
-                file_safety.scratch_dir(f"left{name}-a2.jsonl")
-                time.sleep(0.4)
+                self.assertEqual(os.listdir(d), [] if wait else ["AGENTS.md"])
+                file_safety.scratch_dir(f"left{name}{wait}-a2.jsonl")
+                time.sleep(wait + 0.3)
                 self.assertEqual(os.listdir(d), [])
 
     def test_the_local_file_tools_cannot_reach_another_runs_folder(self):
