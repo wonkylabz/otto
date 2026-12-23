@@ -61,13 +61,21 @@
   .gate .actions, .aform .factions { flex-wrap: wrap; }
   .btn, .btn.sm, .bfoot .btn { min-height: 44px; min-width: 64px; }
   .modalClose, .toast .tclose { min-width: 44px; min-height: 44px; }
+  /* A 44px close button is taller than the text beside it, so centre the two */
+  .modalHead, .toast { align-items: center; }
+  .modalHead { padding: 8px 8px 8px 16px; min-height: 60px; }
+  .toast { padding: 2px 2px 2px 12px; }
+  /* Under a title everything starts at the left edge: pushed right, a wrapped line lined up with nothing */
+  .phead .gcctl { margin-left: 0; min-height: 0; }
+  .phead .gcctl:empty { display: none; }
+  .asection h3 .badge { top: 0; }
 
   /* Chat list: a collapsible strip above the conversation instead of a hidden sidebar */
   .chatview, .chatview.histcollapsed { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
   .history { display: flex; max-height: 45dvh; border-right: none; border-bottom: 1px solid var(--line); }
   .histhead, .histcollapsed .histhead { padding: 6px 14px; justify-content: space-between; }
   .histcollapsed .histhead > span:not(.hacts), .histcollapsed .histhead #new-chat { display: inline-flex; }
-  .histhead button { min-height: 36px; padding: 6px 12px; }
+  .histhead button { min-height: 36px; padding: 6px 12px; align-items: center; }
   .histtoggle svg { transform: rotate(90deg); }
   .histcollapsed .histtoggle svg { transform: rotate(-90deg); }
 
@@ -198,7 +206,7 @@
 
   /* Board: empty columns shrink to a row of count tiles above the ones with cards */
   #boardview .phead .sub { display: none; }
-  #boardview .phead .pside { margin-left: 0; flex: 1 1 100%; }
+  #boardview .phead .pside { margin: 6px 0 0; flex: 1 1 100%; }
   .board { gap: 8px; }
   .bcol.empty { order: -1; flex: 1 1 0; min-width: 0; padding: 8px 10px 10px; }
   .bcol.empty .bcolhead { flex-direction: column; align-items: flex-start; gap: 4px; padding: 0;
@@ -208,6 +216,16 @@
   .bcol:not(.empty) { padding: 8px 6px; }
   .bfoot { gap: 0 2px; font-size: calc(12px*var(--fs)); }
   .bfoot a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
+  /* A card's actions share ONE row: the time gets its own line and the buttons split the width, so
+     five fit a 360px phone. `.bcard` out-ranks board.css. Wrapping stays on for a larger text size. */
+  .bcard .bfoot { gap: 6px 4px; }
+  .bcard .bfoot .bwhen { flex: 1 1 100%; }
+  .bcard .bfoot :is(a, .btn) { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 1px;
+    font-size: calc(11px*var(--fs)); white-space: nowrap; }
+  .bcard .bdeco { display: none; }
+  .bclarify input { min-width: 0; }
+  .bcard .bapprove { flex-wrap: wrap; gap: 6px; }
+  .bcard .bapprove .btn { flex: 1 1 auto; padding: 0 4px; white-space: nowrap; }
 
   /* Modals become bottom sheets */
   .modalOverlay { padding: 0; align-items: flex-end; z-index: 300; }

@@ -11,7 +11,8 @@
 .bfield > span { font-size: calc(11px*var(--fs)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
 .bfield select { width: 100%; padding: 9px 11px; }
 .brungo { flex: none; min-width: 180px; padding: 10px 22px; }
-.bhint { margin: 16px 0 0; }
+/* .bnote too: the board's cards own a bare .bhint, and this file loads after theirs */
+.bnote.bhint { margin: 16px 0 0; }
 .bprog { display: flex; align-items: center; gap: 14px; margin-top: 16px; flex-wrap: wrap; font-size: calc(13px*var(--fs)); }
 .bmeter { display: inline-block; vertical-align: middle; width: 70px; height: 8px; margin-right: 6px;
   background: var(--surface-2); border-radius: 4px; overflow: hidden; }
