@@ -8175,8 +8175,8 @@ class RunFolderTests(unittest.TestCase):
                     raise PermissionError(path)
                 chmod(path, mode, **kw)
             os.makedirs(os.path.join(root, ".gone-x", "aaa-root"))
-            os.makedirs(os.path.join(root, ".gone-x", "locked", "deep"))
-            chmod(os.path.join(root, ".gone-x", "locked"), 0o555)
+            os.makedirs(os.path.join(root, ".gone-x", "sub", "locked", "deep"))
+            chmod(os.path.join(root, ".gone-x", "sub", "locked"), 0o555)
             with mock.patch.object(os, "chmod", not_ours):
                 mine = os.path.basename(file_safety.temp_dir("/some/repo"))   # what a repo run calls
             self.assertTrue(refused)
