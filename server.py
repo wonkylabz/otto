@@ -1003,7 +1003,7 @@ _GENERATION_RE = re.compile(r"^(gh-issue-\d+(?:-.+?)?)(?:-r(\d+))?$")
 
 def _carries(e):
     """The card is on the board still owning its ticket's outcome: running, or in Needs a look.
-    Never a run the operator STOPPED — its own card suggests Dismiss, so leaning on it would hand
+    Never a run the operator STOPPED — its own card suggests Mark as seen, so leaning on it would hand
     the same advice to the card before it, and both go."""
     if e.get("status") == "TERMINATED" or e.get("needs_human") == "terminated":
         return False

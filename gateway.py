@@ -1246,8 +1246,8 @@ def _claude_complete(prompt, model):
     would read as a clarifying question / verify critique."""
     # A cheap tier is a pure text judgement — it never calls a tool — but it was still paying
     # the full preamble (every built-in tool, 26 MCP servers, 75 skills, 16 agents, plus the
-    # worker cwd's CLAUDE.md) on every call, and there are ~10 of these per run. Stripping all
-    # three takes one call from 45.4k to 9.3k tokens. Safe here precisely BECAUSE the call is
+    # worker cwd's CLAUDE.md) on every call, and there are ~10 of these per run. Stripping them
+    # and Claude Code's own prompt takes one call from 45.4k to ~650 tokens. Safe here precisely BECAUSE the call is
     # tool-free: nothing it could invoke has been taken away.
     out = claude_cli.run_json(prompt, model=model, timeout=config.CLAUDE_TIER_TIMEOUT_S,
                               disallowed_tools=config.ALL_BUILTIN_TOOLS,
