@@ -33,6 +33,61 @@ document.getElementById("formModalClose").addEventListener("click",closeFormModa
 document.getElementById("formModal").addEventListener("click",e=>{ if(e.target.id==="formModal") closeFormModal(); });
 document.addEventListener("keydown",e=>{ if(e.key==="Escape" && !document.getElementById("formModal").hidden) closeFormModal(); });
 
+/* ---- keyboard focus for every .modalOverlay ----
+   Watched rather than called: overlays open by flipping `hidden` from many files. The confirm box
+   below is excluded, because it already runs its own. */
+const FOCUS_BACK=new WeakMap();
+let MODAL_TITLES=0, FOCUS_NOW=null, FOCUS_BEFORE=null;   // current focus, and the last one in a different overlay
+const overlayOf=el=>el&&el.closest?el.closest(".modalOverlay"):null;
+document.addEventListener("focusin",e=>{
+  if(overlayOf(e.target)!==overlayOf(FOCUS_NOW)) FOCUS_BEFORE=FOCUS_NOW;
+  FOCUS_NOW=e.target;
+});
+function overlayOpened(m){
+  if(FOCUS_BACK.has(m)) return;
+  const at=document.activeElement, box=m.querySelector(".modalBox");
+  FOCUS_BACK.set(m, m.contains(at)?FOCUS_BEFORE:at);
+  if(!box) return;
+  box.setAttribute("role","dialog"); box.setAttribute("aria-modal","true"); box.tabIndex=-1;
+  const title=box.querySelector(".modalTitle");
+  if(title){ title.id=title.id||"modalTitle"+(++MODAL_TITLES); box.setAttribute("aria-labelledby",title.id); }
+  if(!m.contains(at)) box.focus();   // the box, never a button: Enter must not approve a plan
+}
+function overlayClosed(m){
+  if(!FOCUS_BACK.has(m)) return;
+  const from=FOCUS_BACK.get(m), at=document.activeElement; FOCUS_BACK.delete(m);
+  if(from && from.isConnected && (!at || at===document.body || m.contains(at))) from.focus();
+}
+function topOverlay(){
+  return [...document.querySelectorAll(".modalOverlay:not([hidden]):not(.askOverlay)")].pop();
+}
+const overlayWatch=new MutationObserver(recs=>{
+  const seen=new Set();
+  for(const r of recs)
+    for(const n of r.type==="attributes"?[r.target]:[...r.addedNodes,...r.removedNodes]) seen.add(n);
+  for(const m of seen){
+    if(!m.matches || !m.matches(".modalOverlay:not(.askOverlay)")) continue;
+    if(m.isConnected) watchOverlay(m);
+    if(m.isConnected && !m.hidden) overlayOpened(m); else overlayClosed(m);
+  }
+});
+function watchOverlay(m){ overlayWatch.observe(m,{attributes:true, attributeFilter:["hidden"]}); }
+overlayWatch.observe(document.body,{childList:true});   // every overlay is a direct child of <body>
+document.querySelectorAll(".modalOverlay:not(.askOverlay)").forEach(watchOverlay);
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Tab" || ASK_DONE) return;
+  const m=topOverlay(); if(!m) return;
+  const picked=new Set([...m.querySelectorAll("input[type=radio]:checked")].map(r=>r.name));
+  const f=[...m.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]")].filter(x=>
+    !x.disabled && x.tabIndex>=0 && x.getClientRects().length &&
+    !(x.type==="radio" && !x.checked && picked.has(x.name)));
+  if(!f.length){ e.preventDefault(); return; }
+  const at=document.activeElement, first=f[0], last=f[f.length-1];
+  const outside=!m.contains(at), box=at===m.querySelector(".modalBox");
+  if(e.shiftKey ? (outside||box||at===first) : (outside||at===last)){
+    e.preventDefault(); (e.shiftKey?last:first).focus(); }
+}, true);
+
 /* ---- in-app confirm / prompt ----
    Native confirm()/alert()/prompt() are banned: Chrome can return false in 0ms without ever
    painting the dialog, so a destructive button silently does nothing. Resolves true/false (or the

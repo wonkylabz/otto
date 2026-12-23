@@ -56,7 +56,7 @@ async function loadEvents(){
   const whBadge = !data.enabled ? '<span class="badge warn">no secret</span>'
     : (activeRules ? '<span class="badge on">on</span>' : '<span class="badge off">off</span>');
   const cards = EVENT_RULES.map((r,i)=>`<div class="job ${r.enabled===false?'off':''}">
-    <div class="jtop"><span class="switch ${r.enabled===false?'':'on'}" data-togglerule="${i}" title="enable / disable"></span>
+    <div class="jtop">${switchHTML(r.enabled!==false, "Webhook "+(r.source||"?"), `data-togglerule="${i}" title="enable / disable"`)}
       <span class="jcron">/api/events/${esc(r.source||'?')}</span>
       <div class="jactions"><button class="addbtn" data-editrule="${i}">edit</button>
         <button class="remove" data-delrule="${i}" title="remove">&times;</button></div></div>
@@ -160,8 +160,7 @@ async function loadSlackConfig(){
       <button class="addbtn" id="slack-edit">configure</button></h3>
     <div class="asection-body">
       <p class="sub" style="margin:10px 0 10px">Answers allowlisted DMs and @-mentions on your behalf — acks, runs unattended, replies in-thread. Reads auto-answer; ${appr}.</p>
-      <div class="job ${c.enabled?'':'off'}"><div class="jtop"><span class="switch ${c.enabled?'on':''} ${d.token_set?'':'locked'}" ${d.token_set?'data-toggleslack="1"':''}
-          title="${d.token_set?'enable / disable':'needs OTTO_SLACK_USER_TOKEN before it can be enabled'}"></span>
+      <div class="job ${c.enabled?'':'off'}"><div class="jtop">${switchHTML(c.enabled, "Slack listener", d.token_set?'data-toggleslack="1" title="enable / disable"':'title="needs OTTO_SLACK_USER_TOKEN before it can be enabled"', !d.token_set)}
         <span class="jcron">Slack listener</span></div>
         <div class="jstatus">${status}</div>
         ${scopeWarning(d.scopes)}${scopeNote(d.scopes)}${pollFailureNote(poll)}
@@ -262,8 +261,7 @@ function slackBotCard(d,c,poll){
       <button class="addbtn" id="slackbot-edit">configure</button></h3>
     <div class="asection-body">
       <p class="sub" style="margin:10px 0 10px">Otto answers under its <b>own name</b> here &mdash; @-mentions in channels it's been invited to, and DMs sent to the bot. It never reads your DMs, and never claims to speak for you. Runs alongside Auto-answer on one poll.</p>
-      <div class="job ${c.bot_enabled?'':'off'}"><div class="jtop"><span class="switch ${c.bot_enabled?'on':''} ${d.bot_token_set?'':'locked'}" ${d.bot_token_set?'data-toggleslackbot="1"':''}
-          title="${d.bot_token_set?'enable / disable':'needs OTTO_SLACK_BOT_TOKEN before it can be enabled'}"></span>
+      <div class="job ${c.bot_enabled?'':'off'}"><div class="jtop">${switchHTML(c.bot_enabled, "Slack bot", d.bot_token_set?'data-toggleslackbot="1" title="enable / disable"':'title="needs OTTO_SLACK_BOT_TOKEN before it can be enabled"', !d.bot_token_set)}
         <span class="jcron">Slack bot</span></div>
         <div class="jstatus">${st}</div>
         ${scopeWarning(d.bot_scopes)}${scopeNote(d.bot_scopes)}${socketNote(d.socket)}${pollFailureNote(poll)}
@@ -533,8 +531,7 @@ async function loadBoardQueue(){
     <div class="asection-body">
       <p class="sub" style="margin:10px 0 10px">Cards in <b>${esc(cols.ready||'Ready')}</b> run unattended — moving one there <i>is</i> the approval.
         Results comment back, then the card moves to <b>${esc(cols.review||'Review')}</b> or <b>${esc(cols.done||'Done')}</b>.</p>
-      <div class="job ${c.enabled&&c.project?'':'off'}"><div class="jtop"><span class="switch ${c.enabled?'on':''} ${c.project?'':'locked'}" ${c.project?'data-toggleboard="1"':''}
-          title="${c.project?'enable / disable polling this board':'set a board URL in configure before enabling'}"></span>
+      <div class="job ${c.enabled&&c.project?'':'off'}"><div class="jtop">${switchHTML(c.enabled, "Board polling", c.project?'data-toggleboard="1" title="enable / disable polling this board"':'title="set a board URL in configure before enabling"', !c.project)}
         <span class="jcron">poll ${boardLink}</span></div>
         <div class="jstatus">${status}</div>
         <div class="jstatus">columns: ${esc(cols.ready||'Ready')} &rarr; ${esc(cols.active||'In Progress')} &rarr; ${esc(cols.review||'Review')}/${esc(cols.done||'Done')}
@@ -594,8 +591,7 @@ async function loadPrReviews(){
         ${c.auto_post
           ? `It is then <b>submitted to GitHub as soon as it finishes, with no click</b> &mdash; under your name, as an ${c.approve_on_pass!==false?`<b>approval</b> when the verdict says approve, otherwise a review comment`:`review comment`}.`
           : `<b>Nothing reaches GitHub until you press the button there</b>. It submits under your name: an <b>approve</b> verdict submits an approval${c.approve_on_pass===false?' (currently off &mdash; a comment instead)':''}, anything else a review comment.`}</p>
-      <div class="job ${c.enabled?'':'off'}"><div class="jtop"><span class="switch ${c.enabled?'on':''}" data-toggleprrev="1"
-          title="enable / disable watching for review requests"></span>
+      <div class="job ${c.enabled?'':'off'}"><div class="jtop">${switchHTML(c.enabled, "PR review requests", 'data-toggleprrev="1" title="enable / disable watching for review requests"')}
         <span class="jcron">watch ${d.viewer?`<code>review-requested:${esc(d.viewer)}</code>`:`review requests`}</span></div>
         <div class="jstatus">${status}</div>
         <div class="jstatus">scope: ${esc(scope)}${skips.length?` · skips ${esc(skips.join(" and "))}`:''} · at most <b>${esc(""+(c.max_per_poll||3))}</b> new review${(c.max_per_poll||3)===1?'':'s'} per poll
@@ -926,7 +922,7 @@ async function loadSlackTriggers(){
   const tok=d.tokens||{};
   const errs=(d.last_errors||[]).map(e=>`<li>${esc(e)}</li>`).join("");
   const cards=SLACK_TRIGGERS.map((r,i)=>`<div class="job ${r.enabled===false?'off':''}">
-    <div class="jtop"><span class="switch ${r.enabled===false?'':'on'}" data-toggletrig="${i}" title="enable / disable"></span>
+    <div class="jtop">${switchHTML(r.enabled!==false, "Trigger "+(r.title||(r.channels||[]).join(" ")), `data-toggletrig="${i}" title="enable / disable"`)}
       <span class="jcron">${r.title?`<b>${esc(r.title)}</b> &middot; `:''}${esc((r.channels||[]).map(c=>"#"+c).join(" "))} &middot; ${esc(trigWho(r))}</span>
       <div class="jactions"><button class="addbtn" data-edittrig="${i}">edit</button>
         <button class="remove" data-deltrig="${i}" title="remove">&times;</button></div></div>

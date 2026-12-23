@@ -21,7 +21,6 @@ function showLoggedOut(){
   if(document.getElementById("loginOverlay")) return;
   const el=document.createElement("div");
   el.className="modalOverlay loginOverlay"; el.id="loginOverlay";
-  el.setAttribute("role","dialog"); el.setAttribute("aria-modal","true");
   el.innerHTML=`<div class="modalBox loginBox">
     <div class="modalHead"><div class="modalTitle"><b>Log in to Otto</b></div></div>
     <div class="modalBody">
@@ -129,6 +128,20 @@ function enhanceToggles(root, sel, box, openClass){
     });
   });
 }
+
+/* The pill switch: a span, so it carries its own role, state and name. `attrs` is trusted markup;
+   `label` is escaped here. */
+function switchHTML(on, label, attrs, locked){
+  return `<span class="switch${on?" on":""}${locked?" locked":""}" role="switch" tabindex="0" aria-checked="${!!on}"${
+    locked?' aria-disabled="true"':""} aria-label="${esc(label)}" ${attrs||""}></span>`;
+}
+document.addEventListener("keydown",e=>{
+  if((e.key!=="Enter" && e.key!==" ") || !e.target.matches(".switch,.riskpill,.htitle")) return;
+  e.preventDefault(); if(!e.repeat) e.target.click();
+});
+document.addEventListener("click",e=>{   // some lists flip the class in place instead of repainting
+  const s=e.target.closest(".switch"); if(s) setTimeout(()=>s.setAttribute("aria-checked", s.classList.contains("on")),0);
+});
 
 /* Card timestamps: "14:06" today, "29 Jul 14:06" otherwise — the full ISO stays in the title. */
 function shortWhen(iso){

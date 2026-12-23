@@ -132,7 +132,7 @@ function jobRow(j){
   // from every button in it.
   return `<div class="job ${j.enabled?'':'off'}${j.on_demand?' jod':' jsw'}" data-job="${j.id}">
     <span class="jgrip" draggable="true" title="drag to reorder (display only)">&#10247;</span>
-    ${j.on_demand?'':`<span class="switch ${j.enabled?'on':''}" data-togglejob="${j.id}" title="enable / disable"></span>`}
+    ${j.on_demand?'':switchHTML(j.enabled, "Schedule "+title, `data-togglejob="${j.id}" title="enable / disable"`)}
     <div class="jbody">
     <div class="jtop">
       <span class="jname" title="${esc(title)}">${jvars(esc(title))}</span>

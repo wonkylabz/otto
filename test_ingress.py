@@ -6511,6 +6511,65 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
             self.assertRegex(self._html(), r'getJSON\("' + re.escape(path) + r'"\)')
 
 
+class KeyboardAccessTests(unittest.TestCase):
+    """Dialogs hold the keyboard, and the span controls work without a mouse."""
+
+    def _node(self, js):
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_every_switch_is_built_by_the_one_helper_that_names_it(self):
+        self.assertEqual(ui_src().count('class="switch'), 1)
+        for name in ("as-fallback", "as-${phase}"):
+            self.assertIn(f'name="{name}" aria-label=', ui_src())
+        self.assertIn('class="setnum" type="number" aria-label=', ui_src())
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_a_switch_has_a_role_a_state_and_an_escaped_name(self):
+        src = ui_src()
+        i = src.index("function switchHTML(")
+        js = src[i:src.index("/* Card timestamps:", i)]
+        got = self._node("const on={}; const document={addEventListener:(k,f)=>on[k]=f};"
+                         "const esc=s=>String(s).replace(/</g,'&lt;');" + js + """
+let clicks=0; const key=(k,hit)=>on.keydown({key:k, repeat:false, preventDefault(){},
+  target:{matches:s=>hit&&s.includes(".switch"), click:()=>clicks++}});
+key(" ",true); key("Enter",true); key("a",true); key("Enter",false);
+console.log(JSON.stringify([switchHTML(true,"<x",'data-a="1"'), switchHTML(false,"y","",true), clicks]));""")
+        self.assertEqual(got, [
+            '<span class="switch on" role="switch" tabindex="0" aria-checked="true" '
+            'aria-label="&lt;x" data-a="1"></span>',
+            '<span class="switch locked" role="switch" tabindex="0" aria-checked="false" '
+            'aria-disabled="true" aria-label="y" ></span>', 2])
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_tab_stays_in_the_dialog_and_closing_gives_focus_back(self):
+        src = ui_src()
+        i = src.index("/* ---- keyboard focus for every .modalOverlay")
+        js = src[i:src.index("/* ---- in-app confirm / prompt", i)]
+        got = self._node("""
+const on={}; let ASK_DONE=null;
+const el=(id,x={})=>({id, tabIndex:0, isConnected:true, getClientRects:()=>[1], setAttribute(){},
+  querySelector:()=>null, closest:()=>null, focus(){ document.activeElement=this; }, ...x});
+const opener=el("opener"), a=el("a"), b=el("b"), off=el("off",{disabled:true});
+const box=el("box",{tabIndex:-1});
+const m=el("m",{contains:x=>[box,a,b].includes(x), querySelector:s=>s===".modalBox"?box:null,
+  querySelectorAll:s=>s.startsWith("a[href]")?[a,off,b]:[]});
+const document={activeElement:opener, body:el("body"), addEventListener:(k,f)=>on[k]=f,
+  querySelectorAll:s=>s.includes("not([hidden])")?[m]:[]};
+class MutationObserver{ observe(){} }
+""" + js + """
+const seen=[]; const tab=shiftKey=>{ let held=false;
+  on.keydown({key:"Tab",shiftKey,preventDefault(){held=true;}}); seen.push([document.activeElement.id,held]); };
+overlayOpened(m); seen.push(document.activeElement.id);
+tab(true); tab(false); document.activeElement=opener; tab(false); tab(true);
+document.activeElement=a; tab(false);
+overlayClosed(m); seen.push(document.activeElement.id);
+console.log(JSON.stringify(seen));""")
+        self.assertEqual(got, ["box", ["b", True], ["a", True], ["a", True], ["b", True],
+                               ["a", False], "opener"])
+
+
 class EstopUiTests(unittest.TestCase):
     """The pause control (`web/js/chat.js`, markup in `web/index.html`). Verified in a real browser (click →
     strip + label + server sentinel → submit refused 409 → click → released); what this pins is
