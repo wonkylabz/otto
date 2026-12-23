@@ -58,6 +58,7 @@ import re
 import shutil
 import subprocess
 import time
+import uuid
 
 import api_auth
 import config
@@ -111,13 +112,14 @@ def scratch_dir(transcript=None, session=None):
     return enter_scratch(os.path.join(config.SCRATCH_DIR, name or run))
 
 
-_TEMP = "tmp-"
+_TEMP, _GONE = "tmp-", ".gone-"
 _TEMP_TTL_H = 24      # longer than any attempt; a run's temp files can be large
 
 
 def temp_dir(cwd):
     """The temp folder for turns in `cwd`: on the main disk, since `/tmp` is often a small tmpfs
     that one `terraform init` fills. Short on purpose: a socket path must fit in 108 bytes."""
+    _sweep_scratch()
     key = hashlib.sha256(os.path.realpath(cwd).encode()).hexdigest()[:12]
     return enter_scratch(os.path.join(config.SCRATCH_DIR, _TEMP + key))
 
@@ -193,18 +195,43 @@ def scratch_mounts(cwd, bind="--bind", temp=None):
                                for a in (bind, p, p))]
 
 
+def _expired(path):
+    name = os.path.basename(path)
+    ttl = (0 if name.startswith(_GONE) else _TEMP_TTL_H if name.startswith(_TEMP)
+           else max(config.TRANSCRIPT_TTL_H, 24))                     # never a live run's
+    return time.time() - os.lstat(path).st_mtime > 3600 * ttl
+
+
 def _sweep_scratch():
     """Drop run folders idle past the transcript TTL, the window a run can be looked into."""
-    now, keep = time.time(), max(config.TRANSCRIPT_TTL_H, 24)         # never a live run's
     try:
         with os.scandir(config.SCRATCH_DIR) as it:
-            old = [e.path for e in it if e.is_dir(follow_symlinks=False)
-                   and now - e.stat(follow_symlinks=False).st_mtime
-                   > 3600 * (_TEMP_TTL_H if e.name.startswith(_TEMP) else keep)]
+            old = [e.path for e in it if e.is_dir(follow_symlinks=False) and _expired(e.path)]
     except OSError:
         return
     for p in old:
-        shutil.rmtree(p, ignore_errors=True)
+        try:
+            if not _expired(p):              # a run picked it up while an earlier one was deleted
+                continue
+            # Renamed first: a run starting here now makes a new folder instead of losing this one.
+            gone = os.path.join(config.SCRATCH_DIR, _GONE + uuid.uuid4().hex)
+            os.rename(p, gone)
+        except OSError:
+            continue
+        _remove_tree(gone)
+
+
+def _remove_tree(top):
+    """`rmtree` that also empties read-only folders, such as Go's module cache."""
+    try:
+        os.chmod(top, 0o700)
+        for d, subs, _ in os.walk(top):
+            for s in (os.path.join(d, s) for s in subs):
+                if not os.path.islink(s):
+                    os.chmod(s, 0o700)
+    except OSError:
+        pass
+    shutil.rmtree(top, ignore_errors=True)
 
 
 def _is_code_cwd(cwd):
