@@ -52,11 +52,13 @@ the list has to be handed to the executor instead.
 import contextlib
 import contextvars
 import glob as globmod
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import time
+import uuid
 
 import api_auth
 import config
@@ -101,13 +103,24 @@ def scratch_dir(transcript=None, session=None):
     """The working folder for a run anchored to no repo: its own, shared by its retries, and the
     one `session` ran in for a follow-up. Never the worker's cwd, which is the live checkout. A
     call with no transcript (the cheap tiers) shares one, so its prompt cache keeps hitting."""
-    _check_scratch_root()
     _sweep_scratch()
     run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
     name = storage.read_json(_sessions_path(), {}).get(session) if session else None
     if not (isinstance(name, str) and re.fullmatch(r"\w[^/\0]*", name)):
         name = None
     return enter_scratch(os.path.join(config.SCRATCH_DIR, name or run))
+
+
+_TEMP, _GONE = "tmp-", ".gone-"
+_TEMP_TTL_H = 24      # longer than any attempt; a run's temp files can be large
+
+
+def temp_dir(cwd):
+    """The temp folder for turns in `cwd`: on the main disk, since `/tmp` is often a small tmpfs
+    that one `terraform init` fills. Short on purpose: a socket path must fit in 108 bytes."""
+    _sweep_scratch()
+    key = hashlib.sha256(os.path.realpath(cwd).encode()).hexdigest()[:12]
+    return enter_scratch(os.path.join(config.SCRATCH_DIR, _TEMP + key))
 
 
 def _sessions_path():
@@ -169,27 +182,56 @@ def foreign_scratch(path, cwd):
             and not (os.path.dirname(own) == root and (real + os.sep).startswith(own + os.sep)))
 
 
-def scratch_mounts(cwd, bind="--bind"):
+def scratch_mounts(cwd, bind="--bind", temp=None):
     """bwrap mounts leaving a run only its OWN scratch folder: the others hold other people's
     output, and one it could write to is one it could swap for a link."""
     root = os.path.realpath(config.SCRATCH_DIR)
     if not os.path.isdir(root):
         return []
     real = os.path.realpath(cwd) if cwd else ""
-    return ["--tmpfs", root, *([bind, real, real] if os.path.dirname(real) == root else [])]
+    own = [real] if os.path.dirname(real) == root else []
+    return ["--tmpfs", root, *(a for p in (*own, *([os.path.realpath(temp)] if temp else []))
+                               for a in (bind, p, p))]
+
+
+def _expired(path):
+    name = os.path.basename(path)
+    ttl = (0 if name.startswith(_GONE) else _TEMP_TTL_H if name.startswith(_TEMP)
+           else max(config.TRANSCRIPT_TTL_H, 24))                     # never a live run's
+    return time.time() - os.lstat(path).st_mtime > 3600 * ttl
 
 
 def _sweep_scratch():
     """Drop run folders idle past the transcript TTL, the window a run can be looked into."""
-    cutoff = time.time() - max(config.TRANSCRIPT_TTL_H, 24) * 3600   # never a live run's
+    _check_scratch_root()        # here, so no caller can delete through a root that leads elsewhere
     try:
         with os.scandir(config.SCRATCH_DIR) as it:
-            old = [e.path for e in it if e.is_dir(follow_symlinks=False)
-                   and e.stat(follow_symlinks=False).st_mtime < cutoff]
+            old = [e.path for e in it if e.is_dir(follow_symlinks=False) and _expired(e.path)]
     except OSError:
         return
     for p in old:
-        shutil.rmtree(p, ignore_errors=True)
+        try:
+            if not _expired(p):              # a run picked it up while an earlier one was deleted
+                continue
+            # Renamed first: a run starting here now makes a new folder instead of losing this one.
+            gone = os.path.join(config.SCRATCH_DIR, _GONE + uuid.uuid4().hex)
+            os.rename(p, gone)
+        except OSError:
+            continue
+        _remove_tree(gone)
+
+
+def _remove_tree(top):
+    """`rmtree` that also empties read-only folders, such as Go's module cache."""
+    def open_up(d):
+        with contextlib.suppress(OSError):       # one we don't own must not stop the others
+            if not os.path.islink(d):
+                os.chmod(d, 0o700)
+    open_up(top)
+    for d, subs, _ in os.walk(top):
+        for s in subs:
+            open_up(os.path.join(d, s))
+    shutil.rmtree(top, ignore_errors=True)
 
 
 def _is_code_cwd(cwd):
@@ -576,7 +618,7 @@ def _data_allowlist(cwd, writable=True):
     return ["--tmpfs", data, *binds]
 
 
-def claude_argv(cmd, cwd=None, keep=()):
+def claude_argv(cmd, cwd=None, keep=(), temp=None):
     """`cmd` (a `claude` invocation) with the read deny-set enforced by the KERNEL (#217, #225).
 
     `claude -p`'s `permissions.deny` matches command TEXT: measured, `cat <file>` was refused
@@ -605,7 +647,7 @@ def claude_argv(cmd, cwd=None, keep=()):
     return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent",
             *_pin_ancestors([os.path.join(d, "**") for d in (config.SCRATCH_DIR, _code_root())
                              if d == config.SCRATCH_DIR or not _is_code_cwd(cwd)]),
-            *code_mounts(cwd), *scratch_mounts(cwd), *data,
+            *code_mounts(cwd), *scratch_mounts(cwd, temp=temp), *data,
             *mounts, *kept,
             "--", *cmd]
 

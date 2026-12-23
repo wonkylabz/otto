@@ -431,7 +431,7 @@ class ApiTokenAuthTests(unittest.TestCase):
 
     def test_claude_runs_through_the_mask(self):
         import claude_cli
-        self.assertIn("file_safety.claude_argv(cmd, cwd=cwd, keep=[mcp_config_path])",
+        self.assertIn("file_safety.claude_argv(cmd, cwd=cwd, keep=[mcp_config_path], temp=temp)",
                       inspect.getsource(claude_cli.run_json))
 
     def test_the_login_screen_trades_a_pasted_token_for_the_cookie(self):

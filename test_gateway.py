@@ -8129,6 +8129,80 @@ class RunFolderTests(unittest.TestCase):
         with mock.patch.object(file_safety, "scratch_dir", sandboxed), self.assertRaises(Stop):
             local_runtime.run_json("hi", model_entry={"base_url": "http://x", "model": "m"})
 
+    def _launch(self, cwd, **env):
+        seen = {}
+
+        def popen(cmd, **kw):
+            seen.update(kw["env"], cmd=cmd)
+            raise InterruptedError
+        with mock.patch.object(claude_cli.subprocess, "Popen", popen), \
+                mock.patch.object(claude_cli, "child_env", lambda: dict(env)), \
+                mock.patch.object(file_safety, "sandbox_available", return_value=True), \
+                self.assertRaises(InterruptedError):
+            claude_cli.run_json("hi", cwd=cwd)
+        return seen
+
+    def test_a_claude_run_keeps_its_temp_files_on_the_main_disk(self):
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            a, again, b = self._launch(one), self._launch(one), self._launch(two)
+            tmp = a["TMPDIR"]
+            self.assertEqual(os.path.dirname(tmp), config.SCRATCH_DIR)
+            self.assertEqual((a["CLAUDE_CODE_TMPDIR"], again["TMPDIR"]), (tmp, tmp))
+            self.assertNotEqual(b["TMPDIR"], tmp)
+            real = os.path.realpath(tmp)                  # bound back over the mask of the others
+            i = a["cmd"].index("--tmpfs")
+            self.assertEqual(a["cmd"][i + 1], os.path.realpath(config.SCRATCH_DIR))
+            self.assertIn(["--bind", real, real], [a["cmd"][j:j + 3] for j in range(i, len(a["cmd"]))])
+            mine = self._launch(one, TMPDIR="/mine")
+            self.assertEqual((mine["TMPDIR"], mine["CLAUDE_CODE_TMPDIR"]), ("/mine", "/mine"))
+
+    def test_temp_folders_are_swept_a_day_after_their_last_turn(self):
+        day = 24 * 3600
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(config, "SCRATCH_DIR", root):
+            for name, age in (("tmp-old", day + 60), ("tmp-new", day - 600), ("web-1", day + 60)):
+                os.makedirs(os.path.join(root, name))
+                os.utime(os.path.join(root, name), (time.time() - age,) * 2)
+            locked = os.path.join(root, "tmp-old", "mod", "pkg")
+            os.makedirs(locked)
+            with open(os.path.join(locked, "go.mod"), "w"):
+                pass
+            os.symlink(root, os.path.join(root, "tmp-old", "link"))
+            os.chmod(locked, 0o555)
+            os.chmod(os.path.dirname(locked), 0o555)
+            os.utime(os.path.join(root, "tmp-old"), (time.time() - day - 60,) * 2)
+            os.makedirs(os.path.join(root, ".gone-x"))         # a sweep that died half way
+            chmod, refused = os.chmod, []
+
+            def not_ours(path, mode, **kw):          # like a folder a container left, owned by root
+                if os.path.basename(path) == "aaa-root":
+                    refused.append(path)
+                    raise PermissionError(path)
+                chmod(path, mode, **kw)
+            os.makedirs(os.path.join(root, ".gone-x", "aaa-root"))
+            os.makedirs(os.path.join(root, ".gone-x", "sub", "locked", "deep"))
+            chmod(os.path.join(root, ".gone-x", "sub", "locked"), 0o555)
+            with mock.patch.object(os, "chmod", not_ours):
+                mine = os.path.basename(file_safety.temp_dir("/some/repo"))   # what a repo run calls
+            self.assertTrue(refused)
+            self.assertEqual(sorted(os.listdir(root)), sorted([mine, "tmp-new", "web-1"]))
+
+    def test_the_sweep_spares_a_folder_a_run_picks_up_meanwhile(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(config, "SCRATCH_DIR", root):
+            paths = [os.path.join(root, n) for n in ("tmp-a", "tmp-b")]
+            for p in paths:
+                os.makedirs(p)
+                os.utime(p, (time.time() - 3 * 24 * 3600,) * 2)
+            left = []
+
+            def slow_delete(top):
+                left[:] = [p for p in paths if os.path.isdir(p)]     # the first is out of the way
+                os.utime(left[0])                                    # a run starts in the second
+                shutil.rmtree(top)
+            with mock.patch.object(file_safety, "_remove_tree", slow_delete):
+                file_safety._sweep_scratch()
+            self.assertEqual(len(left), 1)
+            self.assertEqual([os.path.join(root, n) for n in os.listdir(root)], left)
+
     def test_ottos_source_is_write_denied_unless_the_run_was_started_there(self):
         for rel in ("server.py", "brand_new_module.py", "run.sh", "CLAUDE.md", "web/js/chat.js",
                     "Makefile", "newpkg/__init__.py", ".claude/rules/ui.md", "capabilities/bundled/qa-tester.md"):
@@ -8281,9 +8355,11 @@ class RunFolderTests(unittest.TestCase):
             os.symlink(os.path.join(victim, "scratch"), os.path.join(top, "p", "scratch"))
             for root in (os.path.join(top, ".otto", "scratch"), os.path.join(top, "p", "scratch"),
                          os.path.join(self.ROOT, "data", "x", "scratch")):
-                with self.subTest(root=root), mock.patch.object(config, "SCRATCH_DIR", root), \
-                        self.assertRaises(RuntimeError):
-                    file_safety.scratch_dir("web-6-a1.jsonl")
+                for start in (file_safety.scratch_dir, file_safety.temp_dir):
+                    with self.subTest(root=root, start=start.__name__), \
+                            mock.patch.object(config, "SCRATCH_DIR", root), \
+                            self.assertRaises(RuntimeError):
+                        start("web-6-a1.jsonl")
             self.assertEqual(os.listdir(os.path.join(victim, "scratch")), ["old"])
 
     def test_a_clone_in_the_run_folder_keeps_its_tracked_agent_files(self):
