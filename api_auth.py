@@ -13,7 +13,7 @@ other localhost app the browser visits receives this cookie; a session is one re
 the token would be the install. Rotating the token ends every session. A browser gets a session
 from a single-use code (`./run.sh login` -> `GET /login?code=`) or by pasting the token once.
 
-Run as a script, this module prints that login link.
+Run as a script, this module prints that login link (`port`: the port Otto is serving on).
 """
 import hashlib
 import hmac
@@ -44,6 +44,7 @@ _PATH = None            # lazily resolved, like estop._PATH, so the suite can re
 _CACHE = {}             # path -> (mtime_ns, token)
 _CODES = {}             # single-use login code -> expiry (monotonic)
 _SESSIONS = "sessions.json"
+_SERVER = "server.json"
 _LOCK = threading.Lock()
 
 
@@ -218,28 +219,48 @@ def clear_cookie_header(port):
     return f"{cookie_name(port)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
 
 
-def login_urls(start=None, span=40, timeout=2):
-    """Find the serving Otto and ask it for a one-time login link. The server walks
-    PORT..PORT+39 when one is busy, so the port a link needs is whichever accepts our token."""
-    start = start or int(os.environ.get("PORT", "8765"))
-    tok = token()
-    for port in range(start, start + span):
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{port}/api/login-link", method="POST", data=b"{}",
-            headers={"Content-Type": "application/json", HEADER: tok})
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                urls = json.loads(r.read() or b"{}").get("urls")
-        except (OSError, ValueError):
-            continue
-        if urls:
-            return urls
-    return None
+def record_server(port):
+    """Say where this install is serving, in the directory no run can write. `serving_port` reads
+    it, so nothing has to offer the token to a range of ports to find out which one is Otto."""
+    storage.mutate_json(os.path.join(directory(), _SERVER),
+                        lambda _: {"port": port, "pid": os.getpid()}, {})
+
+
+def serving_port():
+    """The port this install's running server took, or None. The pid check drops a stale record:
+    after a crash another app may hold that port, and it must not be handed the token."""
+    d = storage.read_json(os.path.join(directory(), _SERVER), {})
+    try:
+        os.kill(int(d["pid"]), 0)
+        return int(d["port"])
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+
+
+def login_urls(timeout=5):
+    """Ask this install's running server for a one-time login link; None when none answers."""
+    port = serving_port()
+    if not port:
+        return None
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/login-link", method="POST", data=b"{}",
+        headers={"Content-Type": "application/json", HEADER: token()})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read() or b"{}").get("urls")
+    except (OSError, ValueError):
+        return None
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["port"]:
+        port = serving_port()
+        if not port:
+            sys.exit("Otto is not running (or was started before this update: restart it).")
+        print(port)
+        sys.exit()
     urls = login_urls()
     if not urls:
-        sys.exit("No running Otto accepted this install's token — is ./run.sh up?")
+        sys.exit("No running Otto found — is ./run.sh up? If you just updated, restart it first.")
     print(f"Open ONE of these within {LOGIN_CODE_TTL_S // 60} min (single use):")
     print("\n".join(urls))

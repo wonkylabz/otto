@@ -284,6 +284,25 @@ class ApiTokenAuthTests(unittest.TestCase):
         import api_auth
         return {"X-Otto-Token": api_auth.token()}
 
+    def test_the_login_link_goes_only_to_the_recorded_server(self):
+        """It used to offer the token to every port from PORT up until one accepted it."""
+        import api_auth
+        import subprocess
+        self.addCleanup(lambda: os.path.exists(rec) and os.unlink(rec))
+        rec = os.path.join(api_auth.directory(), "server.json")
+        api_auth.token()
+        self.assertIsNone(api_auth.serving_port())
+        api_auth.record_server(self.port)
+        self.assertEqual(api_auth.serving_port(), self.port)
+        self.assertIn("/login?code=", api_auth.login_urls()[0])
+        dead = subprocess.Popen([sys.executable, "-c", ""])
+        dead.wait()
+        with open(rec, "w") as f:
+            json.dump({"port": self.port, "pid": dead.pid}, f)
+        with mock.patch.object(api_auth.urllib.request, "urlopen") as ask:
+            self.assertIsNone(api_auth.login_urls(), "a crashed server's port may be another app's")
+        ask.assert_not_called()
+
     def test_an_api_read_needs_the_token(self):
         self.assertEqual(self._req("/api/settings")[0], 401)
         self.assertEqual(self._req("/api/settings", headers={"X-Otto-Token": "wrong"})[0], 401)

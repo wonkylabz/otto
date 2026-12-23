@@ -25,6 +25,8 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **`./run.sh login` and the setup skill now find the right Otto.** The login command offered the install token to every local port from 8765 up until one accepted it, and the skill could pick another program that happens to run a `server.py`. Otto now records the port it took. Restart Otto once after updating, or `./run.sh login` reports that it is not running.
+- **The doctor checks the Temporal that Otto actually starts**, in `~/.temporalio/bin`. It used to warn when that one was missing from your PATH, and suggested a way of running Otto without Temporal that no longer exists.
 - **Data health no longer flags a project workstream as sprawl.** A workstream you filed many ticket chats under (one ticket each) showed up in Audit → Data as "N refs (> 10)" with no fix, and came back with every new ticket. A chat that names too many tickets is still flagged, with its Detach fix. Restart the server to pick it up.
 - **A long QA or review report is now judged whole.** The judge read only its first 6,000 characters, so it stopped good PRs for a report that "cuts off" or a check it "never shows". It now reads 12,000, and a longer report keeps its start and its closing verdict, with the cut marked. Restart the worker to pick it up.
 - **The factory no longer pushes "Otto needs you" for a ticket it is about to retry itself.** The Needs-you board already hid those cards, but the phone push never checked. A reason the factory can't handle, a held factory or a stopped one still pushes. Restart the worker to pick it up.

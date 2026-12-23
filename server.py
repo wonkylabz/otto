@@ -2381,6 +2381,7 @@ def main():
     if port != PORT:
         print(f"port {PORT} was busy — using {port} instead")
     api_auth.token()     # exists before any run starts, so the sandboxes can mask it
+    api_auth.record_server(port)
     print(f"Otto web ingress  ->  http://localhost:{port}   (Ctrl-C to stop)", flush=True)
     print("Log a browser in with: ./run.sh login", flush=True)
     print(f"Discovered {len(CAPS)} capabilities "

@@ -289,6 +289,20 @@ class DoctorTests(unittest.TestCase):
                  (config.QA_CAP, config.REVIEW_CAP, config.WORKER_CAP)]
         return doctor, loops
 
+    def test_temporal_is_looked_for_where_run_sh_starts_it(self):
+        doctor, _ = self._full()
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
+                mock.patch.object(doctor.shutil, "which", lambda n: "/usr/bin/" + n):
+            c = doctor.check_temporal()
+            self.assertEqual(c["status"], "fail", "one on PATH is not the one run.sh starts")
+            self.assertNotIn("server.py", c["hint"])     # there is no run path without Temporal
+            cli = os.path.join(home, ".temporalio", "bin", "temporal")
+            os.makedirs(os.path.dirname(cli))
+            with open(cli, "w"):
+                pass
+            os.chmod(cli, 0o755)
+            self.assertNotIn("CLI at", doctor.check_temporal()["detail"])
+
     def test_catalogue_empty_fails_and_stock_only_warns(self):
         doctor, loops = self._full()
         self.assertEqual(doctor.check_catalogue([])["status"], "fail")

@@ -55,16 +55,16 @@ def check_gh():
 
 def check_temporal():
     missing = []
-    if not shutil.which("temporal"):
-        missing.append("`temporal` CLI not on PATH")
+    # install.sh puts the CLI here and run.sh starts exactly this one; PATH is not consulted.
+    if not os.access(os.path.expanduser("~/.temporalio/bin/temporal"), os.X_OK):
+        missing.append("no `temporal` CLI at ~/.temporalio/bin")
     try:
         import temporalio  # noqa: F401
     except ImportError:
         missing.append("`temporalio` not importable from this interpreter")
     if missing:
-        return _check("Temporal", "warn", "; ".join(missing),
-                      "re-run ./install.sh (or use the direct path: `python3 server.py` — "
-                      "no schedules/board/durable runs)")
+        return _check("Temporal", "fail", "; ".join(missing),
+                      "re-run ./install.sh — Otto does not start without both")
     return _check("Temporal", "ok", "CLI + python SDK present")
 
 
