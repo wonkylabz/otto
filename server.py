@@ -107,6 +107,37 @@ class PayloadTooLarge(Exception):
 
 class UnsupportedMediaType(Exception):
     """A JSON route got a body not labelled application/json — HTTP 415."""
+
+
+class BadRequest(Exception):
+    """A body no handler could act on — HTTP 400 with the reason."""
+
+
+# What a route's fields must arrive as: (type, required). The required ones replace a whole
+# store, so without them an incomplete request would save "nothing" over what is there.
+_BODY_FIELDS = {
+    "/api/policy": {"capabilities": (dict, True), "mcps": (dict, True)},
+    "/api/event-rules": {"rules": (list, True)},
+    "/api/slack-triggers": {"rules": (list, True)},
+    "/api/models": {"pool": (list, False), "assign": (dict, False), "endpoints": (list, False)},
+    **{f"/api/{r}": {"config": (dict, False)}
+       for r in ("board-config", "slack-config", "pr-review-config", "sweep")},
+}
+
+
+def _check_body(path, body):
+    if not isinstance(body, dict):
+        raise BadRequest("the request body must be a JSON object")
+    for key, (kind, required) in _BODY_FIELDS.get(path, {}).items():
+        value = body.get(key)
+        bad = not isinstance(value, kind) if required or key in body else False
+        # Every row of a store is an object; one that is not breaks each later read of it.
+        if bad or (path in ("/api/policy", "/api/models") and key != "assign" and value and not all(
+                isinstance(v, dict) for v in (value.values() if kind is dict else value))):
+            raise BadRequest(f"nothing was saved: '{key}' is missing or malformed")
+    return body
+
+
 PAUSED_MSG = "Otto is paused — release the stop to start new work"
 TASK_QUEUE = tc.TASK_QUEUE
 TEMPORAL_UI = os.environ.get("TEMPORAL_UI_ADDR", "http://localhost:8233")
@@ -1424,7 +1455,11 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
         ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if n and ctype != "application/json":
             raise UnsupportedMediaType()
-        return json.loads(self.rfile.read(n) or "{}")
+        try:
+            body = json.loads(self.rfile.read(n) or "{}")
+        except ValueError:
+            raise BadRequest("the request body is not valid JSON") from None
+        return _check_body(self.path, body)
 
     def _csrf_ok(self):
         """Is this POST allowed to mutate state? This is the BROWSER half of the guard (the API
@@ -2196,6 +2231,8 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
             self._send(413, json.dumps({"error": "payload too large"}))
         except UnsupportedMediaType:
             self._send(415, json.dumps({"error": "Content-Type must be application/json"}))
+        except BadRequest as e:
+            self._send(400, json.dumps({"error": str(e)}))
         except Paused:
             self._send(409, json.dumps({"error": PAUSED_MSG, "paused": True}))
         except Exception as e:  # noqa: BLE001 - return the error to the UI

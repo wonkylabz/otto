@@ -44,7 +44,8 @@ api /api/settings '{"settings":{"max_attempts":3}}'   # POST when a body is give
 
 Before you POST to a route for the first time, read its handler (`_post_<route>` in `srv_*.py`,
 routed from `server.py`'s `_POST_ROUTES`) for the exact body. Several routes **replace a whole list**: GET it,
-change your item, POST the full list back. `/api/event-rules` and `/api/slack-triggers` are two.
+change your item, POST the full list back. `/api/event-rules`, `/api/slack-triggers` and
+`/api/policy` are three. Board, Slack, PR review and sweep settings merge: send only what changes.
 
 ## The conversation
 

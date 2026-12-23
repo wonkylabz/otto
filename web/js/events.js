@@ -49,7 +49,7 @@ async function loadEvents(){
   const el=document.getElementById("eventsview");
   el.innerHTML=spinHTML();
   let data;
-  try { data=await (await fetch("/api/event-rules")).json(); }
+  try { data=await getJSON("/api/event-rules"); }
   catch(e){ el.innerHTML=`<p class="err">Couldn't load event rules (${esc(e.message)}).</p>`; return; }
   EVENT_RULES=data.rules||[]; EVENT_CAPS=data.caps||[];
   const activeRules=EVENT_RULES.filter(r=>r.enabled!==false).length;
@@ -123,7 +123,7 @@ async function loadSlackConfig(){
   const host=document.getElementById("slack-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/slack-config")).json(); }
+  try { d=await getJSON("/api/slack-config"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load Slack config (${esc(e.message)}).</p>`; return; }
   SLACK_CFG=d.config||{}; SLACK_CAPS=d.caps||[];
   const c=SLACK_CFG, poll=d.poll||{};
@@ -465,9 +465,7 @@ function showSlackForm(){
     if(document.getElementById("sf-enabled").checked && !slackIds(allow_users).length
        && !slackIds(allow_channels).length && !allow_self){
       document.getElementById("sf-err").textContent="add at least one allowed user or channel ID (a #comment alone isn't one) before enabling, or turn on test mode"; return; }
-    /* Spread the loaded config first: this form owns only the user-identity fields, and the
-       server fills anything absent from defaults — so a bare object here would silently reset the
-       bot's allowlist and templates every time Auto-answer was saved. */
+    // This form owns only the user-identity fields; the server keeps what a save leaves out.
     const config={...SLACK_CFG,
       enabled:document.getElementById("sf-enabled").checked,
       watch_dms:document.getElementById("sf-dms").checked,
@@ -503,7 +501,7 @@ async function loadBoardQueue(){
   const host=document.getElementById("board-queue-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/board-config")).json(); }
+  try { d=await getJSON("/api/board-config"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load board config (${esc(e.message)}).</p>`; return; }
   BOARD_CFG=d.config||{}; BOARD_CAPS=d.caps||[]; BOARD_URL=d.url||"";
   const c=BOARD_CFG, poll=d.poll||{}, cols=c.columns||{};
@@ -555,7 +553,7 @@ async function loadPrReviews(){
   const host=document.getElementById("pr-review-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/pr-review-config")).json(); }
+  try { d=await getJSON("/api/pr-review-config"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load PR-review config (${esc(e.message)}).</p>`; return; }
   PRREV_CFG=d.config||{}; PRREV_CAPS=d.caps||[]; PRREV_REPOS=d.known_repos||[];
   const c=PRREV_CFG, poll=d.poll||{};
@@ -911,7 +909,7 @@ async function loadSlackTriggers(){
   const host=document.getElementById("slacktrig-section");
   if(!host) return;
   let d;
-  try { d=await (await fetch("/api/slack-triggers")).json(); }
+  try { d=await getJSON("/api/slack-triggers"); }
   catch(e){ host.innerHTML=`<p class="err">Couldn't load Slack triggers (${esc(e.message)}).</p>`; return; }
   SLACK_TRIGGERS=d.rules||[]; SLACKTRIG_CAPS=d.caps||[];
   const active=SLACKTRIG_ACTIVE=SLACK_TRIGGERS.filter(r=>r.enabled!==false).length;

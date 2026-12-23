@@ -80,6 +80,8 @@ def normalize(rule):
     auto-approves — whoever can post in a shared channel would start pre-approved writes."""
     if not isinstance(rule, dict):
         return None
+    if any(not isinstance(rule.get(k) or [], list) for k in ("channels", "bots", "people")):
+        return None
     raw = rule.get("channels") or [rule.get("channel")]
     channels = list(dict.fromkeys(c for c in (str(x or "").strip().strip(".,;#") for x in raw) if c))
     template = str(rule.get("template") or "").strip()
@@ -128,8 +130,12 @@ def normalize(rule):
     return out
 
 
+def clean_rules(rules):
+    return [r for r in (normalize(x) for x in (rules or [])) if r]
+
+
 def save_rules(rules):
-    clean = [r for r in (normalize(x) for x in (rules or [])) if r]
+    clean = clean_rules(rules)
     storage.write_json(_RULES, clean)
     return clean
 
