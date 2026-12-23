@@ -8441,17 +8441,18 @@ class RunFolderTests(unittest.TestCase):
 
     def test_a_turn_ends_with_its_process_not_with_its_output(self):
         for tail, want in (("exit 0", ["one", "two", "three"]), ("kill -9 $$", ["one", "two", "three"])):
-            for hold in ("sleep 20", "while :; do echo spam; done"):
+            for hold in ("sleep 20", "yes spam"):
                 with self.subTest(tail=tail, hold=hold):
                     p = subprocess.Popen(
                         ["bash", "-c", f"echo one; echo two; echo three; exec 3>&1; "
-                                       f"(sleep 0.3; {hold}) >&3 & echo $! >&2; {tail}"],
+                                       f"(sleep 0.3; exec {hold}) >&3 & echo $! >&2; {tail}"],
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
                     t = time.monotonic()
                     try:
-                        got = "".join(claude_cli.stream_lines(p)).split("\n")
+                        got = list(itertools.islice(claude_cli.stream_lines(p), 10**6))
+                        self.assertLess(len(got), 10**6)
                         self.assertLess(time.monotonic() - t, 5)
-                        self.assertEqual(got[:3], want)
+                        self.assertEqual([x.strip() for x in got[:3]], want)
                     finally:
                         os.kill(int(p.stderr.readline()), signal.SIGKILL)
                         p.wait()
