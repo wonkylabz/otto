@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.19.2] - 2026-12-24
+
 ### Changed
 
 - **For contributors: CI retries by itself when GitHub has no macOS machine free.** Those jobs never started, but they still turned the whole run red. A run where a job started and failed is never retried. Nothing to do on a running install.
@@ -970,7 +972,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.2...HEAD
+[0.19.2]: https://github.com/wonkylabz/otto/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/wonkylabz/otto/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/wonkylabz/otto/compare/v0.18.4...v0.19.0
 [0.18.4]: https://github.com/wonkylabz/otto/compare/v0.18.3...v0.18.4
