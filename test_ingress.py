@@ -6415,7 +6415,7 @@ class PollerBackoffTests(unittest.TestCase):
         return ui_src()
 
     def _poll(self):
-        fn = re.search(r"function poll\(fn, ms, cap\)\{.*?\n\}", self._html(), re.S)
+        fn = re.search(r"function poll\(fn, ms, cap, bg\)\{.*?\n\}", self._html(), re.S)
         self.assertIsNotNone(fn, "util.poll is gone or was renamed")
         return fn.group(0)
 
@@ -6430,7 +6430,7 @@ class PollerBackoffTests(unittest.TestCase):
         run's clock) — they own a `clearInterval`, which is what tells them apart."""
         html = self._html()
         for name in ("loadBoard(true)", "loadChatList()", "loadJobs(true)",
-                     "poll(pollAdminBadge, 15000)", "poll(pollBoardBadge, 15000)",
+                     "poll(pollAdminBadge, 15000)", "poll(pollBoardBadge, 15000, 60000, 60000)",
                      "poll(applyMood, 20000)"):
             self.assertIn(name, html)
         bare = re.findall(r"(?<![=\w])\s*setInterval\(", html)
@@ -6454,9 +6454,21 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
         """Pausing alone is not the fix: a tab that resumes on the next scheduled tick shows
         stale data for up to a full period at the exact moment someone is looking at it."""
         fn = self._poll()
-        self.assertRegex(fn, r"if\s*\(\s*document\.hidden\s*\)\s*\{\s*arm\(\)\s*;\s*return\s*;\s*\}")
+        self.assertRegex(fn, r"if\s*\(\s*document\.hidden\s*&&\s*!bg\s*\)\s*\{\s*arm\(\)\s*;\s*return\s*;\s*\}")
         self.assertIn('addEventListener("visibilitychange"', fn)
         self.assertRegex(fn, r"if\s*\(\s*!\s*document\.hidden\s*\)\s*tick\(\)")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_only_a_background_poller_runs_in_a_hidden_tab_and_slower(self):
+        """The tab title is read from OTHER tabs, so its poll is the one that must not pause."""
+        js = (self._poll() + """
+const document={hidden:true, addEventListener(){}, removeEventListener(){}};
+const POLL_SKIP=Symbol(); let normal=0, bg=0;
+poll(async()=>{ normal++; }, 5); poll(async()=>{ bg++; }, 5, 1000, 60);
+setTimeout(()=>{ console.log(normal, bg>=1 && bg<=5); process.exit(0); }, 200);
+""")
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.stdout.strip(), "0 true", out.stderr)
 
     def test_the_backoff_doubles_caps_and_resets_only_on_success(self):
         """Consecutive failures, not elapsed time: one bad tick in a healthy run must not slow
@@ -6509,6 +6521,82 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
         reports success to the poller, which is the one case the backoff exists for."""
         for path in ("/api/board", "/api/chats", "/api/runbooks"):
             self.assertRegex(self._html(), r'getJSON\("' + re.escape(path) + r'"\)')
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class RunStatusUiTests(unittest.TestCase):
+    """What a waiting or supervised run tells someone who is not looking straight at it."""
+
+    def _node(self, start, end, script):
+        src = ui_src()
+        i = src.index(start)
+        js = src[i:src.index(end, i)] + script
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_the_tab_title_carries_the_count_and_only_a_rise_is_announced(self):
+        i = "let W=0; const el={t:'', get textContent(){return this.t}, set textContent(v){W++;this.t=v}," \
+            "setAttribute(){}}, badge={}; const document={title:'Otto'," \
+            "body:{appendChild(){}}, createElement:()=>el, getElementById:()=>badge};"
+        src = ui_src()
+        body = src[src.index("const PAGE_TITLE="):src.index("/* Warning badge on the Admin tab")]
+        js = i + body + """
+const seen=[]; for(const n of [0,1,1,3,2,0,120]){ setBoardBadge(n); seen.push([document.title, el.textContent]); }
+seen.push(W);
+console.log(JSON.stringify(seen));"""
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout), [
+            ["Otto", ""], ["(1) Otto", "1 run needs you"], ["(1) Otto", "1 run needs you"],
+            ["(3) Otto", "3 runs need you"], ["(2) Otto", ""], ["Otto", ""],
+            ["(99+) Otto", "120 runs need you"], 5],      # an unchanged count writes nothing
+            out.stderr)
+
+    def test_the_supervisor_badge_says_what_it_did(self):
+        cases = [None, *({"at_s": 60, "verdict": v, "critique": "c", "acted": a}
+                         for v in ("continue", "steer", "retry") for a in (True, False))]
+        got = self._node("function supervisorText(", "function showSupervisor(",
+                         f"console.log(JSON.stringify({json.dumps(cases)}.map(c=>supervisorText(c).text)));")
+        self.assertEqual(got, ["AI supervisor watching", "supervisor: on track",
+                               "supervisor: on track", "supervisor sent a correction",
+                               "supervisor would correct this", "supervisor is restarting this",
+                               "supervisor would restart this"])
+
+    def test_the_thinking_line_names_the_stage_that_is_running(self):
+        src = ui_src()
+        pipe = src[src.index("const PIPE = ["):src.index("const pipeEl")]
+        got = self._node("const SKIP_DETAILS=", "// live-tick the timer", pipe + """
+let stageAnchor=0; const fmtDur=x=>x, mascotTurn=()=>{}, mascotReact=()=>{};
+const pipeEl={classList:{remove(){}}, children:PIPE.map(([lbl])=>({className:"node", dataset:{lbl},
+  querySelector:()=>({classList:{add(){},remove(){}}})}))};
+const e={}; const document={querySelectorAll:()=>[e]}; const seen=[];
+for(const [l,s] of [["ROUTER","active"],["ROUTER","done"],["CLARIFY","active"],["CLARIFY","done"],
+                    ["GATE","gatehold"],["GATE","done"],["RUN","active"]]){ setNode(l,s,""); seen.push(e.textContent); }
+console.log(JSON.stringify(seen));""")
+        self.assertEqual(got, ["picking a capability · ", "", "checking for missing info · ", "",
+                               "approval check · ", "", ""])
+
+    def test_a_new_pipeline_forgets_the_old_stage(self):
+        got = self._node("function buildPipe(", "function addPick(", """
+let stageNow="approval check · ", stageAnchor=0; const PIPE=[], pipeEl={classList:{add(){}}};
+buildPipe(); console.log(JSON.stringify(stageNow));""")
+        self.assertEqual(got, "")
+
+    def test_the_missing_info_check_is_shown_while_it_runs(self):
+        self.assertRegex(ui_src(), r'times\.CLARIFY\.start\) setNode\("CLARIFY","active"')
+
+    def test_an_unreadable_count_keeps_the_last_one(self):
+        got = self._node("async function pollBoardBadge(", "poll(pollBoardBadge", """
+let reply, set=[]; const POLL_SKIP="skip", bv={hidden:true};
+const document={hidden:false, getElementById:()=>bv};
+const fetchT=async()=>({json:async()=>reply}), setBoardBadge=n=>set.push(n), mascotFleet=()=>{};
+(async()=>{ const out=[], ok={temporal:true, health:{connected:true}, counts:{failed:2}};
+  for(const r of [ok, {...ok,error:"x"}, {...ok,temporal:false}, {...ok,health:{connected:false}}]){
+    reply=r; out.push(await pollBoardBadge()??null); }
+  reply=ok; bv.hidden=false; out.push(await pollBoardBadge());
+  document.hidden=true; out.push(await pollBoardBadge()??null);
+  console.log(JSON.stringify([out,set])); })();""")
+        self.assertEqual(got, [[None, False, False, False, "skip", None], [2, 2]])
 
 
 class EstopUiTests(unittest.TestCase):
@@ -8612,6 +8700,32 @@ class UiAssetLayoutTests(unittest.TestCase):
         # be a control that silently does nothing.
         self.assertIn("frontmatter", src)
         self.assertIn("box.disabled=isFixed", src)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_every_script_loads_in_page_order(self):
+        """The scripts share one scope, so a `let` read before its line kills everything below
+        it — chat went dead that way with the whole suite green."""
+        with open(os.path.join(self.WEB, "index.html")) as f:
+            files = [os.path.join(self.WEB, p) for p in re.findall(r'<script src="/([^"]+)"', f.read())]
+        self.assertGreater(len(files), 20)
+        out = subprocess.run(["node", "-e", """
+const vm=require("vm"), fs=require("fs");
+// Stands in for any DOM object: every property, call and index gives another one.
+const any=new Proxy(function(){}, {apply:()=>any, construct:()=>any, set:()=>true, has:()=>true,
+  get:(t,k)=>k===Symbol.toPrimitive?()=>"":k===Symbol.iterator?function*(){}:k==="then"?undefined:
+    k==="prototype"?t.prototype:k==="length"?0:any});
+const quiet=()=>0, box={console, document:any, navigator:any, location:any, matchMedia:()=>any, addEventListener:quiet,
+  removeEventListener:quiet, setTimeout:quiet, setInterval:quiet, clearTimeout:quiet, clearInterval:quiet,
+  requestAnimationFrame:quiet, cancelAnimationFrame:quiet, getComputedStyle:()=>any, performance, URL, URLSearchParams,
+  AbortController, innerWidth:1300, innerHeight:800, CSS:any, customElements:{define(){}, get(){}},
+  HTMLElement:class{}, MutationObserver:class{observe(){}}, ResizeObserver:class{observe(){}},
+  localStorage:{getItem:()=>null,setItem(){},removeItem(){}}, sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+  fetch:()=>new Promise(()=>{})};
+box.window=box.self=box; vm.createContext(box); const bad=[];
+for(const f of process.argv.slice(1)) try{ vm.runInContext(fs.readFileSync(f,"utf8"), box, {filename:f}); }
+  catch(e){ bad.push(f.split("/").pop()+": "+e.message); }
+console.log(JSON.stringify(bad)); process.exit(0);""", *files], capture_output=True, text=True, timeout=30)
+        self.assertEqual(json.loads(out.stdout or "null"), [], out.stderr)
 
     def test_no_asset_exceeds_the_ceiling(self):
         for rel, path in self._assets().items():

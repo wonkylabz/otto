@@ -45,7 +45,7 @@ scripts, one per tab plus `util`/`markdown`/`modal` (shared) and `boot` (startup
 - **A Run-mode control the pipeline would IGNORE is disabled, never left tickable** (`applyModeExclusions`) — repo forces write, so Brainstorm + a repo pick ran neither. The workflow resolves it too (`BrainstormModeTests`).
 - **Codex is its own optgroup in the Execution select, with no tool-free option** (`codexModels`) — `tool_free` is one completion against `/chat/completions`, which this backend does not have, so offering it is a control the pipeline ignores (`CodexWiringTests`).
 - **Two counters for the same noun must reconcile on screen.** Admin's caps badge reads `enabled / total`; a memory ROW holds up to 3 facts, so its badge counts facts. `applyCaps` owns the caps count; never recount inline (`HeaderCounterTests`).
-- **Headless UI checks**: no hash routing, tabs scroll inside — inject a script, `activateTab(...)`, read back via `document.title`.
+- **Headless UI checks**: no hash routing, tabs scroll inside — inject a script, `activateTab(...)`, read back via `<html id>`.
 
 ## Where the UI writes
 

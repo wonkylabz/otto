@@ -14,7 +14,7 @@ const PIPE = [
 const pipeEl = document.getElementById("pipe");
 function buildPipe(){ pipeEl.innerHTML=""; PIPE.forEach(([lbl,det])=>{ const n=document.createElement("div"); n.className="node"; n.dataset.lbl=lbl;
   n.title=det;
-  n.innerHTML=`<div class="gut"><div class="tile"></div><div class="stem"></div></div><div class="ncontent"><div class="lbl">${lbl}<span class="timer"></span></div><span class="detail"></span></div>`; pipeEl.appendChild(n);}); stageAnchor=performance.now();  pipeEl.classList.add("idle"); }
+  n.innerHTML=`<div class="gut"><div class="tile"></div><div class="stem"></div></div><div class="ncontent"><div class="lbl">${lbl}<span class="timer"></span></div><span class="detail"></span></div>`; pipeEl.appendChild(n);}); stageAnchor=performance.now();  pipeEl.classList.add("idle"); stageNow=""; }
 function addPick(cap){
   // remember the routed capability on the active chat (so history shows a label even in
   // direct mode, which has no session); a session, when present, refines this in persistChat.
@@ -29,6 +29,7 @@ function addPick(cap){
 // duration is measured from its own start (when it first goes active/gatehold) if it had one,
 // else from the anchor — so even stages set straight to "done" (a skipped clarify/gate, or the
 // Temporal watcher seeing a stage already complete) get the wall-clock elapsed to reach them.
+let stageNow="";   // above the first buildPipe(), which resets it
 let stageAnchor=0;
 
 // Wall-clock span of a finished run: earliest stage start to latest stage finish, from the
@@ -55,6 +56,14 @@ const SKIP_DETAILS=new Set(["skipped","no questions","read-only · auto-approved
 // forgets paints the other phase's line — the preview's stale file over a live attempt, or an
 // attempt's tool calls onto the PLAN node.
 const PLAN_PART="Planning";
+/* Below 1100px the pipeline rail is hidden, so the thinking line carries the stage (CSS shows it
+   only there). RUN is left out: its line already says what is running. */
+function paintStage(){
+  const n=[...pipeEl.children].filter(c=>/\b(active|gatehold)\b/.test(c.className)).pop();
+  const p=n&&n.dataset.lbl!=="RUN"&&PIPE.find(x=>x[0]===n.dataset.lbl);
+  stageNow=p?p[1]+" · ":"";
+  document.querySelectorAll(".thinking .tstage").forEach(e=>{ e.textContent=stageNow; });
+}
 function setNode(lbl,state,detail,opts){ opts=opts||{}; const n=[...pipeEl.children].find(c=>c.dataset.lbl===lbl); if(!n)return;
   if(state) pipeEl.classList.remove("idle");
   const wasTerminal=/\b(done|failed)\b/.test(n.className);
@@ -72,7 +81,8 @@ function setNode(lbl,state,detail,opts){ opts=opts||{}; const n=[...pipeEl.child
     n.dataset.tstart = String(opts.startMs!=null ? t-(Date.now()-opts.startMs) : t);
   // Otto's corner rides the same funnel: whatever stage the rail lights up is the stage he
   // is in. Only active/gatehold - a stage going `done` is not a new mood, the NEXT stage is.
-  if(state==="active"||state==="gatehold") mascotTurn(lbl);
+  if(state==="active"||state==="gatehold")mascotTurn(lbl);
+  paintStage();
   if(state==="failed" && !wasTerminal) mascotReact("error","that didn't work","I stopped at "+lbl);
   if((state==="done"||state==="failed") && !wasTerminal){
     const tm=n.querySelector(".timer");
@@ -246,6 +256,7 @@ async function watchLoop(wid, chatId, content, sess, flags){
       if(!clarDone && times.CLARIFY && times.CLARIFY.dur!=null){
         setNode("CLARIFY","done","no questions",{durMs:times.CLARIFY.dur}); clarDone=true;
       }
+      else if(!clarDone && st.state==="running" && times.CLARIFY && times.CLARIFY.start) setNode("CLARIFY","active","checking…",{startMs:times.CLARIFY.start});
       if(times.PLAN && times.PLAN.dur!=null){ setNode("PLAN","done","previewed",{durMs:times.PLAN.dur}); previewDone=true; }
       else if(times.PLAN && times.PLAN.start) setNode("PLAN","active",planDetail,{startMs:times.PLAN.start});
     }
@@ -424,7 +435,7 @@ async function watchLoop(wid, chatId, content, sess, flags){
           } else if(pg.last){
             showThinking(content, pg.last+" · "+Math.round(pg.idle_s)+"s ago"+att+part);
           }
-          if(pg.supervised) showSupervisor(content, pg.supervisor_last);
+          if(pg.supervised) showSupervisor(content, pg.supervisor_last); else clearSupervisor(content);
         }
       }catch(e){}
     }
@@ -977,7 +988,8 @@ function showThinking(content, label){
   if(!content) return;
   let el=content.querySelector(".thinking");
   if(!el){ el=document.createElement("div"); el.className="thinking";
-    el.innerHTML=`<span class="tdots"><i></i><i></i><i></i></span><span class="tlabel"></span>`;
+    el.innerHTML=`<span class="tdots"><i></i><i></i><i></i></span><span class="ttext"><span class="tstage"></span><span class="tlabel"></span></span>`;
+    el.querySelector(".tstage").textContent=stageNow;
     content.appendChild(el); }
   el.querySelector(".tlabel").textContent=label; scroll();
 }
@@ -993,12 +1005,23 @@ function clearThinking(content){
   const d=content&&content.querySelector(".draft"); if(d) d.remove();
   clearSupervisor(content);
 }
-/* Shadow-mode AI supervisor indicator (issue #143): a small pill in the message title (.who),
-   next to "Otto" — a fixed-width header spot rather than the thinking line, whose live
-   progress text can be arbitrarily long and would otherwise squeeze/wrap the badge. Cleared by
-   clearThinking() alongside the thinking line on completion/failure. `last` is
-   {at_s, verdict, critique} from the newest live checkpoint the backend has appended to the
-   transcript, or null before the first one has fired yet. */
+/* AI supervisor indicator (issue #143): a small pill in the message title (.who), next to "Otto",
+   a fixed-width header spot rather than the thinking line, whose live text would squeeze it.
+   Cleared by clearThinking(). `last` is {at_s, verdict, critique, acted} from the newest live
+   checkpoint, or null before the first one. `acted` is what it DID: false in shadow mode, and
+   also once a run has used up its corrections or restarts. */
+function supervisorText(last){
+  if(!last) return {text:"AI supervisor watching", flag:false,
+    title:"Checks this run from time to time and steps in if it goes off course. Admin → Supervisor mode and Supervisor steering decide whether it acts or only takes notes."};
+  const at=`Checked at ${Math.round(last.at_s)}s`, why=last.critique?`: ${last.critique}`:"";
+  if(last.verdict==="steer") return last.acted
+    ? {text:"supervisor sent a correction", flag:true, title:at+why+" (the run reads it at its next step)"}
+    : {text:"supervisor would correct this", flag:true, title:at+why+" (not sent)"};
+  if(last.verdict==="retry") return last.acted
+    ? {text:"supervisor is restarting this", flag:true, title:at+why}
+    : {text:"supervisor would restart this", flag:true, title:at+why+" (left running)"};
+  return {text:"supervisor: on track", flag:false, title:at};
+}
 function showSupervisor(content, last){
   const who=content&&content.closest(".body") && content.closest(".body").querySelector(".who");
   if(!who) return;
@@ -1006,16 +1029,10 @@ function showSupervisor(content, last){
   if(!el){ el=document.createElement("span"); el.className="supwatch";
     el.innerHTML=`<i class="supdot"></i><span class="suptext"></span>`;
     who.appendChild(el); }
-  const flagged = last && last.verdict==="retry";
-  el.className = "supwatch"+(flagged?" flag":"");
-  el.querySelector(".suptext").textContent = last
-    ? (flagged?"supervisor flagged (shadow)":"supervisor: on track")
-    : "AI supervisor watching";
-  el.title = last
-    ? `Shadow supervisor checked @${Math.round(last.at_s)}s`+(flagged?` — ${last.critique||"judged off-course"}`:" — looks on track")
-      +". Advisory only in shadow mode: it never intervenes."
-    : "Otto's shadow-mode supervisor periodically checks this run's live transcript for signs "
-      +"it's off-course. Advisory only — it records what it would do but never intervenes.";
+  const s=supervisorText(last);
+  el.className="supwatch"+(s.flag?" flag":"");
+  el.querySelector(".suptext").textContent=s.text;
+  el.title=s.title;
 }
 function clearSupervisor(content){
   const who=content&&content.closest(".body") && content.closest(".body").querySelector(".who");

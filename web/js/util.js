@@ -275,11 +275,11 @@ function fetchT(url, ms){
    counting that as a success resets a backoff the dead server has done nothing to earn.
    Anything else succeeded. */
 const POLL_SKIP = Symbol("poll-skip");
-function poll(fn, ms, cap){
+function poll(fn, ms, cap, bg){   // `bg`: keep going in a hidden tab, at this slower period
   const ceiling=cap||60000;
   let delay=ms, timer=null, running=false, stopped=false;
   // `stopped`: a disposer called from INSIDE `fn` would otherwise be undone by the re-arm below.
-  const arm=()=>{ clearTimeout(timer); if(!stopped) timer=setTimeout(tick, delay); };
+  const arm=()=>{ clearTimeout(timer); if(!stopped) timer=setTimeout(tick, bg&&document.hidden?Math.max(delay,bg):delay); };
   async function tick(){
     // Disarmed FIRST, not just re-armed at the end: `fn` is awaited, so a tick fired by the
     // visibility handler leaves the scheduled one live across that await — and a slow fetch
@@ -289,7 +289,7 @@ function poll(fn, ms, cap){
     // so flipping away and back while a slow fetch is in flight re-enters it with nothing to
     // clear. Both would then write `delay`, and the loser's write is the one that stands.
     if(running) return;
-    if(document.hidden){ arm(); return; }
+    if(document.hidden && !bg){ arm(); return; }
     running=true;
     let out;
     try { out = await fn(); } catch(e){ out=false; }

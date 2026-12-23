@@ -278,11 +278,14 @@
   .thinking .tdots i:nth-child(2), .gate .replanbar .tdots i:nth-child(2) { animation-delay: .18s; }
   .thinking .tdots i:nth-child(3), .gate .replanbar .tdots i:nth-child(3) { animation-delay: .36s; }
   .thinking .tlabel { opacity: .9; }
+  .thinking .tstage { display: none; }
+  @media (max-width: 1100px) { .thinking .tstage { display: inline; } }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   @keyframes tpulse { 0%, 100% { opacity: .25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
-  /* shadow-mode AI supervisor badge (issue #143) — sits in the message title (.who) while a
+  /* AI supervisor badge (issue #143) — sits in the message title (.who) while a
      fresh write/read attempt is being watched, so its position never depends on the length of
-     the live progress text next to it; ok=dim/accent, flag=amber when a checkpoint would have
-     retried. Advisory only, so this is deliberately understated, never alarming. */
+     the live progress text next to it; ok=dim/accent, flag=amber when a checkpoint
+     corrected or restarted the run, or would have. Deliberately understated. */
   .supwatch { display: inline-flex; align-items: center; gap: 5px; flex: none;
     padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px;
     font-size: calc(11px*var(--fs)); letter-spacing: .02em; text-transform: none; font-weight: 400;
