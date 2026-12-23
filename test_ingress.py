@@ -7033,6 +7033,18 @@ class ReadableUiTests(unittest.TestCase):
         self.assertRegex(css, r"\.gate \.actions, \.aform \.factions \{ flex-wrap: wrap")
         self.assertRegex(self._css("layout.css"), r"\.touchtip \{ position: fixed")
 
+    def test_a_cards_buttons_share_one_row_on_a_phone(self):
+        """44px buttons with a 64px floor and 10px padding wrapped every card's footer onto two rows."""
+        css = self._css("mobile.css")
+        self.assertRegex(css, r"\.bcard \.bfoot \.bwhen \{ flex: 1 1 100%")
+        self.assertRegex(css, r"\.bcard \.bfoot :is\(a, \.btn\) \{[^}]*min-width: 0;[^}]*padding: 0 1px")
+        self.assertRegex(css, r"\.bcard \.bapprove \.btn \{ flex: 1 1 auto;[^}]*white-space: nowrap")
+        self.assertRegex(css, r"\.modalHead, \.toast \{ align-items: center")
+
+    def test_the_benchmark_view_does_not_restyle_the_boards_hints(self):
+        """Both files name a .bhint; the later one's bare rule put a 16px gap above every card hint."""
+        self.assertNotRegex(self._css("bench.css"), r"(?m)^\.bhint\b")
+
     def test_the_installed_app_wears_the_default_accent(self):
         import struct
         import zlib
