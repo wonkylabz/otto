@@ -628,10 +628,19 @@ def _find_basename(path, base, limit=1):
     return out.splitlines()[:limit]
 
 
+def _gc_age_h():
+    """The TTL, or longer than any run can hold a clone: a resumed chat makes its clone BEFORE the
+    approval gate, whose full wait restarts on every re-plan. Folder mtime can't tell use."""
+    gate = config.setting("gate_timeout_h")
+    if not gate:                                     # an approval that never expires
+        return max(GC_MAX_AGE_H, 30 * 24)
+    return max(GC_MAX_AGE_H, gate * (max(0, config.setting("max_plan_revisions")) + 1) + 24)
+
+
 def gc(max_age_h=None):
-    """Best-effort sweep of workspaces older than the TTL — so a run that died before cleanup
+    """Best-effort sweep of workspaces older than `_gc_age_h` — so a run that died before cleanup
     (a hard activity failure) can't leak clones forever."""
-    max_age_h = GC_MAX_AGE_H if max_age_h is None else max_age_h
+    max_age_h = _gc_age_h() if max_age_h is None else max_age_h
     if not os.path.isdir(WORKSPACES):
         return
     cutoff = time.time() - max_age_h * 3600

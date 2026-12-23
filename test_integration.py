@@ -2165,6 +2165,23 @@ class WorkspaceRoundtripTests(unittest.TestCase):
         self.ws.registry.PROJECTS_FILE = self._orig_proj
         self.ws.WORKSPACES = self._orig_wsdir
 
+    def test_the_sweep_outlasts_the_longest_approval_wait(self):
+        """A resumed chat's clone sits behind the approval gate; deleting it there fails the run
+        the moment someone approves."""
+        def left(gate, revisions, age_h):
+            path = os.path.join(self.ws.WORKSPACES, "web-1", "myrepo")
+            os.makedirs(path, exist_ok=True)
+            old = time.time() - age_h * 3600
+            os.utime(os.path.dirname(path), (old, old))
+            knobs = {"gate_timeout_h": gate, "max_plan_revisions": revisions}
+            with mock.patch.object(config, "setting", side_effect=knobs.__getitem__):
+                self.ws.gc()
+            return os.path.isdir(path)
+        self.assertTrue(left(24, 3, 95))
+        self.assertFalse(left(24, 3, 121))
+        self.assertTrue(left(0, 3, 500))          # no expiry: a month
+        self.assertFalse(left(0, 3, 24 * 31))
+
     def test_provision_edit_push_roundtrip(self):
         import subprocess
         ws = self.ws.provision("myrepo", "wf-rt-1")
@@ -8332,6 +8349,10 @@ class ReaperSweepTests(unittest.TestCase):
     def test_the_reaper_sweeps_old_clones(self):
         self.activities.reap_stuck({})
         self.gc.assert_called_once_with()
+
+    def test_a_failed_clone_sweep_still_surfaces_stuck_runs(self):
+        self.gc.side_effect = OSError("disk")
+        self.assertEqual(self.activities.reap_stuck({})["reaped"], [10, 12])
 
     def test_card_of_an_already_audited_run_moves_but_writes_no_second_row(self):
         """A human terminating a board run writes its terminal row, but the card stays In

@@ -1805,7 +1805,6 @@ def reap_stuck(payload: dict) -> dict:
     never blocks a card it could not check; a later failure can still raise after cards moved."""
     import audit
     import board
-    workspace.gc()            # otherwise only the NEXT clone sweeps, and a quiet week keeps them all
     cfg = board.load()
     board_on = board.enabled(cfg)
     reaped = []
@@ -1903,6 +1902,10 @@ def reap_stuck(payload: dict) -> dict:
         out["unmoved"] = unmoved
     if listed is None:
         out["listing_failed"] = True
+    try:                      # last: otherwise only the NEXT clone sweeps, and a quiet week keeps them all
+        workspace.gc()
+    except Exception as e:  # noqa: BLE001 - housekeeping must not fail the sweep
+        activity.logger.warning(f"reaper: could not clean old clones: {str(e)[:200]}")
     if not board_on:
         out["disabled"] = True
     return out
