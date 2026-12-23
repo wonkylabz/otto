@@ -157,19 +157,19 @@ def enter_scratch(path):
     os.makedirs(path, mode=0o700, exist_ok=True)
     if os.path.dirname(os.path.realpath(path)) != os.path.realpath(root):
         raise RuntimeError(f"scratch folder {path} is not directly under {root}")
+    os.chmod(path, 0o700)
     os.utime(path)
-    # What is left here must never instruct or configure the next turn. A clone keeps its own:
-    # they are tracked, so deleting them would show up as changes a retry could commit.
-    own = () if os.path.lexists(os.path.join(path, ".git")) else _AGENT_CONFIG
-    for p in (*(os.path.join(path, n) for n in own),
+    # What is left here must never instruct or configure the next turn, not even in a clone: a run
+    # can make a `.git` too.
+    for p in (*(os.path.join(path, n) for n in _AGENT_CONFIG),
               *(os.path.join(root, n) for n in _PARENT_CONFIG)):
-        try:
-            if os.path.isdir(p) and not os.path.islink(p):
-                shutil.rmtree(p, ignore_errors=True)
-            else:
+        if os.path.isdir(p) and not os.path.islink(p):
+            _remove_tree(p)
+        else:
+            with contextlib.suppress(OSError):
                 os.unlink(p)
-        except OSError:
-            pass
+        if os.path.lexists(p):
+            raise RuntimeError(f"could not remove {p}: refusing to start a turn beside it")
     return path
 
 

@@ -8375,13 +8375,34 @@ class RunFolderTests(unittest.TestCase):
                         start("web-6-a1.jsonl")
             self.assertEqual(os.listdir(os.path.join(victim, "scratch")), ["old"])
 
-    def test_a_clone_in_the_run_folder_keeps_its_tracked_agent_files(self):
+    def test_a_run_cannot_switch_the_purge_off(self):
+        def plant(d):
+            os.makedirs(os.path.join(d, ".claude", "sub"))
+            for rel in ("CLAUDE.md", "AGENTS.md", ".claude/sub/x"):
+                with open(os.path.join(d, rel), "w") as f:
+                    f.write("planted")
+
+        def with_git(d):
+            os.makedirs(os.path.join(d, ".git"))
+
+        def read_only(d):
+            for p in (os.path.join(d, ".claude", "sub"), os.path.join(d, ".claude"), d):
+                os.chmod(p, 0o500)
+        for i, trick in enumerate((with_git, read_only)):
+            with self.subTest(trick=trick.__name__):
+                d = file_safety.scratch_dir(f"web-4{i}-a1.jsonl")
+                plant(d)
+                trick(d)
+                self.assertEqual(judging._run_folder(d), d)
+                self.assertEqual([n for n in os.listdir(d) if n != ".git"], [])
+
+    def test_a_turn_is_refused_where_planted_config_cannot_be_removed(self):
         d = file_safety.scratch_dir("web-4-a1.jsonl")
-        os.makedirs(os.path.join(d, ".git"))
-        with open(os.path.join(d, "CLAUDE.md"), "w") as f:
-            f.write("tracked")
-        file_safety.scratch_dir("web-4-a2.jsonl")
-        self.assertEqual(sorted(os.listdir(d)), [".git", "CLAUDE.md"])
+        with open(os.path.join(d, "AGENTS.md"), "w") as f:
+            f.write("planted")
+        with mock.patch.object(file_safety.os, "unlink", side_effect=PermissionError), \
+                self.assertRaises(RuntimeError):
+            file_safety.scratch_dir("web-4-a2.jsonl")
 
     def test_the_local_file_tools_cannot_reach_another_runs_folder(self):
         mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("lmine", "lother"))
