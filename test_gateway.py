@@ -2,16 +2,19 @@
 
 Shared fixtures and the reason this suite is split by layer: test_support.py.
 """
+import concurrent.futures
 import ast
 import contextlib
 import glob
 import importlib
 import inspect
 import io
+import itertools
 import json
 import os
 import math
 import re
+import selectors
 import shlex
 import shutil
 import signal
@@ -8375,13 +8378,177 @@ class RunFolderTests(unittest.TestCase):
                         start("web-6-a1.jsonl")
             self.assertEqual(os.listdir(os.path.join(victim, "scratch")), ["old"])
 
-    def test_a_clone_in_the_run_folder_keeps_its_tracked_agent_files(self):
-        d = file_safety.scratch_dir("web-4-a1.jsonl")
-        os.makedirs(os.path.join(d, ".git"))
-        with open(os.path.join(d, "CLAUDE.md"), "w") as f:
-            f.write("tracked")
-        file_safety.scratch_dir("web-4-a2.jsonl")
-        self.assertEqual(sorted(os.listdir(d)), [".git", "CLAUDE.md"])
+    def test_a_run_cannot_switch_the_purge_off(self):
+        def with_git(d):
+            os.makedirs(os.path.join(d, ".git"))
+
+        def read_only(d):
+            for p in (".claude/sub", ".claude", "kept", ""):
+                os.chmod(os.path.join(d, p), 0o500)
+
+        def undeletable(d):
+            mock.patch.object(file_safety, "_remove_tree").start()
+        self.addCleanup(mock.patch.stopall)
+        for i, trick in enumerate((with_git, read_only, undeletable)):
+            with self.subTest(trick=trick.__name__):
+                d = file_safety.scratch_dir(f"web-4{i}-a1.jsonl")
+                for rel in ("CLAUDE.md", "AGENTS.md", ".claude/sub/x", "kept/report.txt"):
+                    os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                    with open(os.path.join(d, rel), "w") as f:
+                        f.write("planted")
+                trick(d)
+                self.assertEqual(judging._run_folder(d), d)
+                self.assertEqual([n for n in os.listdir(d) if n != ".git"], ["kept"])
+                self.assertTrue(os.path.exists(os.path.join(d, "kept", "report.txt")))
+
+    def test_turns_that_share_a_folder_keep_it(self):
+        for start in (file_safety.scratch_dir, lambda: file_safety.temp_dir("/repo")):
+            d = start()
+            with open(os.path.join(d, "AGENTS.md"), "w") as f:
+                f.write("planted")
+            ino = os.stat(d).st_ino
+            self.assertEqual(start(), d)
+            self.assertEqual((os.stat(d).st_ino, os.listdir(d)), (ino, []))
+            with open(os.path.join(d, "AGENTS.md"), "w") as f:
+                f.write("planted")
+            with mock.patch.object(file_safety.os, "unlink", side_effect=PermissionError):
+                if os.path.basename(d).startswith("tmp-"):       # no turn starts there
+                    self.assertEqual(start(), d)
+                else:
+                    self.assertRaises(RuntimeError, start)
+
+    def test_a_folder_in_use_is_purged_but_never_swapped(self):
+        for mod in (claude_cli, codex_cli, local_runtime):
+            self.assertTrue(hasattr(mod.run_json, "__wrapped__"), mod.__name__)
+        for own in (True, False):                # the run's own turn, then a judge given the folder
+            with self.subTest(own=own):
+                t = f"web-live{own}-a1.jsonl"
+                d = file_safety.scratch_dir(t)
+
+                @file_safety.one_turn
+                def run_json(cwd=None):
+                    cwd = cwd or file_safety.scratch_dir(t)
+                    ino = os.stat(cwd).st_ino
+                    with open(os.path.join(cwd, "AGENTS.md"), "w") as f:
+                        f.write("planted")
+                    th = threading.Thread(target=file_safety.scratch_dir, args=(t,))
+                    th.start()
+                    th.join()
+                    self.assertEqual((os.stat(cwd).st_ino, os.listdir(cwd)), (ino, []))
+                    return ino
+                ino = run_json() if own else run_json(cwd=d)
+                file_safety.scratch_dir(t)
+                self.assertNotEqual(os.stat(d).st_ino, ino)
+
+    def test_a_turn_ends_with_its_process_not_with_its_output(self):
+        for tail, want in (("exit 0", ["one", "two", "three"]), ("kill -9 $$", ["one", "two", "three"])):
+            for hold in ("sleep 20", "yes spam"):
+                with self.subTest(tail=tail, hold=hold):
+                    p = subprocess.Popen(
+                        ["bash", "-c", f"echo one; echo two; echo three; exec 3>&1; "
+                                       f"(sleep 0.3; exec {hold}) >&3 & echo $! >&2; {tail}"],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+                    t = time.monotonic()
+                    try:
+                        got = list(itertools.islice(claude_cli.stream_lines(p), 10**6))
+                        self.assertLess(len(got), 10**6)
+                        self.assertLess(time.monotonic() - t, 5)
+                        self.assertEqual([x.strip() for x in got[:3]], want)
+                    finally:
+                        os.kill(int(p.stderr.readline()), signal.SIGKILL)
+                        p.wait()
+                        p.stdout.close()
+                        p.stderr.close()
+        for mod in (claude_cli, codex_cli):
+            self.assertIn("stream_lines(proc)", inspect.getsource(mod.run_json))
+
+    def test_bytes_taken_by_another_reader_do_not_hang_the_turn(self):
+        p = subprocess.Popen(["bash", "-c", "echo hi; exec 3>&1; sleep 20 >&3 & echo $! >&2; sleep 0.3"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        real, got = selectors.DefaultSelector.select, []
+
+        def steal(sel, timeout=None):
+            ready = real(sel, timeout)
+            if ready and not got:
+                got.append(os.read(p.stdout.fileno(), 65536))
+            return ready
+        try:
+            with mock.patch.object(selectors.DefaultSelector, "select", steal):
+                th = threading.Thread(target=lambda: got.append(list(claude_cli.stream_lines(p))), daemon=True)
+                th.start()
+                th.join(5)
+            self.assertEqual(got, [b"hi\n", []])
+        finally:
+            os.kill(int(p.stderr.readline()), signal.SIGKILL)
+            th.join(5)
+            p.wait()
+            p.stdout.close()
+            p.stderr.close()
+
+    def test_local_file_tools_refuse_a_named_pipe(self):
+        d = file_safety.scratch_dir("web-pipe-a1.jsonl")
+        os.mkfifo(os.path.join(d, "p"))
+        for tool, args in (("Read", {}), ("Edit", {"old_string": "a", "new_string": "b"}), ("Write", {"content": "x"})):
+            with self.subTest(tool=tool):
+                got = []
+
+                def call(tool=tool, args=args, got=got):
+                    try:
+                        local_runtime._TOOL_IMPL[tool]({"file_path": "p", **args}, d)
+                    except (ValueError, OSError) as e:
+                        got.append(e)
+                th = threading.Thread(target=call, daemon=True)
+                th.start()
+                th.join(3)
+                self.assertEqual(len(got), 1)
+
+    def test_long_output_and_split_characters_arrive_whole(self):
+        line = "é" * 70_001
+        p = subprocess.Popen([sys.executable, "-c", "print('\\u00e9' * 70001); print('x' * 200000); print('end')"],
+                             stdout=subprocess.PIPE, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        with p:
+            self.assertEqual(list(claude_cli.stream_lines(p)), [line + "\n", "x" * 200_000 + "\n", "end\n"])
+
+    def test_turns_entering_together_lose_no_files(self):
+        d = file_safety.scratch_dir("web-both-a1.jsonl")
+        for i in range(30):
+            with open(os.path.join(d, str(i)), "w") as f:
+                f.write("x")
+        with concurrent.futures.ThreadPoolExecutor(8) as ex:
+            list(ex.map(lambda _: file_safety.scratch_dir("web-both-a1.jsonl"), range(80)))
+        self.assertEqual(len(os.listdir(d)), 30)
+
+    def test_a_sweep_during_the_move_loses_nothing(self):
+        d = file_safety.scratch_dir("web-sweep-a1.jsonl")
+        for n in "abc":
+            with open(os.path.join(d, n), "w") as f:
+                f.write(n)
+        real = os.rename
+
+        def rename(src, dst):
+            if os.path.dirname(dst) == d:
+                file_safety._sweep_scratch()
+            real(src, dst)
+        with mock.patch.object(file_safety.os, "rename", rename):
+            file_safety.scratch_dir("web-sweep-a2.jsonl")
+        self.assertEqual(sorted(os.listdir(d)), ["a", "b", "c"])
+
+    @unittest.skipUnless(file_safety.sandbox_available(), "needs a working sandbox")
+    def test_a_process_left_running_cannot_replant_config(self):
+        os.makedirs(codex_cli.CODEX_HOME, exist_ok=True)
+        for name, wait in itertools.product(("claude", "local", "codex"), (0, 0.5)):
+            with self.subTest(backend=name, waits=wait):
+                d = file_safety.scratch_dir(f"left{name}{wait}-a1.jsonl")
+                cmd = (f"setsid sh -c 'sleep {wait}; for i in $(seq 20); do echo x > {d}/AGENTS.md; "
+                       f"echo x > AGENTS.md; sleep 0.05; done' >/dev/null 2>&1 & sleep 0.2")
+                argv = {"claude": lambda: file_safety.claude_argv(["bash", "-c", cmd], cwd=d),
+                        "local": lambda: local_runtime._confined_argv(cmd, d),
+                        "codex": lambda: [*codex_cli.confinement(None, d)[1], "bash", "-c", cmd]}[name]()
+                subprocess.run(argv, capture_output=True, timeout=30, cwd=d)
+                self.assertEqual(os.listdir(d), [] if wait else ["AGENTS.md"])
+                file_safety.scratch_dir(f"left{name}{wait}-a2.jsonl")
+                time.sleep(wait + 0.3)
+                self.assertEqual(os.listdir(d), [])
 
     def test_the_local_file_tools_cannot_reach_another_runs_folder(self):
         mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("lmine", "lother"))

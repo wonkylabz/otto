@@ -13,6 +13,7 @@ usage / session_id / is_error), so run_json's return contract is unchanged and c
 import json
 import os
 import re
+import selectors
 import signal
 import subprocess
 import threading
@@ -485,6 +486,43 @@ def watch_abort(proc, abort):
     threading.Thread(target=_abort_watch, daemon=True).start()
 
 
+_AFTER_EXIT_BYTES = 1 << 20      # more than a pipe holds
+
+
+def stream_lines(proc):
+    """The child's stdout by line, ending when the CHILD does. EOF alone is not enough: a process
+    it left behind can hold the pipe open, and the turn would never end."""
+    try:
+        fd = proc.stdout.fileno()
+    except (AttributeError, OSError):        # not a real pipe
+        yield from proc.stdout
+        return
+    os.set_blocking(fd, False)      # a process left behind can take the bytes select just saw
+    parts, after = [], 0            # parts: the line so far, joined once so a long one stays cheap
+    with selectors.DefaultSelector() as sel:
+        sel.register(fd, selectors.EVENT_READ)
+        while after < _AFTER_EXIT_BYTES:
+            dead = proc.poll() is not None        # before the read: then all it wrote is in the pipe
+            if not sel.select(0 if dead else 0.5):
+                if dead:
+                    break
+                continue
+            try:
+                chunk = os.read(fd, 65536)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                break
+            after += len(chunk) if dead else 0
+            *lines, rest = chunk.split(b"\n")
+            for line in lines:
+                yield b"".join((*parts, line)).decode("utf-8", "replace") + "\n"
+                parts = []
+            parts.append(rest)
+    if any(parts):
+        yield b"".join(parts).decode("utf-8", "replace")
+
+
 def drain_stderr(proc):
     """Start draining the child's stderr. Returns (thread, buf); `buf[0]` holds the text once
     joined. Unread, a chatty child fills the pipe buffer and blocks on its own write."""
@@ -525,6 +563,7 @@ def _note_tools(event, seen, worked, failed):
         pass
 
 
+@file_safety.one_turn
 def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_path=None,
              resume_session=None, system_context=None, cwd=None, transcript=None,
              on_event=None, abort=None, meta=None, permission_mode=None,
@@ -737,7 +776,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
     seen, worked, failed = {}, set(), set()
     partial = PartialSink(transcript)
     try:
-        for line in proc.stdout:
+        for line in stream_lines(proc):
             if line.startswith('{"type":"stream_event"'):
                 try:
                     _feed_partial(partial, json.loads(line))
