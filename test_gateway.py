@@ -8376,33 +8376,53 @@ class RunFolderTests(unittest.TestCase):
             self.assertEqual(os.listdir(os.path.join(victim, "scratch")), ["old"])
 
     def test_a_run_cannot_switch_the_purge_off(self):
-        def plant(d):
-            os.makedirs(os.path.join(d, ".claude", "sub"))
-            for rel in ("CLAUDE.md", "AGENTS.md", ".claude/sub/x"):
-                with open(os.path.join(d, rel), "w") as f:
-                    f.write("planted")
-
         def with_git(d):
             os.makedirs(os.path.join(d, ".git"))
 
         def read_only(d):
-            for p in (os.path.join(d, ".claude", "sub"), os.path.join(d, ".claude"), d):
-                os.chmod(p, 0o500)
-        for i, trick in enumerate((with_git, read_only)):
+            for p in (".claude/sub", ".claude", "kept", ""):
+                os.chmod(os.path.join(d, p), 0o500)
+
+        def undeletable(d):
+            mock.patch.object(file_safety, "_remove_tree").start()
+        self.addCleanup(mock.patch.stopall)
+        for i, trick in enumerate((with_git, read_only, undeletable)):
             with self.subTest(trick=trick.__name__):
                 d = file_safety.scratch_dir(f"web-4{i}-a1.jsonl")
-                plant(d)
+                for rel in ("CLAUDE.md", "AGENTS.md", ".claude/sub/x", "kept/report.txt"):
+                    os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                    with open(os.path.join(d, rel), "w") as f:
+                        f.write("planted")
                 trick(d)
                 self.assertEqual(judging._run_folder(d), d)
-                self.assertEqual([n for n in os.listdir(d) if n != ".git"], [])
+                self.assertEqual([n for n in os.listdir(d) if n != ".git"], ["kept"])
+                self.assertTrue(os.path.exists(os.path.join(d, "kept", "report.txt")))
 
-    def test_a_turn_is_refused_where_planted_config_cannot_be_removed(self):
-        d = file_safety.scratch_dir("web-4-a1.jsonl")
-        with open(os.path.join(d, "AGENTS.md"), "w") as f:
-            f.write("planted")
-        with mock.patch.object(file_safety.os, "unlink", side_effect=PermissionError), \
-                self.assertRaises(RuntimeError):
-            file_safety.scratch_dir("web-4-a2.jsonl")
+    def test_turns_that_share_a_folder_keep_it(self):
+        for start in (file_safety.scratch_dir, lambda: file_safety.temp_dir("/repo")):
+            d = start()
+            with open(os.path.join(d, "AGENTS.md"), "w") as f:
+                f.write("planted")
+            ino = os.stat(d).st_ino
+            self.assertEqual(start(), d)
+            self.assertEqual((os.stat(d).st_ino, os.listdir(d)), (ino, []))
+
+    @unittest.skipUnless(file_safety.sandbox_available(), "needs a working sandbox")
+    def test_a_process_left_running_cannot_replant_config(self):
+        os.makedirs(codex_cli.CODEX_HOME, exist_ok=True)
+        for name in ("claude", "local", "codex"):
+            with self.subTest(backend=name):
+                d = file_safety.scratch_dir(f"left{name}-a1.jsonl")
+                cmd = (f"setsid sh -c 'for i in $(seq 40); do echo x > {d}/AGENTS.md; echo x > AGENTS.md; "
+                       f"sleep 0.05; done' >/dev/null 2>&1 & sleep 0.2")
+                argv = {"claude": lambda: file_safety.claude_argv(["bash", "-c", cmd], cwd=d),
+                        "local": lambda: local_runtime._confined_argv(cmd, d),
+                        "codex": lambda: [*codex_cli.confinement(None, d)[1], "bash", "-c", cmd]}[name]()
+                subprocess.run(argv, capture_output=True, timeout=30, cwd=d)
+                self.assertIn("AGENTS.md", os.listdir(d))
+                file_safety.scratch_dir(f"left{name}-a2.jsonl")
+                time.sleep(0.4)
+                self.assertEqual(os.listdir(d), [])
 
     def test_the_local_file_tools_cannot_reach_another_runs_folder(self):
         mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("lmine", "lother"))

@@ -63,6 +63,7 @@ import uuid
 import api_auth
 import config
 import storage
+from ui import trace
 
 # Extra paths from the operator, `os.pathsep`-separated. Additive only — there is deliberately
 # no way to REMOVE a built-in entry, since the env of a run is exactly what a compromised run
@@ -99,12 +100,15 @@ _AGENT_CONFIG = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.m
 _PARENT_CONFIG = (*_AGENT_CONFIG, ".git")
 
 
+_SHARED = "_shared"
+
+
 def scratch_dir(transcript=None, session=None):
     """The working folder for a run anchored to no repo: its own, shared by its retries, and the
     one `session` ran in for a follow-up. Never the worker's cwd, which is the live checkout. A
     call with no transcript (the cheap tiers) shares one, so its prompt cache keeps hitting."""
     _sweep_scratch()
-    run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
+    run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or _SHARED
     name = storage.read_json(_sessions_path(), {}).get(session) if session else None
     if not (isinstance(name, str) and re.fullmatch(r"\w[^/\0]*", name)):
         name = None
@@ -157,20 +161,46 @@ def enter_scratch(path):
     os.makedirs(path, mode=0o700, exist_ok=True)
     if os.path.dirname(os.path.realpath(path)) != os.path.realpath(root):
         raise RuntimeError(f"scratch folder {path} is not directly under {root}")
-    os.chmod(path, 0o700)
     os.utime(path)
     # What is left here must never instruct or configure the next turn, not even in a clone: a run
-    # can make a `.git` too.
-    for p in (*(os.path.join(path, n) for n in _AGENT_CONFIG),
+    # can make a `.git` too. Turns share the temp and `_shared` folders, so those are only purged.
+    name = os.path.basename(path)
+    alone = name != _SHARED and not name.startswith(_TEMP)
+    if alone and os.listdir(path):
+        _renew(path)
+    for p in (*(os.path.join(path, n) for n in (() if alone else _AGENT_CONFIG)),
               *(os.path.join(root, n) for n in _PARENT_CONFIG)):
         if os.path.isdir(p) and not os.path.islink(p):
             _remove_tree(p)
         else:
             with contextlib.suppress(OSError):
                 os.unlink(p)
-        if os.path.lexists(p):
-            raise RuntimeError(f"could not remove {p}: refusing to start a turn beside it")
     return path
+
+
+def _renew(path):
+    """A new folder at `path` with the old one's files, minus agent config. Deleting in place is not
+    enough: a process the last turn left running puts it back, but its mount is the old folder."""
+    old = os.path.join(config.SCRATCH_DIR, _GONE + uuid.uuid4().hex)
+    os.rename(path, old)
+    os.mkdir(path, 0o700)
+    os.chmod(old, 0o700)
+    skip = {n.casefold() for n in _AGENT_CONFIG}
+    for n in os.listdir(old):
+        if n.casefold() in skip:
+            continue
+        src, dst = os.path.join(old, n), os.path.join(path, n)
+        try:
+            try:
+                os.rename(src, dst)
+            except PermissionError:          # moving a folder needs write access to it
+                if os.path.islink(src):
+                    raise
+                os.chmod(src, 0o700)
+                os.rename(src, dst)
+        except OSError as e:
+            trace("SCRATCH", f"{n} could not be kept for the next turn: {e}")
+    _remove_tree(old)
 
 
 def foreign_scratch(path, cwd):

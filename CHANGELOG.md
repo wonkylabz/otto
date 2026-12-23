@@ -13,7 +13,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Security
 
-- **A run can no longer leave instructions for its own retry, follow-up or judge.** Otto removes files such as `AGENTS.md`, `CLAUDE.md` and `.claude` from a run's folder before the next turn, but skipped that when the folder held a `.git`, which a run can create itself, and missed folders made read-only. It now always removes them, and refuses to start a turn where it can't. This covers runs with no repo of their own; repo runs keep their repo's files. If such a run clones a repo straight into its folder, that repo's own copies are removed too, so check a commit made from there for deletions. Restart the worker to pick it up.
+- **A run can no longer leave agent instructions for its own retry, follow-up or judge.** Otto removes `AGENTS.md`, `CLAUDE.md`, `.claude` and similar files from a run's folder before the next turn. A run could avoid that by creating a `.git`, making the folder read-only, or leaving a process behind that put them back. Each turn now gets a new folder at the same path, with the run's other files moved into it. On macOS, or on Linux without `bwrap`, a leftover process can still put them back. Git's own settings in a `.git` are kept. This covers runs with no repo of their own; repo runs keep their repo's files. If such a run clones a repo straight into its folder, that repo's own copies are removed too, so check a commit made from there for deletions. Restart the worker to pick it up.
 
 ## [0.19.0] - 2026-12-23
 
