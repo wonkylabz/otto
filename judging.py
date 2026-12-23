@@ -402,7 +402,10 @@ def _run_folder(workdir):
     anything else is a project, which `project` already names."""
     if not workdir or os.path.dirname(workdir) != config.SCRATCH_DIR or not os.path.isdir(workdir):
         return None
-    return file_safety.enter_scratch(workdir)      # purged: the run must not brief its own judge
+    try:
+        return file_safety.enter_scratch(workdir)  # purged: the run must not brief its own judge
+    except (OSError, RuntimeError):
+        return None
 
 
 def verify(request, cap, result, project=None, local=False, unattended=False, audience=None,

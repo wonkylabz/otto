@@ -856,7 +856,7 @@ DATA_DIR = os.path.join(_HERE, "data")
 
 # Where a run with no repo of its own starts. Outside the checkout, whose files are the live service.
 # Not configurable: `file_safety.scratch_dir` deletes agent config it finds there.
-SCRATCH_DIR = os.path.expanduser("~/.local/state/otto/scratch")
+SCRATCH_DIR = os.path.expanduser("~/.otto/scratch")
 
 
 def mcp_config_path(name):

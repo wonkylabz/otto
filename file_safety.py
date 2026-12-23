@@ -52,8 +52,6 @@ the list has to be handed to the executor instead.
 import contextlib
 import contextvars
 import glob as globmod
-import itertools
-import json
 import os
 import re
 import shutil
@@ -62,6 +60,7 @@ import time
 
 import api_auth
 import config
+import storage
 
 # Extra paths from the operator, `os.pathsep`-separated. Additive only — there is deliberately
 # no way to REMOVE a built-in entry, since the env of a run is exactly what a compromised run
@@ -102,25 +101,52 @@ def scratch_dir(transcript=None, session=None):
     """The working folder for a run anchored to no repo: its own, shared by its retries, and the
     one `session` ran in for a follow-up. Never the worker's cwd, which is the live checkout. A
     call with no transcript (the cheap tiers) shares one, so its prompt cache keeps hitting."""
+    _check_scratch_root()
     _sweep_scratch()
     run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
-    return enter_scratch(_session_scratch(session) or os.path.join(config.SCRATCH_DIR, run))
+    name = storage.read_json(_sessions_path(), {}).get(session) if session else None
+    return enter_scratch(os.path.join(config.SCRATCH_DIR, name or run))
+
+
+def _sessions_path():
+    return os.path.join(config.DATA_DIR, "scratch_sessions.json")
+
+
+def remember_scratch(session, path):
+    """Which folder `session` worked in, so a follow-up (a new run id) goes back to its files. In
+    Otto's own store, which no run can write."""
+    def put(d):
+        d[session] = os.path.basename(path)
+        return {s: n for s, n in d.items() if os.path.isdir(os.path.join(config.SCRATCH_DIR, n))}
+    storage.mutate_json(_sessions_path(), put, {})
+
+
+def _check_scratch_root():
+    """The worker sweeps and purges here outside any sandbox, so a root (or its parent) swapped
+    for a link would aim those deletes at someone else's files. Refuse instead."""
+    root = config.SCRATCH_DIR
+    code = os.path.realpath(_code_root()) + os.sep
+    if (os.path.islink(root) or os.path.islink(os.path.dirname(root))
+            or (os.path.realpath(root) + os.sep).startswith(code)):
+        raise RuntimeError(f"{root} is a link or inside Otto's checkout: refusing to run there")
 
 
 def enter_scratch(path):
     """`path`, made safe to start a turn in. This runs in the worker, outside any sandbox, on a
     folder a run could write, so it never follows a link out of the scratch folder."""
+    _check_scratch_root()
     root = config.SCRATCH_DIR
     os.makedirs(root, mode=0o700, exist_ok=True)
     if os.path.islink(path):
         os.unlink(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
-    real = os.path.realpath(path)
-    if os.path.dirname(real) != os.path.realpath(root) or _is_code_cwd(real):
-        raise RuntimeError(f"scratch folder {path} resolves outside {root}: refusing to run in it")
+    if os.path.dirname(os.path.realpath(path)) != os.path.realpath(root):
+        raise RuntimeError(f"scratch folder {path} is not directly under {root}")
     os.utime(path)
-    # What is left here must never instruct or configure the next turn.
-    for p in (*(os.path.join(path, n) for n in _AGENT_CONFIG),
+    # What is left here must never instruct or configure the next turn. A clone keeps its own:
+    # they are tracked, so deleting them would show up as changes a retry could commit.
+    own = () if os.path.lexists(os.path.join(path, ".git")) else _AGENT_CONFIG
+    for p in (*(os.path.join(path, n) for n in own),
               *(os.path.join(root, n) for n in _PARENT_CONFIG)):
         try:
             if os.path.isdir(p) and not os.path.islink(p):
@@ -132,6 +158,15 @@ def enter_scratch(path):
     return path
 
 
+def foreign_scratch(path, cwd):
+    """Is `path` in another run's scratch folder? The sandboxes hide those; the local backend's
+    in-process file tools never enter one, so they ask."""
+    root = os.path.realpath(config.SCRATCH_DIR)
+    real, own = os.path.realpath(os.path.expanduser(path)), os.path.realpath(cwd or os.sep)
+    return (real.startswith(root + os.sep)
+            and not (os.path.dirname(own) == root and (real + os.sep).startswith(own + os.sep)))
+
+
 def scratch_mounts(cwd, bind="--bind"):
     """bwrap mounts leaving a run only its OWN scratch folder: the others hold other people's
     output, and one it could write to is one it could swap for a link."""
@@ -140,24 +175,6 @@ def scratch_mounts(cwd, bind="--bind"):
         return []
     real = os.path.realpath(cwd) if cwd else ""
     return ["--tmpfs", root, *([bind, real, real] if os.path.dirname(real) == root else [])]
-
-
-def _session_scratch(session):
-    """The scratch folder a Claude session was created in, read from its own history."""
-    if not session:
-        return None
-    for p in globmod.glob(os.path.join(_home(), ".claude", "projects", "*",
-                                       globmod.escape(session) + ".jsonl")):
-        try:
-            with open(p, encoding="utf-8", errors="replace") as f:
-                cwds = [json.loads(ln).get("cwd") for ln in itertools.islice(f, 50) if '"cwd"' in ln]
-        except (OSError, ValueError, AttributeError):
-            continue
-        if cwds and isinstance(cwds[0], str):
-            real = os.path.realpath(cwds[0])
-            if os.path.dirname(real) == os.path.realpath(config.SCRATCH_DIR):
-                return os.path.join(config.SCRATCH_DIR, os.path.basename(real))
-    return None
 
 
 def _sweep_scratch():
@@ -470,7 +487,8 @@ def read_denied_globs(allow_cwd=None):
 def is_read_denied(path, allow_cwd=None):
     """Would a read of `path` be refused? Same matching as `is_denied`, against the read set —
     the local runtime needs to ask, since `claude -p`'s permission system never sees its tools."""
-    return _matches_any(path, read_denied_globs(allow_cwd=allow_cwd))
+    return (foreign_scratch(path, allow_cwd)
+            or _matches_any(path, read_denied_globs(allow_cwd=allow_cwd)))
 
 
 # --- confining a SUBPROCESS to the deny set (issue #115) ---------------------------------
@@ -583,7 +601,8 @@ def claude_argv(cmd, cwd=None, keep=()):
     # Last, so an argv file inside a masked directory is bound back over the mask.
     kept = [a for p in sorted(keep) if os.path.isfile(p) for a in ("--ro-bind", p, p)]
     return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent",
-            *([] if _is_code_cwd(cwd) else _pin_ancestors([os.path.join(_code_root(), "**")])),
+            *_pin_ancestors([os.path.join(d, "**") for d in (config.SCRATCH_DIR, _code_root())
+                             if d == config.SCRATCH_DIR or not _is_code_cwd(cwd)]),
             *code_mounts(cwd), *scratch_mounts(cwd), *data,
             *mounts, *kept,
             "--", *cmd]
@@ -906,7 +925,7 @@ def is_denied(path, allow_cwd=None):
     knows one of them is off on this platform (macOS `/tmp` and `/var` are symlinks into
     `/private`, so a run whose cwd is a temp dir defeated the local-backend guard entirely)."""
     # The globs can only name what the checkout holds today; a new package is as dangerous.
-    if not _is_code_cwd(allow_cwd) and _is_code_cwd(path):
+    if not _is_code_cwd(allow_cwd) and _is_code_cwd(path) or foreign_scratch(path, allow_cwd):
         return True
     return _matches_any(path, denied_globs(allow_cwd=allow_cwd))
 

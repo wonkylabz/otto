@@ -509,6 +509,7 @@ def _t_grep(args, cwd):
 
 def _t_glob(args, cwd):
     hits = globmod.glob(os.path.join(cwd or os.getcwd(), args["pattern"]), recursive=True)
+    hits = [h for h in hits if not file_safety.foreign_scratch(h, cwd)]
     return "\n".join(sorted(hits)[:500]) or "(no matches)"
 
 
@@ -1408,7 +1409,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
     400 and no observable change, so a server that does not implement it ignores it silently. Sent
     only when a level is set, so an endpoint that rejects unknown fields is unaffected by default."""
     m = model_entry or {}
-    cwd = cwd or file_safety.scratch_dir(transcript)
+    cwd = cwd or file_safety.scratch_dir(transcript, resume_session)
     # Normalized once, here, not per turn — and via the same normalizer the Claude backend uses,
     # so "default" means "send no field" on both backends rather than a level named twice.
     effort_level = config.effort_level(effort)

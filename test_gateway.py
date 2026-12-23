@@ -8202,13 +8202,6 @@ class RunFolderTests(unittest.TestCase):
             self.assertEqual(file_safety.scratch_dir("web-6-a1.jsonl"), d)
             self.assertFalse(os.path.islink(d))
             self.assertTrue(os.path.exists(keep))
-            # The parent itself swapped: nothing under it can be trusted, so no turn starts.
-            os.makedirs(os.path.join(victim, "real"))
-            os.symlink(os.path.join(victim, "real"), os.path.join(victim, "link"))
-            with mock.patch.object(file_safety, "_code_root", lambda: os.path.realpath(victim)), \
-                    mock.patch.object(config, "SCRATCH_DIR", os.path.join(victim, "link")), \
-                    self.assertRaises(RuntimeError):
-                file_safety.scratch_dir("web-6-a1.jsonl")
 
     def test_a_sandboxed_run_sees_only_its_own_folder(self):
         if not file_safety.sandbox_available():
@@ -8216,8 +8209,9 @@ class RunFolderTests(unittest.TestCase):
         mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("mine", "other"))
         with open(os.path.join(other, "secret.txt"), "w") as f:
             f.write("theirs")
+        top = os.path.dirname(config.SCRATCH_DIR)
         cmd = (f"ls -A {other} {os.path.dirname(other)}; rm -rf {other}; ln -s / {other}; "
-               f"mv {mine} {mine}2; echo hi > {mine}/out.txt; true")
+               f"mv {mine} {mine}2; mv {top} {top}2; echo hi > {mine}/out.txt; true")
         os.makedirs(codex_cli.CODEX_HOME, exist_ok=True)
         guard = codex_cli.confinement(codex_cli.PLAN_SANDBOX, mine)[1]
         for name, argv in {"claude": file_safety.claude_argv(["bash", "-c", cmd], cwd=mine),
@@ -8254,19 +8248,55 @@ class RunFolderTests(unittest.TestCase):
             engine.verify("q", cap, "saved to report.md", workdir=d, project="/repo")
         self.assertEqual(seen, [d, None, "/repo"])
 
-    def test_a_follow_up_returns_to_its_sessions_folder_and_no_other(self):
+    def test_a_follow_up_returns_to_its_sessions_folder_on_every_backend(self):
         d = file_safety.scratch_dir("web-7-a1.jsonl")
-        with tempfile.TemporaryDirectory() as home, \
-                mock.patch.object(file_safety, "_home", lambda: home):
-            proj = os.path.join(home, ".claude", "projects", "p")
-            os.makedirs(proj)
-            for sid, cwd in (("mine", d), ("old", self.ROOT)):
-                with open(os.path.join(proj, sid + ".jsonl"), "w") as f:
-                    f.write('{"type":"queue"}\n' + json.dumps({"cwd": cwd}) + "\n")
-            self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "mine"), d)
-            other = os.path.join(config.SCRATCH_DIR, "web-8")
-            self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "old"), other)
-            self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "gone"), other)
+        file_safety.remember_scratch("mine", d)
+        file_safety.remember_scratch("evil", os.path.join(config.SCRATCH_DIR, "gone"))
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "mine"), d)
+        other = os.path.join(config.SCRATCH_DIR, "web-8")
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "unknown"), other)
+        self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "evil"), other)
+        for mod in (claude_cli, codex_cli, local_runtime):
+            self.assertIn("file_safety.scratch_dir(transcript, resume_session)",
+                          inspect.getsource(mod.run_json))
+
+    def test_a_scratch_root_that_leads_elsewhere_stops_before_anything_is_deleted(self):
+        with tempfile.TemporaryDirectory() as top:
+            victim = os.path.join(top, "victim")
+            os.makedirs(os.path.join(victim, "scratch", "old"))
+            past = time.time() - 90 * 86400
+            os.utime(os.path.join(victim, "scratch", "old"), (past, past))
+            os.symlink(victim, os.path.join(top, ".otto"))
+            os.makedirs(os.path.join(top, "p"))
+            os.symlink(os.path.join(victim, "scratch"), os.path.join(top, "p", "scratch"))
+            for root in (os.path.join(top, ".otto", "scratch"), os.path.join(top, "p", "scratch"),
+                         os.path.join(self.ROOT, "data", "x", "scratch")):
+                with self.subTest(root=root), mock.patch.object(config, "SCRATCH_DIR", root), \
+                        self.assertRaises(RuntimeError):
+                    file_safety.scratch_dir("web-6-a1.jsonl")
+            self.assertEqual(os.listdir(os.path.join(victim, "scratch")), ["old"])
+
+    def test_a_clone_in_the_run_folder_keeps_its_tracked_agent_files(self):
+        d = file_safety.scratch_dir("web-4-a1.jsonl")
+        os.makedirs(os.path.join(d, ".git"))
+        with open(os.path.join(d, "CLAUDE.md"), "w") as f:
+            f.write("tracked")
+        file_safety.scratch_dir("web-4-a2.jsonl")
+        self.assertEqual(sorted(os.listdir(d)), [".git", "CLAUDE.md"])
+
+    def test_the_local_file_tools_cannot_reach_another_runs_folder(self):
+        mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("lmine", "lother"))
+        for d in (mine, other):
+            with open(os.path.join(d, "f.txt"), "w") as f:
+                f.write("words")
+        theirs = os.path.join(other, "f.txt")
+        self.assertTrue(file_safety.is_read_denied(theirs, allow_cwd=mine))
+        self.assertTrue(file_safety.is_denied(theirs, allow_cwd=mine))
+        self.assertFalse(file_safety.is_read_denied(os.path.join(mine, "f.txt"), allow_cwd=mine))
+        self.assertFalse(file_safety.is_denied(os.path.join(mine, "f.txt"), allow_cwd=mine))
+        hits = local_runtime._t_glob({"pattern": "../l*/f.txt"}, mine)
+        self.assertIn("lmine", hits)
+        self.assertNotIn("lother", hits)
 
     def test_idle_run_folders_are_swept_and_live_ones_kept(self):
         old, live = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("idle", "live"))
