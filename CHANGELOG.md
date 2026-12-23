@@ -25,6 +25,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **Data health no longer flags a project workstream as sprawl.** A workstream you filed many ticket chats under (one ticket each) showed up in Audit → Data as "N refs (> 10)" with no fix, and came back with every new ticket. A chat that names too many tickets is still flagged, with its Detach fix. Restart the server to pick it up.
 - **A long QA or review report is now judged whole.** The judge read only its first 6,000 characters, so it stopped good PRs for a report that "cuts off" or a check it "never shows". It now reads 12,000, and a longer report keeps its start and its closing verdict, with the cut marked. Restart the worker to pick it up.
 - **The factory no longer pushes "Otto needs you" for a ticket it is about to retry itself.** The Needs-you board already hid those cards, but the phone push never checked. A reason the factory can't handle, a held factory or a stopped one still pushes. Restart the worker to pick it up.
 - **Quiet hours now hold "Otto needs you", stuck-run and "factory stopped" pushes.** They are about runs that are already over, so they arrive as one push when quiet hours end, without waiting for the daily digest hour. Approvals and questions still ring at any hour, because a run is waiting on them. Restart the worker to pick it up.

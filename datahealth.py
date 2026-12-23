@@ -67,9 +67,8 @@ def _workstreams():
                 out.append(_finding("workstream_refs_drift", r["title"],
                                     f"stored {len(stored)} refs, its chats give {len(now)}",
                                     "Re-derive", r["id"], workstreams.rebuild))
-            if len(stored) > REF_SPRAWL:
-                out.append(_finding("ref_sprawl", f"workstream: {r['title']}",
-                                    f"{len(stored)} refs (> {REF_SPRAWL})"))
+    # No workstream-level sprawl: its refs are its chats' union, so sprawl is either a chat's
+    # (flagged above) or many one-ticket chats, a project filed on purpose (79 refs, 2026-12-23).
     return out
 
 
