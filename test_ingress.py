@@ -6585,7 +6585,7 @@ const getComputedStyle=()=>({overflowX:"auto",overflowY:"auto"});
 b.closest=()=>m;   // b sits in the dialog's body, a in its header
 const m=el("m",{hidden:false, matches:()=>true, contains:x=>[box,a,b,area].includes(x), querySelector:s=>s===".modalBox"?box:null,
   querySelectorAll:s=>s.startsWith("a[href]")?(extra?[a,off,b,area]:[a,off,b]):s.startsWith(".modalBody")?[area]:[]});
-const focusAgain=()=>{};
+const again=[], focusAgain=x=>again.push(x.id);
 const document={activeElement:opener, body:el("body"), addEventListener:(k,f)=>on[k]=f,
   querySelectorAll:s=>s.startsWith(".modalOverlay")?[m]:[]};
 let fire; const watched=[];
@@ -6600,11 +6600,16 @@ ASK_DONE=()=>{}; document.activeElement=opener; tab(false); ASK_DONE=null; docum
 document.activeElement=document.body; tab(false);                      // repainted: on into the body
 extra=true; area.scrollWidth=99; document.activeElement=b; tab(false); seen.push(area.tabIndex);
 a.blur=()=>{}; document.activeElement=a;
-m.hidden=true; fire([{type:"attributes", target:m}]); seen.push(document.activeElement.id, watched);
+m.hidden=true; fire([{type:"attributes", target:m}]); seen.push(document.activeElement.id, [...watched]);
+m.hidden=false; document.activeElement=opener; fire([{type:"attributes", target:m}]);   // a save that repaints the opener away
+opener.isConnected=false; document.activeElement=document.body; again.length=0;
+m.hidden=true; fire([{type:"attributes", target:m}]); seen.push([...again]);
+area.scrollWidth=10; area.scrollHeight=99; area.tabIndex=-1; m.hidden=false; document.activeElement=b; tab(false); seen.push(area.tabIndex);
 console.log(JSON.stringify(seen));""")
         self.assertEqual(got, ["box", ["b", True], ["a", True], ["a", True], ["b", True],
                                ["a", False], ["opener", False], ["b", True], ["b", False], 0, "opener",
-                               [["body", False], ["m", True], ["m", True], ["m", True]]])
+                               [["body", False], ["m", True], ["m", True], ["m", True]],
+                               ["opener"], ["b", False], 0])
 
 
 class EstopUiTests(unittest.TestCase):
