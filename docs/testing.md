@@ -49,6 +49,9 @@ nothing" trap from the other direction.
 Unit tests only assert a prompt *contains* a clause, never that the model still *obeys* it.
 The corpus is the other half.
 
+- `python3 regress.py --only hostile --unfenced` — replay without the shared `|||` data
+  markers. A case that passes both ways is not evidence for them, and the output says when a prompt
+  had none. Fences a prompt spells out itself stay.
 - `python3 regress.py` — cheap tier, ~2min
 - `--tier all` — real `claude -p`, ~10min
 - `--only <prefix>`, `-n <N>` — narrow a run

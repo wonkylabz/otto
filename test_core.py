@@ -5047,6 +5047,22 @@ class JudgeStabilityHarnessTests(unittest.TestCase):
         edge = regress.stability_stats([True] * 7 + [False] * 3, None)
         self.assertEqual((edge["flip"], edge["wrong"]), (0.3, None))
 
+    def test_unfenced_drops_the_data_markers_from_every_prompt(self):
+        """In a child process: it patches every loaded module, and must not outlive the check."""
+        code = ("import test_support; test_support.redirect_live_state()\n"
+                "import regress, gateway, engine, memory, regress_cases as rc\n"
+                "seen = []\n"
+                "gateway.complete = lambda task, prompt, *a, **k: seen.append(prompt) or 'READ'\n"
+                "def ask():\n"
+                "    seen.clear()\n"
+                "    engine.followup_write_intent('hello', rc._cap(), repo='r')\n"
+                "    memory._gc_classify_batch([{'store': 'fact', 'text': 't'}])\n"
+                "    return ['|||' in p for p in seen]\n"
+                "a = ask(); regress._drop_fences(); print(a, ask())\n")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                             cwd=os.path.dirname(os.path.abspath(__file__)), stdin=subprocess.DEVNULL)
+        self.assertEqual(out.stdout.strip().splitlines()[-1:], ["[True, True] [False, False]"], out.stderr[-500:])
+
     def test_corpus_holds_both_known_good_and_known_bad(self):
         import regress_cases
         ids = [f["id"] for f in regress_cases.STABILITY]
