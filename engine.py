@@ -18,6 +18,7 @@ import codex_cli
 import config
 import dispatch
 import error_classifier
+import file_safety
 import gateway
 import ladder
 import local_runtime
@@ -635,6 +636,8 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
             # static allowlist, which is only a floor — see judging.verify's grant block.
             "tools_used": out.get("tools_used") or [],
             "tools_failed": out.get("tools_failed") or [],
+            # Where it worked, so the judge can open the files it says it saved.
+            "workdir": cwd or file_safety.scratch_dir(transcript_path, resume_session),
             # What this attempt put in front of people (a Slack post, a ticket, a PR comment).
             # A retry would repeat it, so the ladder stops instead (ladder.next_step).
             "published": ([] if resume_session else
@@ -794,7 +797,8 @@ def _ladder_core(request, cap, wid, *, recall, project, remember=True, write_esc
                                tools_failed=att.get("tools_failed"),
                                # Mirrored in OttoWorkflow._verify_ladder.
                                steers=att.get("steers"), backend=att.get("backend"),
-                               published_posts=att.get("published_posts")))
+                               published_posts=att.get("published_posts"),
+                               workdir=att.get("workdir")))
         record_attempt(wid, request, cap, result, att["cost"], attempt, verdict,
                        remember=remember and (verdict["passed"] or final),
                        tokens=att.get("tokens"), model=att.get("model"), project=project,

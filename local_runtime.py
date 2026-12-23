@@ -213,6 +213,7 @@ def _bwrap_argv(command, cwd=None):
     read-only AFTER the tmpfs — later mounts win — so the tree is still visible and unwritable."""
     argv = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
             "--tmpfs", "/tmp", "--unshare-pid", "--die-with-parent"]
+    argv += file_safety.scratch_mounts(cwd, "--ro-bind")
     argv += _read_deny_mounts(cwd)
     if cwd and os.path.realpath(cwd).startswith("/tmp/"):
         real = os.path.realpath(cwd)
@@ -247,6 +248,7 @@ def _confined_argv(command, cwd=None):
             "--unshare-user", "--die-with-parent"]
     argv += _write_deny_mounts(cwd)     # before the read masks: a later mount wins
     argv += file_safety.code_mounts(cwd)
+    argv += file_safety.scratch_mounts(cwd)
     argv += _read_deny_mounts(cwd, writable=True)
     argv += file_safety.rebound_write_deny_mounts(cwd)
     if cwd:

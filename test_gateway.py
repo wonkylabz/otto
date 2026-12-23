@@ -8182,7 +8182,75 @@ class RunFolderTests(unittest.TestCase):
         self.assertFalse(file_safety.is_denied(os.path.join(d, "report.txt"), allow_cwd=d))
         self.assertEqual(file_safety.scratch_dir("web-9-plan.jsonl"), d)
         self.assertEqual(os.listdir(d), ["report.txt"])
+        for name in ("AGENTS.md", ".git"):
+            p = os.path.join(config.SCRATCH_DIR, name)
+            with open(p, "w") as f:
+                f.write("planted")
+            self.assertTrue(file_safety.is_denied(p, allow_cwd=d))
+            file_safety.scratch_dir("web-9-a1.jsonl")
+            self.assertFalse(os.path.exists(p), name)
         self.assertNotEqual(file_safety.scratch_dir("web-10-a1.jsonl"), d)
+
+    def test_a_folder_swapped_for_a_link_is_replaced_and_its_target_left_alone(self):
+        d = file_safety.scratch_dir("web-6-a1.jsonl")
+        with tempfile.TemporaryDirectory() as victim:
+            keep = os.path.join(victim, "CLAUDE.md")
+            with open(keep, "w") as f:
+                f.write("theirs")
+            os.rmdir(d)
+            os.symlink(victim, d)
+            self.assertEqual(file_safety.scratch_dir("web-6-a1.jsonl"), d)
+            self.assertFalse(os.path.islink(d))
+            self.assertTrue(os.path.exists(keep))
+            # The parent itself swapped: nothing under it can be trusted, so no turn starts.
+            os.makedirs(os.path.join(victim, "real"))
+            os.symlink(os.path.join(victim, "real"), os.path.join(victim, "link"))
+            with mock.patch.object(file_safety, "_code_root", lambda: os.path.realpath(victim)), \
+                    mock.patch.object(config, "SCRATCH_DIR", os.path.join(victim, "link")), \
+                    self.assertRaises(RuntimeError):
+                file_safety.scratch_dir("web-6-a1.jsonl")
+
+    def test_a_sandboxed_run_sees_only_its_own_folder(self):
+        if not file_safety.sandbox_available():
+            self.skipTest("no usable bwrap")
+        mine, other = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("mine", "other"))
+        with open(os.path.join(other, "secret.txt"), "w") as f:
+            f.write("theirs")
+        cmd = (f"ls -A {other} {os.path.dirname(other)}; rm -rf {other}; ln -s / {other}; "
+               f"mv {mine} {mine}2; echo hi > {mine}/out.txt; true")
+        os.makedirs(codex_cli.CODEX_HOME, exist_ok=True)
+        guard = codex_cli.confinement(codex_cli.PLAN_SANDBOX, mine)[1]
+        for name, argv in {"claude": file_safety.claude_argv(["bash", "-c", cmd], cwd=mine),
+                           "local": local_runtime._confined_argv(cmd, mine),
+                           "plan": local_runtime._bwrap_argv(cmd, mine),
+                           "codex": [*guard, "bash", "-c", cmd]}.items():
+            with self.subTest(backend=name):
+                r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNotIn("secret.txt", r.stdout)
+                self.assertEqual(os.listdir(other), ["secret.txt"])
+                self.assertFalse(os.path.islink(other))
+                out = os.path.join(mine, "out.txt")
+                self.assertEqual(os.path.exists(out), name in ("claude", "local"))
+                if os.path.exists(out):
+                    os.unlink(out)
+
+    def test_the_judge_reads_in_the_folder_the_run_saved_to(self):
+        d, seen = file_safety.scratch_dir("web-5-a1.jsonl"), []
+        cap = registry.Capability("agent", "reader", "answers")
+        cap.risk = "read"
+
+        def tools(task, prompt, *, tools, cwd=None):
+            seen.append(cwd)
+            return "PASS"
+        real = config.setting
+        with mock.patch.object(gateway, "complete_tools", tools), \
+                mock.patch.object(config, "setting",
+                                  lambda n: "on" if n == "judge_tools" else real(n)):
+            engine.verify("q", cap, "saved to report.md", workdir=d)
+            engine.verify("q", cap, "saved to report.md", workdir="/etc")
+            engine.verify("q", cap, "saved to report.md", workdir=d, project="/repo")
+        self.assertEqual(seen, [d, None, "/repo"])
 
     def test_a_follow_up_returns_to_its_sessions_folder_and_no_other(self):
         d = file_safety.scratch_dir("web-7-a1.jsonl")

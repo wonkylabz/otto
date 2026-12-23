@@ -91,9 +91,11 @@ def _code_root():
     return os.path.dirname(os.path.abspath(config.__file__))
 
 
-# What a CLI loads from its cwd by itself. `.git` counts: its config can name a command to run.
+# What a CLI loads from its cwd by itself.
 _AGENT_CONFIG = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json",
-                 ".claude", ".codex", ".git")
+                 ".claude", ".codex", ".agents")
+# In the shared parent a `.git` counts too: Codex walks up to one, reading AGENTS.md on the way.
+_PARENT_CONFIG = (*_AGENT_CONFIG, ".git")
 
 
 def scratch_dir(transcript=None, session=None):
@@ -102,12 +104,24 @@ def scratch_dir(transcript=None, session=None):
     call with no transcript (the cheap tiers) shares one, so its prompt cache keeps hitting."""
     _sweep_scratch()
     run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
-    path = _session_scratch(session) or os.path.join(config.SCRATCH_DIR, run)
+    return enter_scratch(_session_scratch(session) or os.path.join(config.SCRATCH_DIR, run))
+
+
+def enter_scratch(path):
+    """`path`, made safe to start a turn in. This runs in the worker, outside any sandbox, on a
+    folder a run could write, so it never follows a link out of the scratch folder."""
+    root = config.SCRATCH_DIR
+    os.makedirs(root, mode=0o700, exist_ok=True)
+    if os.path.islink(path):
+        os.unlink(path)
     os.makedirs(path, mode=0o700, exist_ok=True)
+    real = os.path.realpath(path)
+    if os.path.dirname(real) != os.path.realpath(root) or _is_code_cwd(real):
+        raise RuntimeError(f"scratch folder {path} resolves outside {root}: refusing to run in it")
     os.utime(path)
     # What is left here must never instruct or configure the next turn.
-    for name in _AGENT_CONFIG:
-        p = os.path.join(path, name)
+    for p in (*(os.path.join(path, n) for n in _AGENT_CONFIG),
+              *(os.path.join(root, n) for n in _PARENT_CONFIG)):
         try:
             if os.path.isdir(p) and not os.path.islink(p):
                 shutil.rmtree(p, ignore_errors=True)
@@ -118,11 +132,20 @@ def scratch_dir(transcript=None, session=None):
     return path
 
 
+def scratch_mounts(cwd, bind="--bind"):
+    """bwrap mounts leaving a run only its OWN scratch folder: the others hold other people's
+    output, and one it could write to is one it could swap for a link."""
+    root = os.path.realpath(config.SCRATCH_DIR)
+    if not os.path.isdir(root):
+        return []
+    real = os.path.realpath(cwd) if cwd else ""
+    return ["--tmpfs", root, *([bind, real, real] if os.path.dirname(real) == root else [])]
+
+
 def _session_scratch(session):
     """The scratch folder a Claude session was created in, read from its own history."""
     if not session:
         return None
-    root = os.path.realpath(config.SCRATCH_DIR) + os.sep
     for p in globmod.glob(os.path.join(_home(), ".claude", "projects", "*",
                                        globmod.escape(session) + ".jsonl")):
         try:
@@ -130,14 +153,16 @@ def _session_scratch(session):
                 cwds = [json.loads(ln).get("cwd") for ln in itertools.islice(f, 50) if '"cwd"' in ln]
         except (OSError, ValueError, AttributeError):
             continue
-        if cwds and isinstance(cwds[0], str) and os.path.realpath(cwds[0]).startswith(root):
-            return cwds[0]
+        if cwds and isinstance(cwds[0], str):
+            real = os.path.realpath(cwds[0])
+            if os.path.dirname(real) == os.path.realpath(config.SCRATCH_DIR):
+                return os.path.join(config.SCRATCH_DIR, os.path.basename(real))
     return None
 
 
 def _sweep_scratch():
     """Drop run folders idle past the transcript TTL, the window a run can be looked into."""
-    cutoff = time.time() - config.TRANSCRIPT_TTL_H * 3600
+    cutoff = time.time() - max(config.TRANSCRIPT_TTL_H, 24) * 3600   # never a live run's
     try:
         with os.scandir(config.SCRATCH_DIR) as it:
             old = [e.path for e in it if e.is_dir(follow_symlinks=False)
@@ -277,8 +302,9 @@ def denied_globs(allow_cwd=None):
     out += [p for p in (x.strip() for x in extra.split(os.pathsep)) if p]
     if not _is_code_cwd(allow_cwd):
         out += _code_globs()
-    out += [p for n in _AGENT_CONFIG for p in (os.path.join(config.SCRATCH_DIR, "*", n),
-                                               os.path.join(config.SCRATCH_DIR, "*", n, "**"))]
+    planted = [*(os.path.join(config.SCRATCH_DIR, "*", n) for n in _AGENT_CONFIG),
+               *(os.path.join(config.SCRATCH_DIR, n) for n in _PARENT_CONFIG)]
+    out += [p for n in planted for p in (n, os.path.join(n, "**"))]
     allow = os.path.realpath(os.path.expanduser(allow_cwd)) if allow_cwd else None
     for p in _registered_repo_paths():
         if allow and (allow == p or allow.startswith(p + os.sep)):
@@ -558,7 +584,7 @@ def claude_argv(cmd, cwd=None, keep=()):
     kept = [a for p in sorted(keep) if os.path.isfile(p) for a in ("--ro-bind", p, p)]
     return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent",
             *([] if _is_code_cwd(cwd) else _pin_ancestors([os.path.join(_code_root(), "**")])),
-            *code_mounts(cwd), *data,
+            *code_mounts(cwd), *scratch_mounts(cwd), *data,
             *mounts, *kept,
             "--", *cmd]
 

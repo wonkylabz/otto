@@ -296,6 +296,7 @@ def confinement(sandbox, cwd):
     # (later mounts win) — the same trap `local_runtime._bwrap_argv` documents.
     argv = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
             "--tmpfs", "/tmp", "--die-with-parent"]
+    argv += file_safety.scratch_mounts(cwd)
     argv += file_safety.read_deny_mounts(cwd)
     argv += ["--bind", CODEX_HOME, CODEX_HOME, "--setenv", "CODEX_HOME", CODEX_HOME]
     if cwd:
