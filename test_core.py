@@ -1932,6 +1932,40 @@ class OpenSourceHygieneTests(unittest.TestCase):
                          "keeping, the real name never is.")
 
 
+class ParallelRunnerTests(unittest.TestCase):
+    """`run_tests.py` is what CI trusts, so a test it silently skipped would be a green lie."""
+
+    def _in(self, files):
+        import run_tests
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        for name, body in files.items():
+            with open(os.path.join(d, name), "w") as f:
+                f.write("import unittest\n" + body)
+        env = {**os.environ, "PYTHONPATH": d}
+        shutil.copy(run_tests.__file__, d)
+        return subprocess.run([sys.executable, os.path.join(d, "run_tests.py")], cwd=d, env=env,
+                              capture_output=True, text=True, timeout=60)
+
+    CASE = "class {}(unittest.TestCase):\n def test_a(self): {}\n def test_b(self): pass\n"
+
+    def test_every_test_runs_and_a_failure_fails_the_run(self):
+        ok = self._in({"test_x.py": self.CASE.format("A", "pass") + self.CASE.format("B", "pass"),
+                       "test_y.py": self.CASE.format("C", "pass")})
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        self.assertIn("6 tests", ok.stdout)
+        self.assertEqual(self._in({"test_x.py": self.CASE.format("A", "self.fail()")}).returncode, 1)
+
+    def test_a_file_that_cannot_be_imported_fails_the_run(self):
+        out = self._in({"test_x.py": self.CASE.format("A", "pass"), "test_z.py": "import nope_x\n"})
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("nope_x", out.stdout)
+
+    def test_a_process_that_dies_early_or_runs_too_few_is_a_failure(self):
+        out = self._in({"test_x.py": self.CASE.format("A", "__import__('os')._exit(0)")})
+        self.assertEqual(out.returncode, 1, out.stdout)
+
+
 class TemporalPinTests(unittest.TestCase):
     """`requirements.txt` pinned `temporalio==1.8.0` while every run and all 940 tests were
     executing against 1.30.0 — the SDK number had been copied from the Temporal CLI's pin in

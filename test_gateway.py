@@ -1878,6 +1878,8 @@ class LocalRuntimeTests(unittest.TestCase):
         sid = local_runtime.new_session_id()
         local_runtime._save_session(sid, [{"role": "user", "content": "first"},
                                           {"role": "assistant", "content": "answer"}])
+        self._no_backoff()
+
         def boom(m, body, timeout):
             raise OSError("down")
         local_runtime._post = boom
@@ -2180,6 +2182,8 @@ class LocalRuntimeTests(unittest.TestCase):
             self.assertEqual(local_runtime._budget_used(1, 60, t0, t0 + 100), "")
 
     def test_model_failure_is_an_error_dict_never_a_raise(self):
+        self._no_backoff()
+
         def boom(m, body, timeout):
             raise OSError("connection refused")
         local_runtime._post = boom

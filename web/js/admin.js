@@ -1460,7 +1460,7 @@ ${sessionsSection()}`;
   }));
   const recheck=document.getElementById("mcp-recheck");
   if(recheck) recheck.addEventListener("click",async()=>{
-    recheck.disabled=true; const t=recheck.textContent; recheck.textContent="Checking…";
+    recheck.disabled=true; recheck.textContent="Checking…";
     await postOr("/api/mcp/recheck",{},"the MCP health check");
     loadAdmin();   // re-renders from the now-fresh cached health
   });

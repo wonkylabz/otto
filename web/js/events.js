@@ -279,7 +279,6 @@ function wireSlackBotCard(host,d,c){
   const sw=host.querySelector("[data-toggleslackbot]");
   if(sw) sw.addEventListener("click",async()=>{
     const nU=slackIds(c.bot_allow_users).length, nC=slackIds(c.bot_allow_channels).length;
-  const nA=slackIds(c.bot_approvers).length;
     if(!c.bot_enabled && !nU && !nC){
       toast("Add at least one allowed channel (or a user allowed to DM the bot) in configure first."); return; }
     await postOr("/api/slack-config",{config:{...c, bot_enabled:!c.bot_enabled}},"switching the Slack bot");
@@ -738,7 +737,6 @@ function showPrReviewForm(){
   const started=(c.repos||[]).length>0;
   anyBtn.checked=!started; onlyBtn.checked=started;
   const ticks=()=>[...document.querySelectorAll("[data-prrepo]")];
-  const extraLines=()=>document.getElementById("pf2-repos").value.split("\n").map(x=>x.trim()).filter(Boolean);
   function applyScope(){
     const only=onlyBtn.checked;
     document.getElementById("pf2-repolist").classList.toggle("dim", !only);
