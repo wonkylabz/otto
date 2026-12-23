@@ -215,6 +215,37 @@ function toast(msg, kind){
   setTimeout(kill, kind==="ok" ? 3500 : 8000);
 }
 
+/* Touch has no hover, so holding anything with a `title` shows it. Links keep their own menu. */
+const HOLD_MS=500;
+let HELD=null, HOLD_TIMER=0, HOLD_TIP=null;
+function holdEnd(){ clearTimeout(HOLD_TIMER); HOLD_TIMER=0; if(HOLD_TIP){ HOLD_TIP.remove(); HOLD_TIP=null; } }
+document.addEventListener("touchstart",e=>{
+  holdEnd(); HELD=null;
+  const el=e.target.closest("[title]"), at=e.touches[0];
+  if(!el || !el.title || e.touches.length>1 || e.target.closest("a[href],input,textarea,select")) return;
+  HELD={x:at.clientX, y:at.clientY, shown:false};
+  HOLD_TIMER=setTimeout(()=>{
+    HOLD_TIMER=0; HELD.shown=true;
+    const tip=HOLD_TIP=document.createElement("div");
+    tip.className="touchtip"; tip.setAttribute("role","status"); tip.textContent=el.title;
+    document.body.appendChild(tip);
+    const w=tip.offsetWidth, h=tip.offsetHeight, above=HELD.y-h-24;
+    tip.style.left=Math.max(12, Math.min(HELD.x-w/2, innerWidth-w-12))+"px";
+    tip.style.top=(above>12?above:HELD.y+28)+"px";
+  }, HOLD_MS);
+},{passive:true});
+document.addEventListener("touchmove",e=>{
+  const at=e.touches[0];
+  if(HELD && Math.hypot(at.clientX-HELD.x, at.clientY-HELD.y)>10) holdEnd();
+},{passive:true});
+// Holding asks what a control does; letting go must not also press it. The tip stays to be read.
+document.addEventListener("touchend",e=>{
+  if(!HELD || !HELD.shown) return holdEnd();
+  e.preventDefault(); const tip=HOLD_TIP; setTimeout(()=>{ if(tip) tip.remove(); }, 6000);
+},{passive:false});
+document.addEventListener("touchcancel",holdEnd);
+document.addEventListener("contextmenu",e=>{ if(HOLD_TIMER || (HELD && HELD.shown)) e.preventDefault(); });
+
 /* `postJSON` + `toast` in one line, for the overwhelmingly common shape: fire a save, re-render,
    say something only if it was refused. Returns true when the write landed, so a caller that
    must NOT re-render on failure can branch on it. `what` names the action in the message —

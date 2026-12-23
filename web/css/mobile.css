@@ -54,7 +54,11 @@
   .tabs:not(.moreopen):has(.tab > #tabbadge-admin:not([hidden])) .tabmore::after { content: ""; position: absolute; border: none;
     top: 6px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 
-  .toasts { left: 12px; right: 12px; bottom: calc(var(--navh) + 10px); z-index: 160; }
+  /* Top, not bottom: the composer's Send and a sheet's buttons live at the bottom.
+     Under the header, so Pause stays reachable. Above modals (300). */
+  .toasts { left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 70px); bottom: auto; z-index: 310; }
+  .btn, .btn.sm, .bfoot .btn { min-height: 44px; min-width: 64px; }
+  .modalClose, .toast .tclose { min-width: 44px; min-height: 44px; }
 
   /* Chat list: a collapsible strip above the conversation instead of a hidden sidebar */
   .chatview, .chatview.histcollapsed { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
@@ -202,7 +206,6 @@
   .bcol:not(.empty) { padding: 8px 6px; }
   .bfoot { gap: 0 2px; font-size: calc(12px*var(--fs)); }
   .bfoot a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 8px; }
-  .bfoot .btn { min-height: 36px; }
 
   /* Modals become bottom sheets */
   .modalOverlay { padding: 0; align-items: flex-end; z-index: 300; }

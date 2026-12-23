@@ -25,6 +25,11 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **Approve, Deny and every other button are easier to hit on a phone.** They are now at least 44px tall, and notices appear at the top of the screen, where they no longer cover Send. Reload the page.
+- **Hold a control on a touch screen to see what it does.** The help was only available by hovering. Letting go doesn't press the control. Reload the page.
+- **Small text is easier to read.** Some colours in nine of the ten themes, including the default, were too faint on their background; they are slightly stronger now. Setting names, board column counts and "0 used" labels are no longer faded. Reload the page.
+- **Notices have a solid background again.** The page behind showed through their text. Reload the page.
+- **Theme cards no longer have a line through their name** in Admin → Appearance. Reload the page.
 - **Data health no longer flags a project workstream as sprawl.** A workstream you filed many ticket chats under (one ticket each) showed up in Audit → Data as "N refs (> 10)" with no fix, and came back with every new ticket. A chat that names too many tickets is still flagged, with its Detach fix. Restart the server to pick it up.
 - **A long QA or review report is now judged whole.** The judge read only its first 6,000 characters, so it stopped good PRs for a report that "cuts off" or a check it "never shows". It now reads 12,000, and a longer report keeps its start and its closing verdict, with the cut marked. Restart the worker to pick it up.
 - **The factory no longer pushes "Otto needs you" for a ticket it is about to retry itself.** The Needs-you board already hid those cards, but the phone push never checked. A reason the factory can't handle, a held factory or a stopped one still pushes. Restart the worker to pick it up.

@@ -6511,6 +6511,85 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
             self.assertRegex(self._html(), r'getJSON\("' + re.escape(path) + r'"\)')
 
 
+class ReadableUiTests(unittest.TestCase):
+    """Text you can read in every theme, and buttons you can hit with a thumb."""
+
+    CSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "css")
+
+    def _css(self, name):
+        with open(os.path.join(self.CSS, name)) as f:
+            return re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+
+    def test_every_theme_clears_4_5_to_1_on_every_surface(self):
+        def rgb(h):
+            return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
+        def lum(c):
+            return sum(w * (v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4)
+                       for w, v in zip((.2126, .7152, .0722), (x / 255 for x in c)))
+
+        def ratio(a, b):
+            hi, lo = sorted((lum(a), lum(b)), reverse=True)
+            return (hi + .05) / (lo + .05)
+
+        themes, low = 0, []
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self._css("tokens.css")):
+            v = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+)", body))
+            if "--ground" not in v:
+                continue
+            themes += 1
+            name = re.search(r'data-theme="([\w-]+)"', sel).group(1)
+            for ink in ("text", "text-2", "dim", "accent", "ok", "warn", "danger"):
+                for bg in ("ground", "surface", "surface-2", "raised"):
+                    base = rgb(v["--" + bg])
+                    backs = {bg: base}
+                    if f"--{ink}-soft" in v:           # a chip: the colour on its own wash
+                        *c, a = map(float, re.findall(r"[\d.]+", v[f"--{ink}-soft"]))
+                        backs[f"{ink}-soft on {bg}"] = [x * a + y * (1 - a) for x, y in zip(c, base)]
+                    low += [f"{name}: --{ink} on {k} is {r:.2f}" for k, b in backs.items()
+                            if (r := ratio(rgb(v["--" + ink]), b)) < 4.5]
+        self.assertEqual(themes, 10)
+        self.assertEqual(low, [])
+
+    def test_no_rule_uses_a_colour_nobody_defined(self):
+        """An undefined var() is dropped in silence: notices were see-through that way."""
+        css = "".join(self._css(n) for n in os.listdir(self.CSS))
+        known = set(re.findall(r"(--[\w-]+)\s*:", css + ui_src()))
+        self.assertEqual(set(re.findall(r"var\((--[\w-]+)\)", css)) - known, set())
+
+    def test_small_labels_are_not_faded_below_the_theme(self):
+        css = self._css("app.css")
+        for sel in (r"\.setinfo \.setenv", r"\.bcolhead span", r"\.usedchip\.zero"):
+            self.assertNotRegex(css, sel + r" \{[^}]*opacity")
+
+    def test_phone_buttons_are_thumb_sized_and_toasts_stay_off_them(self):
+        css = self._css("mobile.css")
+        self.assertRegex(css, r"\.btn, \.btn\.sm, \.bfoot \.btn \{ min-height: 44px; min-width: 64px; \}")
+        self.assertNotRegex(css, r"\.btn(?:\.sm)? \{ min-height: (?!44)")
+        self.assertRegex(css, r"\.toasts \{[^}]*top: [^}]*bottom: auto")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_holding_a_control_shows_its_title_and_does_not_press_it(self):
+        src = ui_src()
+        i = src.index("const HOLD_MS=")
+        js = src[i:src.index("/* `postJSON` + `toast` in one line", i)].replace("=500", "=20")
+        out = subprocess.run(["node", "-e", """
+const on={}, innerWidth=390; let tips=[];
+const document={addEventListener:(k,f)=>on[k]=f, body:{appendChild:t=>tips.push(t)},
+  createElement:()=>({style:{}, offsetWidth:100, offsetHeight:30, setAttribute(){}, remove(){ tips=tips.filter(t=>t!==this); }})};
+const btn={title:"what it does"}, touch=(link,x=200)=>({touches:[{clientX:x,clientY:300}],
+  target:{closest:s=>s==="[title]"?btn:(link?btn:null)}});
+const wait=ms=>new Promise(r=>setTimeout(r,ms)); const seen=[];
+const press=async(ms,link,move)=>{ let held=false; on.touchstart(touch(link)); if(move) on.touchmove(touch(link,240));
+  await wait(ms); on.touchend({preventDefault(){held=true;}}); seen.push([tips.map(t=>t.textContent),held]); };
+""" + js + """
+(async()=>{ await press(60); await press(1); await press(60,true); await press(60,false,true);
+  console.log(JSON.stringify(seen)); process.exit(0); })();"""],
+                             capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout or "null"),
+                         [[["what it does"], True], [[], False], [[], False], [[], False]], out.stderr)
+
+
 class EstopUiTests(unittest.TestCase):
     """The pause control (`web/js/chat.js`, markup in `web/index.html`). Verified in a real browser (click →
     strip + label + server sentinel → submit refused 409 → click → released); what this pins is
