@@ -4916,7 +4916,7 @@ class EstopWebStartTests(unittest.TestCase):
         self.addCleanup(setattr, estop, "_PATH", self._saved)
 
         # Stand in for Temporal: record what would have been started, never dial out.
-        self.started, self.dismissed = [], []
+        self.started, self.handled = [], []
 
         class _Handle:
             async def start_workflow(_s, *a, **k):
@@ -4931,7 +4931,7 @@ class EstopWebStartTests(unittest.TestCase):
                 (server.tc, "run", lambda coro: asyncio.run(coro)),
                 (server, "_run_origin", lambda wid: ("do the thing", "agent:worker", None, True)),
                 (server, "_record_retry", lambda *a: None),
-                (server, "_dismiss", self.dismissed.append),
+                (server, "_handle", lambda *a: self.handled.append(a)),
                 (server, "_wf_origin_chat_key", None),
                 (server.chats, "find_by_run_origin", lambda w: None),
                 (server.chats, "find_reattach", lambda r: None)):
@@ -4957,12 +4957,12 @@ class EstopWebStartTests(unittest.TestCase):
         self.assertEqual(self.started, [], "a paused retry must not start a workflow")
 
     def test_a_refused_retry_leaves_its_card_in_place(self):
-        """Retrying dismisses the needs-you card. A retry that never started must NOT — the
+        """Retrying files the needs-you card away. A retry that never started must NOT — the
         card is the only thing telling the operator that run still needs them."""
         self.estop.engage("test")
         with contextlib.redirect_stdout(io.StringIO()):
             self._post("/api/needs-you/retry", {"id": "web-dead"})
-        self.assertEqual(self.dismissed, [], "a refused retry must leave the card alone")
+        self.assertEqual(self.handled, [], "a refused retry must leave the card alone")
 
     def test_retry_works_once_the_stop_is_released(self):
         """The guard is a pause, not a break: the same click must work after release."""
@@ -4970,7 +4970,7 @@ class EstopWebStartTests(unittest.TestCase):
             code, body = self._post("/api/needs-you/retry", {"id": "web-dead"})
         self.assertEqual(code, 200)
         self.assertEqual(self.started, [body["id"]])
-        self.assertEqual(self.dismissed, ["web-dead"])
+        self.assertEqual(self.handled, [("web-dead", "retried")])
 
 
 class EstopCoverageTests(unittest.TestCase):
@@ -9940,7 +9940,7 @@ class UpdaterTests(unittest.TestCase):
 
 
 class NeedsYouSuggestionTests(unittest.TestCase):
-    """A Needs-a-look card says which of Retry / Accept / Dismiss fits, and a card a later run
+    """A Needs-a-look card says which button fits, each button says what it records, and a card a later run
     of the same work has already taken care of leaves the column by itself (user-reported: "it's
     unclear when I should accept or dismiss or retry")."""
 
@@ -9972,7 +9972,7 @@ class NeedsYouSuggestionTests(unittest.TestCase):
             got = server._replaced_by([old, self._card("gh-issue-99-me-game-r1", **not_done)])
             self.assertEqual(got["gh-issue-99-me-game"], ("gh-issue-99-me-game-r1", False),
                              not_done)
-        # The board suggests Dismiss only while the later card carries the ticket (round 2).
+        # The board suggests "Mark as seen" only while the later card carries the ticket (round 2).
         self.assertTrue(server._carries(self._card("x", status="RUNNING")))
         self.assertTrue(server._carries(self._card("x", needs_human="qa_fail")))
         self.assertTrue(server._carries(self._card("x", status="FAILED", verified=None)))
@@ -9997,15 +9997,34 @@ class NeedsYouSuggestionTests(unittest.TestCase):
         self.assertIn("function needsSuggestion(it)", ui)
         self.assertIn('Suggested: <b>', ui)
         # A sprint card has no Retry button, so its hint must not tell the reader to Retry.
-        self.assertEqual(ui.count("it.no_retry?SPRINT_HINT:NEEDS_HINT[it._needs]"), 2)
+        self.assertEqual(ui.count("it.no_retry?SPRINT_HINT:NEEDS_HINT[it._needs]"
+                                  "||NEEDS_HINT[it.needs_human]"), 2,
+                         "half the hints are keyed by reason, so a label-only lookup shows none")
         self.assertNotIn("Retry once", ui[ui.index("const SPRINT_HINT="):ui.index("function needsSuggestion")])
-        for act in ("retry", "accept", "dismiss"):
+        for act in ("retry", "seen"):
             self.assertIn(f"sugCls('{act}')", ui)
-        # Where only reading the PR can tell, nothing is pre-picked.
+        # Where only reading the result or the PR can tell, nothing is pre-picked: suggesting the
+        # verdict on a posted run steered a click that recorded the judge as wrong.
         acts = ui[ui.index("const NEEDS_ACT="):ui.index("function needsSuggestion")]
-        for reason in ("QA inconclusive", "review inconclusive", "unverified"):
+        for reason in ("QA inconclusive", "review inconclusive", "unverified", "posted, unverified"):
             self.assertNotIn(f'"{reason}":', acts)
         self.assertIn('not (replaced.get(e["id"]) or (None, False))[1]', server_src())
+
+    def test_the_verdict_buttons_say_what_they_record_and_never_remove_the_card(self):
+        from test_support import ui_src
+        ui = ui_src()
+        self.assertIn('wrong:"Judge was wrong",seen:"Mark as seen"', ui)
+        for old in ('data-accept="${esc(it.id)}">Accept', 'data-dismiss="${esc(it.id)}">Dismiss'):
+            self.assertNotIn(old, ui)
+        acts = ui[ui.index("async function needsYouRetry"):ui.index("function wireFamilies")]
+        acts += ui[ui.index("async function boardTerminate"):ui.index("/* Card detail modal")]
+        self.assertNotIn(".remove()", acts)
+        # The irreversible verdict asks first; a handled card is filed under Finished.
+        accept = ui[ui.index("async function needsYouAccept"):ui.index("async function needsYouDismiss")]
+        self.assertLess(accept.index("askConfirm("), accept.index("postJSON("))
+        self.assertIn('if(it.handled&&it.status!=="RUNNING"){ it._was=nn; cols.done.push(it); }', ui)
+        # The poll repaints on a fingerprint: left out of it, a click would change nothing.
+        self.assertIn("it.handled", ui[ui.index("const _boardSignature="):ui.index("let _boardPress")])
 
 
 class FactoryModeTests(unittest.TestCase):

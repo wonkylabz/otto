@@ -397,7 +397,8 @@ def _grant_list(cap, tools_used=None, backend=None):
 
 def verify(request, cap, result, project=None, local=False, unattended=False, audience=None,
            approved_plan=None, tools_used=None, tools_failed=None, grounding=None,
-           steers=None, attachments=None, fast_lane=None, backend=None, published_posts=None):
+           steers=None, attachments=None, fast_lane=None, backend=None, published_posts=None,
+           skills_loaded=None):
     """Claude (or the configured 'verify' tier) judges whether the run satisfied the
     request. Returns {passed, critique}. The critique is fed back into the next attempt.
     `project` (a registered repo path) injects that repo's own CLAUDE.md conventions with
@@ -567,6 +568,20 @@ def verify(request, cap, result, project=None, local=False, unattended=False, au
             "say the final report itself must contain; never FAIL it for not repeating what the "
             "published content already carries. A claim in the output about what was posted that "
             "the published content contradicts is a FAIL.\n")
+    # A skill is instructions the agent then carries out with ordinary tools, so its posts show up
+    # as the plain send tool and were failed as hand-written (`runbook-rb-a03a9016-a65030`).
+    skill_rule = ""
+    if skills_loaded:
+        skill_rule = (
+            "\nSKILLS this attempt loaded (taken by the platform from its own tool calls): "
+            f"{', '.join(skills_loaded)}.\n"
+            "Loading a skill puts its instructions in front of the agent, which then carries them "
+            "out with ordinary tools. A skill has no separate call per operation (`open`, "
+            "`update`, `close`...), so none will ever appear. A post or action done with a plain "
+            "tool after loading the skill WAS done through that skill: never FAIL it as "
+            "hand-written, direct, or missing the skill's own call. You are not shown the skill's "
+            "templates, so do not fail a short message for wording only the skill defines. Still "
+            "judge the content against every rule you ARE shown.\n")
     # The tree the attempt was given vs. what the request describes. No judge asked this before:
     # every one of them scored "does the output satisfy the request" against whatever tree the
     # run happened to hold, so a run aimed at the wrong branch passed on the strength of a
@@ -614,6 +629,7 @@ def verify(request, cap, result, project=None, local=False, unattended=False, au
         + plan_rule
         + steer_rule
         + publish_rule
+        + skill_rule
         + ground_rule
         + tool_rule
         + "Reply with PASS or FAIL on the first line. If FAIL, add a second line with a short, "

@@ -49,6 +49,7 @@ RUNTIME = frozenset({
     "otto.db", "factory.json", "conventions.json", "notify-state.json", "digest-queue.json", "sweep-state.json", "memory-gc.json", "event-replay.json",
     "gateway-stats.json", "mcp-tools.json", "mcp-connectors-cache.json", "pr-review-state.json",
     "slack-state.json", "slack-triggers-state.json", "schedules.json", "dismissed.json",
+    "handled.json",
     "retries.json", "onboarding.json", "update-state.json", "update-job.plist", "ESTOP", "transcripts", "codex-home", "local-sessions", "repos", "logs",
     "workspaces", "uploads", ".api",
 })

@@ -79,7 +79,7 @@ pollBoardBadge();
 // review", which a review_fail card sat under and read as the code-REVIEW stage. Distinct
 // from "Awaiting your input": that's a run still IN FLIGHT, paused on an approve/deny or
 // clarification signal to continue — "Needs a look" is already done/dead and won't move on
-// its own (Retry/Dismiss are the only ways forward). Module-level (not just loadBoard-local)
+// its own (a button press files it under Finished, labelled with the decision). Module-level (not just loadBoard-local)
 // so the card detail modal can reuse the same labels/hints.
 const BOARD_SEEN=new Set();
 const NEEDS_LABEL={verify_exhausted:"unverified",published_unverified:"posted, unverified",qa_fail:"QA failed",qa_inconclusive:"QA inconclusive",
@@ -90,8 +90,8 @@ const NEEDS_LABEL={verify_exhausted:"unverified",published_unverified:"posted, u
                    claude_auth_expired:"Claude login expired",claude_usage_limit:"usage limit",
                    terminated:"stopped by you",gate_timeout:"approval expired",
                    merge_unreviewed:"unreviewed fix",harness_exhausted:"harness kept dying"};
-const NEEDS_HINT={verify_exhausted:"Didn't pass automated verification after all attempts — read the result, then Retry, or Accept it if the judge was wrong.",
-                  published_unverified:"Failed verification AFTER it had already posted or filed something outside Otto, so it wasn't retried — a retry posts it again. Check what went out; Accept if it's fine.",
+const NEEDS_HINT={verify_exhausted:"Didn't pass automated verification after all attempts — read the result, then Retry, or press Judge was wrong if the result is good.",
+                  published_unverified:"Failed verification AFTER it had already posted or filed something outside Otto, so it wasn't retried — a retry posts it again. Check what went out and what the judge objected to (Debug).",
                   qa_fail:"Post-PR QA found real problems on the draft PR — review its findings, then Retry.",
                   qa_inconclusive:"Post-PR QA couldn't reach a verdict — check the draft PR yourself.",
                   review_fail:"The PR code review still has unaddressed findings after all fix rounds — review the draft PR, then Retry.",
@@ -106,27 +106,30 @@ const NEEDS_HINT={verify_exhausted:"Didn't pass automated verification after all
                   claude_auth_expired:"Claude rejected our credentials, so nothing ran — the subscription session on the worker host expired. Run `claude /login` there (or fix ANTHROPIC_API_KEY), then Retry.",
                   stuck_timeout:"Ran past its time limit without finishing — Retry or investigate.",
                   "usage limit":"Claude's usage limit was spent, so it stopped — nothing was wrong with the work. Retry once the limit has reset.",
-                  "stopped by you":"You terminated this run. Dismiss it, or Retry to run it again.",
+                  "stopped by you":"You terminated this run. Mark it as seen, or Retry to run it again.",
                   "approval expired":"Nobody approved it before the gate's deadline, so it was declined. Retry to ask again.",
                   "unreviewed fix":"Factory mode: QA's fix commits didn't pass a fresh review, so it wasn't merged — read the PR, then merge it or Retry.",
                   "harness kept dying":"The run kept crashing before any judge read it — not a verdict on the work. Retry.",
-                  unverified:"Delivered but never passed verification — read the result, then Retry, or Accept it if the judge was wrong.",
+                  unverified:"Delivered but never passed verification — read the result, then Retry, or press Judge was wrong if the result is good.",
                   "run failed":"The workflow ended in a failed/terminated state — check the audit log, then Retry."};
 /* The ONE button a card suggests, and why: Retry when the cause is gone or was never the work
-   (a limit, a crash, findings to fix); Accept only where reading the result is the whole job;
-   Dismiss when nothing is left to decide. No suggestion where only reading the PR can tell —
+   (a limit, a crash, findings to fix); Mark as seen when nothing is left to decide. No suggestion
+   where only reading the result or the PR can tell, so never "Judge was wrong" —
    picking for the human there would make the highlight mean "click this" (user-reported: "it's
    unclear when I should accept, dismiss or retry"). */
 const NEEDS_ACT={"usage limit":"retry","Claude login expired":"retry","run failed":"retry","worker died":"retry",
                  "harness kept dying":"retry","timed out":"retry","delivery failed":"retry","over budget":"retry",
                  "approval expired":"retry","QA failed":"retry","review findings":"retry",
-                 "model failed, no fallback":"retry","posted, unverified":"accept","stopped by you":"dismiss"};
+                 "model failed, no fallback":"retry","stopped by you":"seen"};
+// The two verdict buttons say what they RECORD: "Accept" and "Dismiss" both read as "ok, got it".
+const ACT_LABEL={retry:"Retry",wrong:"Judge was wrong",seen:"Mark as seen"};
+const HANDLED_LABEL={accepted:"you said the judge was wrong",seen:"seen",retried:"retried",stopped:"stopped by you"};
 // A factory sprint is never retried by hand (no Retry button), so the reason's own hint — which
 // says "Retry" for a usage limit — contradicted the card it sat on.
 const SPRINT_HINT="A factory sprint: the factory starts its next one by itself (after a usage limit, once it resets). Nothing to retry here.";
 function needsSuggestion(it){
-  if(it.replaced_by) return {act:"dismiss", why:`a later run of this work (${it.replaced_by}) took over`};
-  if(it.no_retry) return {act:"dismiss", why:"the factory runs its own next sprint"};
+  if(it.replaced_by) return {act:"seen", why:`a later run of this work (${it.replaced_by}) took over`};
+  if(it.no_retry) return {act:"seen", why:"the factory runs its own next sprint"};
   const act=NEEDS_ACT[it._needs];
   return act?{act, why:""}:null;
 }
@@ -138,7 +141,7 @@ function needsSuggestion(it){
 let _boardSig=null, _healthSig=null;
 const _boardSignature=d=>JSON.stringify({t:d.temporal,ui:d.ui,items:(d.items||[]).map(it=>[
   it.id,it.run_id,it.status,it.phase,it.stage,it.verified,it.needs_human,it.pr,it.outcome,it.model,
-  it.fallback_from,it.fallback_reason,it.retried_to,it.question,it.risk,it.risk_reason,it.cap,
+  it.fallback_from,it.fallback_reason,it.retried_to,it.handled,it.question,it.risk,it.risk_reason,it.cap,
   it.repo,it.in_place,it.scheduled,it.chat_key,it.start,it.end,it.replaced_by,
   it.workstream&&it.workstream.id,it.workstream&&it.workstream.title,it.ws_suggest&&it.ws_suggest.id,it.kind,it.archived]),ws:BOARD_WS,mode:BOARD_MODE});
 let _boardPress=0;   // ms timestamp of a press held on the board; 0 = none
@@ -177,7 +180,9 @@ async function loadBoard(silent){
   (data.items||[]).forEach(it=>{
     byId[it.id]=it;
     const nn=needsYou(it);
-    if(nn){ it._needs=nn; cols.needs.push(it); }
+    // A card a button was pressed on is filed under Finished, keeping why it had been flagged.
+    if(it.handled&&it.status!=="RUNNING"){ it._was=nn; cols.done.push(it); }
+    else if(nn){ it._needs=nn; cols.needs.push(it); }
     else if(it.status==="RUNNING") (/(awaiting)/.test(it.phase||"")?cols.waiting:cols.running).push(it);
     else cols.done.push(it);
   });
@@ -223,7 +228,7 @@ async function loadBoard(silent){
     return `<span class="${cls}" role="button" tabindex="0" data-famchip="${esc(root)}" title="${what} of run ${esc(root)} — ${byId[root]?'click to jump to it':'parent is not on the board right now'}">&#8627; ${esc(tag)} · ${what}</span>`;
   };
   const card=it=>{
-    const failed=it.status!=="COMPLETED" && it.status!=="RUNNING";
+    const failed=it.status!=="COMPLETED" && it.status!=="RUNNING" && !it.handled;
     const risk=it.risk?`<span class="badge ${esc(it.risk)}">${esc(it.risk)}</span>`:"";
     // Temporal deletes a closed execution at the namespace retention TTL; past that the card is
     // served from Otto's own durable archive (`archived`) and its history link would 404, so the
@@ -267,10 +272,11 @@ async function loadBoard(silent){
       DELIVER:"recording the run and delivering the result"};
     const stage=(it.status==="RUNNING"&&it.stage)
       ?`<span class="bchip stage s-${esc(it.stage.toLowerCase())}" title="${esc(STAGE_HELP[it.stage]||'current pipeline stage')}">${esc(it.stage.toLowerCase())}</span>`:'';
-    const hint=it._needs?(it.no_retry?SPRINT_HINT:NEEDS_HINT[it._needs]):null;
+    const hint=it._needs?(it.no_retry?SPRINT_HINT:NEEDS_HINT[it._needs]||NEEDS_HINT[it.needs_human]):null;
     const sug=it._needs?needsSuggestion(it):null;
     const sugCls=a=>sug&&sug.act===a?' suggested':'';
     const needs=it._needs?`<span class="bchip warn" title="${esc(hint||'this run needs a look')}">&#9888; ${esc(it._needs)}</span>`:'';
+    const handled=it.handled&&it.status!=="RUNNING"?`<span class="bchip" title="what you decided on this card${it._was?` \u2014 it had been flagged: ${esc(it._was)}`:''}">&#10003; ${esc(HANDLED_LABEL[it.handled]||it.handled)}${it._was&&it.handled!=="stopped"?` &middot; was: ${esc(it._was)}`:''}</span>`:'';
     // A completed repo-mode run that opened a draft PR but didn't pass automated verify is DONE
     // (not held) — show a soft advisory so the human knows to review the PR extra carefully.
     const advisory=(!it._needs && it.status==="COMPLETED" && it.verified===false && it.pr)
@@ -286,7 +292,7 @@ async function loadBoard(silent){
     const wsc=it.workstream?wsChip(it.workstream):wsSuggestChip(it.chat_key, it.ws_suggest, true);
     // Alerts (needs/advisory/in-place) sit above; everything else is a LABELLED row so each fact says
     // what it is — a bare row of chips never did.
-    const chips=[needs,advisory,inplace].filter(Boolean).join('');
+    const chips=[needs,handled,advisory,inplace].filter(Boolean).join('');
     const prow=(k,v)=>v?`<div class="bp"><div class="bk">${k}</div><div class="bv">${v}</div></div>`:'';
     const tk=ticketChips(it.tickets);
     const props=[prow('Tickets',tk),prow('Workstream',wsc),prow('Run',[stage,famChip(it),it.scheduled?'<span class="bchip">scheduled</span>':''].filter(Boolean).join('')),
@@ -301,15 +307,15 @@ async function loadBoard(silent){
       <div class="bstatus${live?' live':''}"><span class="bdot ${statusCls}"></span>${esc(sub)}${live?'<span class="bell"><i>.</i><i>.</i><i>.</i></span>':''}</div></div>
       <div class="bchips">${chips}</div>
       ${props?`<div class="bprops">${props}</div>`:''}
-      ${sug?`<div class="bhint">Suggested: <b>${esc(sug.act[0].toUpperCase()+sug.act.slice(1))}</b>${sug.why?` &mdash; ${esc(sug.why)}`:''}</div>`:''}
+      ${sug?`<div class="bhint">Suggested: <b>${ACT_LABEL[sug.act]}</b>${sug.why?` &mdash; ${esc(sug.why)}`:''}</div>`:''}
       ${hint?`<div class="bhint">${esc(hint)}</div>`:''}
       ${askApprove&&it.risk_reason?`<div class="bhint">why: ${esc(it.risk_reason)}</div>`:''}
       ${it.outcome?`${hint?'<div class="boutlabel">Result</div>':''}<div class="bout ${truncated?'clip':''}" data-expand="${esc(it.id)}" title="Click to read the full result">${renderMD(it.outcome)}</div>${truncated?`<div class="bmore" data-expand="${esc(it.id)}">Read full result →</div>`:''}`:''}
       ${retried}
       ${askClarify?`${it.question?`<div class="bquestion">&#10022; ${esc(it.question)}</div>`:''}<div class="bclarify"><input type="text" data-clarinput="${esc(it.id)}" placeholder="Type your answer to continue…" /><button class="btn approve sm" data-clarify="${esc(it.id)}">Send</button></div>`:''}
       ${askApprove?gateBlock(it):''}
-      ${it._needs?`<div class="bapprove">${it.no_retry?'':`<button class="btn approve sm${sugCls('retry')}" data-retry="${esc(it.id)}">${it.retried_to?'Retry again':'Retry'}</button>`}<button class="btn accept sm${sugCls('accept')}" data-accept="${esc(it.id)}" title="the work is fine \u2014 the judge was wrong. Records the override and files the approach in solutions.">Accept</button><button class="btn decline sm${sugCls('dismiss')}" data-dismiss="${esc(it.id)}">Dismiss</button></div>`:''}
-      <div class="bfoot"><span class="bwhen" title="${esc(it.end?`finished ${it.end} \u00b7 started ${it.start||'?'}`:`started ${it.start||'?'}`)}">${esc(shortWhen(it.end||it.start))}</span>${it.status==="RUNNING"&&!it._needs?`<button class="btn danger sm" data-terminate="${esc(it.id)}" title="hard-stop this run now — no cleanup, the card disappears">Terminate</button>`:''}<a href="#" class="bdebug" data-debug="${esc(it.id)}" title="attempts, verify critiques, transcript, failure reason">🔍 Debug</a>${it.chat_key?`<a href="#" data-openchat="${esc(it.chat_key)}" title="open this run's conversation">Chat</a><a href="#" data-wsassign="${esc(it.chat_key)}" data-wscur="${esc(it.workstream?it.workstream.id:'')}" title="file this run's chat under a workstream">${it.workstream?'Move':'+ Workstream'}</a>`:''}${link?`<a href="${link}" target="_blank" rel="noopener">Temporal ↗</a>`:''}</div>
+      ${it._needs?`<div class="bapprove">${it.no_retry?'':`<button class="btn approve sm${sugCls('retry')}" data-retry="${esc(it.id)}">${it.retried_to?'Retry again':'Retry'}</button>`}<button class="btn accept sm" data-accept="${esc(it.id)}" title="The result is good and the automated check was wrong. Counts against the judge, and later runs reuse this run's approach.">${ACT_LABEL.wrong}</button><button class="btn decline sm${sugCls('seen')}" data-dismiss="${esc(it.id)}" title="You've read it and there is nothing to do. Records no opinion on the result or the judge.">${ACT_LABEL.seen}</button></div>`:''}
+      <div class="bfoot"><span class="bwhen" title="${esc(it.end?`finished ${it.end} \u00b7 started ${it.start||'?'}`:`started ${it.start||'?'}`)}">${esc(shortWhen(it.end||it.start))}</span>${it.status==="RUNNING"&&!it._needs?`<button class="btn danger sm" data-terminate="${esc(it.id)}" title="hard-stop this run now — no cleanup, the card moves to Finished">Terminate</button>`:''}<a href="#" class="bdebug" data-debug="${esc(it.id)}" title="attempts, verify critiques, transcript, failure reason">🔍 Debug</a>${it.chat_key?`<a href="#" data-openchat="${esc(it.chat_key)}" title="open this run's conversation">Chat</a><a href="#" data-wsassign="${esc(it.chat_key)}" data-wscur="${esc(it.workstream?it.workstream.id:'')}" title="file this run's chat under a workstream">${it.workstream?'Move':'+ Workstream'}</a>`:''}${link?`<a href="${link}" target="_blank" rel="noopener">Temporal ↗</a>`:''}</div>
     </div>`;
   };
   // An empty column says what its emptiness MEANS: nothing waiting on you is good news, and a
@@ -324,7 +330,7 @@ async function loadBoard(silent){
     <div class="board">
       ${col("Awaiting you",cols.waiting,"wait","paused mid-flight — approve, deny, or answer the clarification")}
       ${col("Running",cols.running,"run","in flight now")}
-      ${col("Needs a look",cols.needs,"needs","finished or died needing a look — retry, accept, or dismiss")}
+      ${col("Needs a look",cols.needs,"needs","finished or died needing a look — your decision files the card under Finished")}
       ${col("Finished",cols.done,"done","done, with each card's verify verdict")}
     </div>`;
   // Seeded on the first paint (so opening the tab animates nothing), then grows with each card.
@@ -457,16 +463,12 @@ async function boardClarify(id, btn){
 }
 /* "Needs a look" card actions (#116): a dead/unverified run has no other way to act on it from
    Otto itself — Retry re-submits the same request as a brand-new run (fresh routing,
-   verification, and approval gate); Dismiss just hides the card (the underlying workflow +
-   audit trail are untouched). */
+   verification, and approval gate). Every button FILES the card under Finished with the decision
+   on it, never removes it: a card that vanished left no sign of which button was pressed. */
 async function needsYouRetry(id,btn){
-  // Retry starts a brand-new workflow and the server auto-dismisses the source card
-  // (retrying IS acknowledging it). Remove the card from the column the moment the server
-  // confirms — a card that lingers after a click reads as "did that even work?".
   if(btn){ btn.disabled=true; btn.textContent="Retrying…"; }
   try { await postJSON("/api/needs-you/retry",{id}); }
   catch(e){ toast("Couldn't retry: "+e.message); if(btn){ btn.disabled=false; btn.textContent="Retry"; } return; }
-  if(btn){ const c=btn.closest(".bcard"); if(c) c.remove(); }
   loadBoard(true);   // repaint: the retried run appears under Running with its new id
 }
 // Parent and children often sit in different columns, so hovering a family chip dims every other card.
@@ -490,28 +492,24 @@ function wireFamilies(el){
   });
 }
 async function boardTerminate(id,btn){
-  if(!await askConfirm("Terminate this run? It stops immediately — no cleanup, no result — and the card disappears. This can't be undone (you can Retry the same request later from the audit trail).",{ok:"Terminate",danger:true})) return;
+  if(!await askConfirm("Terminate this run? It stops immediately — no cleanup, no result — and the card moves to Finished. This can't be undone (you can Retry the same request later from the audit trail).",{ok:"Terminate",danger:true})) return;
   if(btn){ btn.disabled=true; btn.textContent="Terminating…"; }
   try { await postJSON("/api/wf/terminate",{id}); }
   catch(e){ toast("Couldn't terminate: "+e.message); if(btn){ btn.disabled=false; btn.textContent="Terminate"; } return; }
-  if(btn){ const c=btn.closest(".bcard"); if(c) c.remove(); }
   loadBoard(true);
 }
-/* Accept: the opposite verdict to Dismiss. Dismiss means "stale, hide it"; Accept means the
-   automated judges were wrong and this result stands — the one label Otto can't produce for
-   itself. The server records it (scorecard false-fail rate + solutions) and dismisses the card. */
+/* "Judge was wrong" and "Mark as seen" are opposite records: the first is the one label Otto can't
+   produce for itself (scorecard false-fail rate + solutions) and can't be undone, so it asks. */
 async function needsYouAccept(id,btn){
-  if(btn){ btn.disabled=true; btn.textContent="Accepting\u2026"; }
+  if(!await askConfirm("Record that the judge was wrong? This says the result is good: it counts against the judge, and later runs reuse this run's approach. It can't be undone. If you only want the card out of the way, use Mark as seen.",{ok:ACT_LABEL.wrong})) return;
+  if(btn){ btn.disabled=true; btn.textContent="Saving\u2026"; }
   try { await postJSON("/api/needs-you/accept",{id}); }
-  catch(e){ toast("Couldn't accept: "+e.message); if(btn){ btn.disabled=false; btn.textContent="Accept"; } return; }
-  if(btn){ const c=btn.closest(".bcard"); if(c) c.remove(); }
+  catch(e){ toast("Couldn't record that: "+e.message); if(btn){ btn.disabled=false; btn.textContent=ACT_LABEL.wrong; } return; }
   loadBoard(true);
 }
 async function needsYouDismiss(id){
-  if(!await askConfirm("Dismiss this run? It disappears from the board (nothing about the run itself is deleted).",{ok:"Dismiss"})) return;
-  if(!await postOr("/api/needs-you/dismiss",{id},"dismissing this run")) return;
-  const b=byData(document,"data-dismiss",id);
-  if(b){ const c=b.closest(".bcard"); if(c) c.remove(); }
+  if(!await askConfirm("Mark this run as seen? The card moves to Finished. It records no opinion on the result.",{ok:ACT_LABEL.seen})) return;
+  if(!await postOr("/api/needs-you/dismiss",{id},"marking this run as seen")) return;
   loadBoard(true);
 }
 /* Card detail modal: a board card only has room for a clipped 2-3 line preview (illegible for
@@ -526,7 +524,7 @@ async function openCardModal(it,ui){
         body=document.getElementById("cardModalBody");
   const link=ui?`${ui}/namespaces/default/workflows/${encodeURIComponent(it.id)}/${encodeURIComponent(it.run_id)}/history`:null;
   title.innerHTML=`<b>${esc(it.cap||'—')}</b><br>${esc(it.id)}${it.repo?' · repo: '+esc(it.repo):''}${link?` · <a href="${link}" target="_blank" rel="noopener">Temporal ↗</a>`:''}`;
-  const hint=it._needs?(it.no_retry?SPRINT_HINT:NEEDS_HINT[it._needs]):null;
+  const hint=it._needs?(it.no_retry?SPRINT_HINT:NEEDS_HINT[it._needs]||NEEDS_HINT[it.needs_human]):null;
   body.innerHTML=(hint?`<div class="modalHint">⚠ ${esc(hint)}</div>`:'')+spinHTML();
   modal.hidden=false;
   let r;

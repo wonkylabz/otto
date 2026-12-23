@@ -4734,6 +4734,28 @@ class PublishedContentJudgeTests(unittest.TestCase):
         src = open("activities.py", encoding="utf-8").read()
         self.assertIn('"published_posts": att.get("published_posts")', src)
         self.assertIn('published_posts=payload.get("published_posts")', src)
+        self.assertIn('skills_loaded=att.get("skills_loaded")', inspect.getsource(engine))
+        self.assertIn('"skills_loaded": out.get("skills_loaded")', workflow_src())
+        self.assertIn('"skills_loaded": att.get("skills_loaded")', src)
+        self.assertIn('skills_loaded=payload.get("skills_loaded")', src)
+
+    def test_loaded_skills_are_read_off_the_calls_that_returned(self):
+        path = self._transcript(
+            self._call("Skill", {"skill": "maint-thread", "args": "open"}, "a")
+            + self._call("Skill", {"skill": "refused"}, "b", error=True)
+            + self._call("Bash", {"command": "cat skills/other/SKILL.md"}, "c")
+            + self._call("Skill", {"skill": "maint-thread", "args": "close"}, "d"))
+        self.assertEqual(claude_cli.skills_loaded([path]), ["maint-thread"])
+        self.assertEqual(claude_cli.skills_loaded(["/nope.jsonl"]), [])
+
+    def test_the_judge_is_told_which_skills_the_posts_came_through(self):
+        # `runbook-rb-a03a9016-a65030`: posts made through the skill its contract names were
+        # failed as hand-written, because only the plain send tool was visible.
+        engine.verify("renew", self.cap, "Renewed.", skills_loaded=["maint-thread"])
+        self.assertIn("SKILLS this attempt loaded", self.prompts[0])
+        self.assertIn("maint-thread", self.prompts[0])
+        engine.verify("renew", self.cap, "Renewed.", skills_loaded=[])
+        self.assertNotIn("SKILLS this attempt loaded", self.prompts[1])
 
 
 class LadderStateMachineTests(unittest.TestCase):

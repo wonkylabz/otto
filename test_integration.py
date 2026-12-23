@@ -817,19 +817,23 @@ class HttpApiTests(unittest.TestCase):
         self.assertIsNot(srv.POLICY, before)
         self.assertNotIn("x", before.get("capabilities") or {})
 
-    def test_accept_endpoint_records_the_override_and_dismisses(self):
-        # Route wiring over real HTTP: the button's POST must land, write the row, and hide the
-        # card. Isolated from the developer's real dismissed-ids store.
+    def test_accept_endpoint_records_the_override_and_files_the_card(self):
+        # Route wiring over real HTTP: the button's POST must land, write the row, and file the
+        # card. Isolated from the developer's real store.
         srv = self.server
-        orig, srv._DISMISSED_PATH = srv._DISMISSED_PATH, os.path.join(self._tmp, "dismissed.json")
-        self.addCleanup(setattr, srv, "_DISMISSED_PATH", orig)
+        orig, srv._HANDLED_PATH = srv._HANDLED_PATH, os.path.join(self._tmp, "handled.json")
+        self.addCleanup(setattr, srv, "_HANDLED_PATH", orig)
         real, engine._extract_solution = engine._extract_solution, lambda *a, **k: ""
         self.addCleanup(setattr, engine, "_extract_solution", real)
         engine.record_terminal("wf-http-acc", "ship the alert",
                                {"kind": "skill", "name": "demo-write"}, "verify_exhausted")
         st, body = _post(self.base, "/api/needs-you/accept", {"id": "wf-http-acc"})
         self.assertEqual((st, body.get("ok")), (200, True))
-        self.assertIn("wf-http-acc", srv._dismissed_ids())
+        self.assertEqual(_handled(srv)["wf-http-acc"], "accepted")
+        self.assertNotIn("wf-http-acc", srv._dismissed_ids(), "the card must stay on the board")
+        st, _ = _post(self.base, "/api/needs-you/dismiss", {"id": "wf-http-seen"})
+        self.assertEqual((st, _handled(srv)["wf-http-seen"]), (200, "seen"))
+        self.assertNotIn("wf-http-seen", srv._dismissed_ids())
         self.assertTrue(any(e.get("outcome") == "human_accepted"
                             and e.get("workflow") == "wf-http-acc"
                             for e in engine.iter_audit_entries()))
@@ -994,7 +998,7 @@ class HttpApiTests(unittest.TestCase):
             st, _ = _post(self.base, "/api/chats/delete", {"id": "c1"})
             self.assertEqual(st, 200)
             self.assertEqual(killed, ["web-abc"])                     # workflow terminated
-            self.assertIn("web-abc", self.server._dismissed_ids())    # card dismissed
+            self.assertIn("web-abc", self.server._dismissed_ids())    # its chat is gone: hidden
             self.assertIsNone(chats_mod.get("c1"))                    # chat gone
 
             killed.clear()
@@ -1677,10 +1681,15 @@ class LocalBackendDispatchTests(unittest.TestCase):
         self.assertEqual(self.fake.calls[0]["resume"], "claude-session-uuid")
 
 
+def _handled(srv):
+    """{wid: act} off the store the board buttons write."""
+    return {k: v["act"] for k, v in srv.storage.read_json(srv._HANDLED_PATH, {}).items()}
+
+
 class NeedsYouActionsTests(unittest.TestCase):
     """A Needs-you board card previously had no way to act on it (issue #116): Retry re-submits
-    the original request as a fresh run, Dismiss just hides the card. Both build on plain
-    read/write helpers around the audit log + a small dismissed-ids store — no Temporal needed."""
+    the original request as a fresh run, Mark as seen just files the card. Both build on plain
+    read/write helpers around the audit log + a small store of decisions — no Temporal needed."""
 
     def setUp(self):
         import server
@@ -1688,6 +1697,10 @@ class NeedsYouActionsTests(unittest.TestCase):
         self._orig_dismissed = server._DISMISSED_PATH
         server._DISMISSED_PATH = os.path.join(tempfile.mkdtemp(prefix="otto-dismissed-"),
                                               "dismissed.json")
+        orig_handled = server._HANDLED_PATH
+        self.addCleanup(setattr, server, "_HANDLED_PATH", orig_handled)
+        server._HANDLED_PATH = os.path.join(tempfile.mkdtemp(prefix="otto-handled-"),
+                                            "handled.json")
         self._orig_retries = server._RETRIES_PATH
         server._RETRIES_PATH = os.path.join(tempfile.mkdtemp(prefix="otto-retries-"),
                                             "retries.json")
@@ -1705,6 +1718,30 @@ class NeedsYouActionsTests(unittest.TestCase):
         self.server._dismiss("wf-1")
         self.server._dismiss("wf-1")    # calling twice must not duplicate the entry
         self.assertEqual(self.server._dismissed_ids(), {"wf-1"})
+
+    def test_a_handled_card_stays_filed_and_stops_asking(self):
+        # A card that vanished on a click left no sign of which button was pressed.
+        srv = self.server
+        srv._handle("wf-1", "seen")
+        store = srv.storage.read_json(srv._HANDLED_PATH, {})
+        card = {"id": "wf-1", "status": "COMPLETED", "needs_human": "qa_fail",
+                "start": "2020-01-01T10:00+00:00"}
+        self.assertEqual(srv._classify({**card, "handled": None}), "needs_human")
+        card["handled"] = srv._handled_act(card, store)
+        self.assertEqual(card["handled"], "seen")
+        self.assertIsNone(srv._classify(card), "a handled card must leave the badge count")
+        self.assertEqual(srv._classify({**card, "needs_human": None, "status": "RUNNING"}),
+                         "in_flight", "a run still executing is never filed away")
+
+    def test_a_decision_never_carries_to_a_later_run_with_the_same_id(self):
+        srv = self.server
+        store = {"gh-issue-4": {"act": "seen", "at": "2026-12-23T10:00:00+13:00"}}
+        # The same instant line in another zone: compared as times, never as strings.
+        self.assertEqual(srv._handled_act({"id": "gh-issue-4",
+                                           "start": "2026-12-22T20:59+00:00"}, store), "seen")
+        self.assertIsNone(srv._handled_act({"id": "gh-issue-4",
+                                            "start": "2026-12-22T21:01+00:00"}, store))
+        self.assertIsNone(srv._handled_act({"id": "other", "start": None}, store))
 
     def test_run_origin_recovers_request_cap_and_repo_from_audit(self):
         engine.record_terminal("wf-2", "do the thing", {"kind": "skill", "name": "demo-write"},
@@ -1736,21 +1773,19 @@ class NeedsYouActionsTests(unittest.TestCase):
         self.assertEqual(request, "fix the alert")
         self.assertTrue(reached_run)
 
-    def test_accept_records_the_human_override_and_hides_the_card(self):
-        # Accept is the OPPOSITE verdict to Dismiss ("stale, hide it") — it must leave a durable
-        # row, or the override is indistinguishable from a dismissal the moment it's clicked.
+    def test_accept_records_the_human_override(self):
+        # "Judge was wrong" is the OPPOSITE verdict to "Mark as seen" — it must leave a durable
+        # row, or the override is indistinguishable from an acknowledgement once it's clicked.
         engine.record_terminal("wf-acc", "ship the alert", {"kind": "agent", "name": "sre-minion"},
                                "verify_exhausted", detail="opened PR #343", repo="infra")
         real, engine._extract_solution = engine._extract_solution, lambda *a, **k: "run terraform fmt"
         self.addCleanup(setattr, engine, "_extract_solution", real)
         engine.accept_run("wf-acc", "ship the alert", "agent:sre-minion",
                           self.server._run_result("wf-acc"), repo="infra")
-        self.server._dismiss("wf-acc")
         rows = [e for e in engine.iter_audit_entries() if e.get("outcome") == "human_accepted"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["capability"], "agent:sre-minion")
         self.assertEqual(rows[0]["repo"], "infra")
-        self.assertIn("wf-acc", self.server._dismissed_ids())
         self.assertTrue(any("terraform fmt" in s["approach"] for s in engine.solutions()))
 
     def test_accept_survives_a_dead_gateway(self):
@@ -1827,10 +1862,9 @@ class NeedsYouActionsTests(unittest.TestCase):
             claude_cli.TRANSCRIPTS = _orig
             shutil.rmtree(d, ignore_errors=True)
 
-    def test_terminate_endpoint_kills_and_dismisses(self):
-        # The board's kill switch: terminating a run is acknowledging it, so the card is
-        # auto-dismissed (its disappearance is the confirmation), and the Temporal terminate
-        # goes through the patchable _wf_terminate seam.
+    def test_terminate_endpoint_kills_and_files_the_card(self):
+        # The board's kill switch: terminating a run is a decision on it, so the
+        # card is filed as stopped instead of asking again, and the Temporal terminate goes through the patchable _wf_terminate seam.
         killed = []
 
         async def fake_terminate(wid):
@@ -1847,16 +1881,16 @@ class NeedsYouActionsTests(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertTrue(body.get("ok"))
             self.assertEqual(killed, ["wf-9"])
-            self.assertIn("wf-9", self.server._dismissed_ids())
+            self.assertEqual(_handled(self.server)["wf-9"], "stopped")
             st, body = _post(base, "/api/wf/terminate", {"id": ""})
             self.assertEqual(st, 400)
         finally:
             httpd.shutdown(); t.join(timeout=5); httpd.server_close()
             self.server._wf_terminate, self.server.TEMPORAL_OK = _orig_term, _orig_ok
 
-    def test_retry_endpoint_dismisses_the_source_card(self):
-        # Retrying IS acknowledging the card: the endpoint must dismiss the source run so it
-        # leaves "Needs a look" — a card lingering after the click read as "did that work?".
+    def test_retry_endpoint_files_the_source_card(self):
+        # Retrying IS handling the card: the source run leaves "Needs a look" and is filed
+        # under Finished as retried.
         engine.record_terminal("wf-4", "do it again", {"kind": "skill", "name": "demo-write"},
                                "workflow_error")
         started = []
@@ -1875,7 +1909,7 @@ class NeedsYouActionsTests(unittest.TestCase):
             self.assertEqual(st, 200)
             self.assertTrue(body.get("ok"))
             self.assertTrue(started, "a fresh workflow must have been started")
-            self.assertIn("wf-4", self.server._dismissed_ids())
+            self.assertEqual(_handled(self.server)["wf-4"], "retried")
             self.assertEqual(self.server._retries().get("wf-4"), body["id"])
         finally:
             httpd.shutdown(); t.join(timeout=5); httpd.server_close()

@@ -238,10 +238,9 @@ class RunRoutes:
         try:
             tc.run(_srv()._wf_terminate(wid))
         except Exception as e:  # noqa: BLE001 - already-closed workflow, unknown id
-            # 409, not 200 — the run was not terminated, and the card must not disappear as if
-            # it had been (`board.boardTerminate` removes it on a resolved promise).
+            # 409, not 200 — the run was not terminated, so its card must not be filed as if it had.
             self._send(409, json.dumps({"error": str(e)[:200]})); return
-        _srv()._dismiss(wid)
+        _srv()._handle(wid, "stopped")
         self._send(200, json.dumps({"ok": True}))
 
     def _post_needs_you_retry(self, body):
@@ -351,10 +350,9 @@ class RunRoutes:
             params["chat_labels"] = ["retry"]
         tc.run(_srv()._wf_start(new_id, params))
         _srv()._record_retry(wid, new_id)
-        # Retrying IS acknowledging the card: dismiss it so it leaves "Needs a look"
-        # immediately — the retry shows up under Running as its own card. Leaving the
-        # old card in place read as "did my click even work?" (user-reported).
-        _srv()._dismiss(wid)
+        # Retrying IS handling the card, so it leaves "Needs a look" at once; the retry shows up
+        # under Running as its own card.
+        _srv()._handle(wid, "retried")
         self._send(200, json.dumps({"ok": True, "id": new_id}))
 
     def _post_needs_you_accept(self, body):
@@ -366,7 +364,7 @@ class RunRoutes:
         if not request:
             self._send(404, json.dumps({"error": "no audit history found for that run"})); return
         engine.accept_run(wid, request, capname, _srv()._run_result(wid), repo=repo)
-        _srv()._dismiss(wid)
+        _srv()._handle(wid, "accepted")
         self._send(200, json.dumps({"ok": True}))
 
     def _post_needs_you_dismiss(self, body):
@@ -374,7 +372,7 @@ class RunRoutes:
         wid = (body.get("id") or "").strip()
         if not wid:
             self._send(400, json.dumps({"error": "missing 'id'"})); return
-        _srv()._dismiss(wid)
+        _srv()._handle(wid, "seen")
         self._send(200, json.dumps({"ok": True}))
 
     def _post_prefix_gate(self, body):
