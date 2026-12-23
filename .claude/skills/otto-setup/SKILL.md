@@ -35,8 +35,9 @@ inside an Otto run: every run is denied the API token by design (`api_auth.py`).
 ```bash
 TOKEN=$(cat data/.api/token)                     # created on first server start
 PORT=$(./.venv/bin/python api_auth.py port)       # fails with the reason if Otto is not running
-api() { curl -sS -H "X-Otto-Token: $TOKEN" -H 'Content-Type: application/json' \
-          "http://localhost:$PORT$1" ${2:+-d "$2"}; }
+api() { [ -n "$PORT" ] || { echo "Otto is not running: start it first" >&2; return 1; }
+        curl -sS -H "X-Otto-Token: $TOKEN" -H 'Content-Type: application/json' \
+          "http://127.0.0.1:$PORT$1" ${2:+-d "$2"}; }
 api /api/health                                  # GET
 api /api/settings '{"settings":{"max_attempts":3}}'   # POST when a body is given
 ```

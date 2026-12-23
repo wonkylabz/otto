@@ -15,6 +15,7 @@ from a single-use code (`./run.sh login` -> `GET /login?code=`) or by pasting th
 
 Run as a script, this module prints that login link (`port`: the port Otto is serving on).
 """
+import fcntl
 import hashlib
 import hmac
 import json
@@ -45,6 +46,7 @@ _CACHE = {}             # path -> (mtime_ns, token)
 _CODES = {}             # single-use login code -> expiry (monotonic)
 _SESSIONS = "sessions.json"
 _SERVER = "server.json"
+_SERVING = None         # the fd holding this server's lock
 _LOCK = threading.Lock()
 
 
@@ -219,22 +221,44 @@ def clear_cookie_header(port):
     return f"{cookie_name(port)}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"
 
 
+def _server_lock():
+    return os.open(os.path.join(directory(), "server.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+
+
 def record_server(port):
-    """Say where this install is serving, in the directory no run can write. `serving_port` reads
-    it, so nothing has to offer the token to a range of ports to find out which one is Otto."""
-    storage.mutate_json(os.path.join(directory(), _SERVER),
-                        lambda _: {"port": port, "pid": os.getpid()}, {})
+    """Say where this install is serving, so nothing has to offer the token to a range of ports
+    to find out which one is Otto. The lock is held for this process's life and the kernel drops
+    it on any exit, so it is what makes the record true. False: another server already holds it
+    and keeps its record."""
+    global _SERVING
+    fd = _server_lock()
+    for _ in range(20):            # `serving_port` takes the lock for an instant to test it
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.05)
+    else:
+        os.close(fd)
+        return False
+    _SERVING = fd
+    storage.mutate_json(os.path.join(directory(), _SERVER), lambda _: {"port": port}, {})
+    return True
 
 
 def serving_port():
-    """The port this install's running server took, or None. The pid check drops a stale record:
-    after a crash another app may hold that port, and it must not be handed the token."""
-    d = storage.read_json(os.path.join(directory(), _SERVER), {})
+    """The port this install's running server took, or None when none is running."""
     try:
-        os.kill(int(d["pid"]), 0)
-        return int(d["port"])
-    except (KeyError, TypeError, ValueError, OSError):
+        fd = _server_lock()
+    except OSError:
         return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None                # nobody holds it: a record left behind is stale
+    except BlockingIOError:
+        return storage.read_json(os.path.join(directory(), _SERVER), {}).get("port")
+    finally:
+        os.close(fd)
 
 
 def login_urls(timeout=5):

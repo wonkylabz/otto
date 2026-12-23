@@ -288,20 +288,38 @@ class ApiTokenAuthTests(unittest.TestCase):
         """It used to offer the token to every port from PORT up until one accepted it."""
         import api_auth
         import subprocess
-        self.addCleanup(lambda: os.path.exists(rec) and os.unlink(rec))
-        rec = os.path.join(api_auth.directory(), "server.json")
         api_auth.token()
         self.assertIsNone(api_auth.serving_port())
-        api_auth.record_server(self.port)
-        self.assertEqual(api_auth.serving_port(), self.port)
+        self.assertTrue(api_auth.record_server(self.port))
+
+        def stop():
+            if api_auth._SERVING is not None:
+                os.close(api_auth._SERVING)
+            api_auth._SERVING = None
+        self.addCleanup(stop)
         self.assertIn("/login?code=", api_auth.login_urls()[0])
-        dead = subprocess.Popen([sys.executable, "-c", ""])
-        dead.wait()
-        with open(rec, "w") as f:
-            json.dump({"port": self.port, "pid": dead.pid}, f)
+        # A second server from the same checkout: it must neither take the record nor clear it.
+        second = subprocess.run(
+            [sys.executable, "-c", "import sys, api_auth; api_auth._PATH = sys.argv[1]; "
+             "print(api_auth.record_server(1))", api_auth.path()],
+            cwd=os.path.dirname(os.path.abspath(__file__)), capture_output=True, text=True, timeout=30)
+        self.assertEqual(second.stdout.strip(), "False", second.stderr)
+        self.assertEqual(api_auth.serving_port(), self.port)
+        stop()          # exited, record left behind: another app may hold that port by now
         with mock.patch.object(api_auth.urllib.request, "urlopen") as ask:
-            self.assertIsNone(api_auth.login_urls(), "a crashed server's port may be another app's")
+            self.assertIsNone(api_auth.login_urls())
         ask.assert_not_called()
+
+    def test_the_setup_skill_calls_nothing_when_otto_is_not_running(self):
+        import subprocess
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               ".claude", "skills", "otto-setup", "SKILL.md")) as f:
+            skill = f.read()
+        helper = skill[skill.index("api() {"):skill.index("api /api/health ")]
+        r = subprocess.run(["bash", "-c", "curl() { echo CALLED; }\nPORT=; TOKEN=t\n" + helper
+                            + "api /api/health"], capture_output=True, text=True, timeout=10)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("not running", r.stderr)
 
     def test_an_api_read_needs_the_token(self):
         self.assertEqual(self._req("/api/settings")[0], 401)
