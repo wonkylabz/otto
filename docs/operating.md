@@ -16,7 +16,7 @@ session and no convention judge pays for it.
   — `config.DATA_DIR` freezes to the import-time cwd, so a stale service silently reads a
   phantom empty `data/` at the old path. Diagnose by comparing
   `curl -H "X-Otto-Token: $(cat data/.api/token)" localhost:$PORT/api/chats`
-  against `sqlite3 data/otto.db "SELECT COUNT(*) FROM chats"`.
+  against `./.venv/bin/python -m sqlite3 data/otto.db "SELECT COUNT(*) FROM chats"`.
 
 - **Adding a hosted/OpenAI endpoint**: see **`docs/openai-models.md`** — which models can be an
   EXECUTION model and which cannot (the newest OpenAI generation refuses function tools on
@@ -102,8 +102,8 @@ once `data/otto.db` is the live store:
 - `otto.db.pre-*` — a timestamped DB backup taken by a one-off backfill before it rewrote rows
 
 Confirm the table is populated before moving the file it came from
-(`sqlite3 data/otto.db "SELECT COUNT(*) FROM chats"`), and keep the archive: the audit trail is
-immutable by design and these files are the only copy of anything the migration dropped.
+(`./.venv/bin/python -m sqlite3 data/otto.db "SELECT COUNT(*) FROM chats"`), and keep the
+archive: the audit trail is immutable by design and these files are the only copy of anything the migration dropped.
 
 **`data/schedules.json` is the exception — it is still read.** `scheduler.migrate_legacy()`
 imports it into the runbook store on every startup (idempotent, skipping ids already there), so

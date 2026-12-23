@@ -206,8 +206,8 @@ function pollFailureNote(poll){
 }
 function scopeNote(g){
   if(!g || !g.known || !g.optional || !g.optional.length) return "";
-  return `<div class="jstatus sub">not granted: ${g.optional.map(([s])=>`<code>${esc(s)}</code>`).join(", ")}
-    &mdash; private channels / group DMs stay invisible; everything else works.</div>`;
+  return `<div class="jstatus sub">Optional, not granted: ${g.optional.map(([s,why])=>`<code>${esc(s)}</code> (${esc(why)})`).join(", ")}.
+    Everything else works.</div>`;
 }
 
 /* Socket Mode is an OPTIONAL accelerator, so its absence is a one-line offer, not a warning: the
