@@ -14,6 +14,7 @@ fail (core function broken).
 """
 import os
 import shutil
+import socket
 import subprocess
 
 import codex_cli
@@ -54,18 +55,26 @@ def check_gh():
 
 
 def check_temporal():
-    missing = []
-    if not shutil.which("temporal"):
-        missing.append("`temporal` CLI not on PATH")
     try:
         import temporalio  # noqa: F401
     except ImportError:
-        missing.append("`temporalio` not importable from this interpreter")
-    if missing:
-        return _check("Temporal", "warn", "; ".join(missing),
-                      "re-run ./install.sh (or use the direct path: `python3 server.py` — "
-                      "no schedules/board/durable runs)")
-    return _check("Temporal", "ok", "CLI + python SDK present")
+        return _check("Temporal", "fail", "`temporalio` not importable from this interpreter",
+                      "re-run ./install.sh — Otto does not start without it")
+    # install.sh puts the CLI here and run.sh starts exactly this one; PATH is not consulted.
+    if os.access(os.path.expanduser("~/.temporalio/bin/temporal"), os.X_OK):
+        return _check("Temporal", "ok", "CLI + python SDK present")
+    if _temporal_answers():
+        return _check("Temporal", "warn", "using a Temporal server Otto did not start",
+                      "fine while it runs; ./install.sh adds the one Otto can start itself")
+    return _check("Temporal", "fail", "no `temporal` CLI at ~/.temporalio/bin",
+                  "re-run ./install.sh — Otto does not start without it")
+
+
+def _temporal_answers():
+    """Same test as run.sh, which skips starting its own server when this port answers."""
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", 7233)) == 0
 
 
 def check_catalogue(caps):
