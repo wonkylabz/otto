@@ -480,7 +480,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=None, resume_sessio
     turn_done = False
     worked, failed = set(), set()
     try:
-        for line in proc.stdout:
+        for line in claude_cli.stream_lines(proc):
             if sink:
                 sink.write(claude_cli.transcript_line(line))
                 sink.flush()                     # live tailers (chat progress) see it now

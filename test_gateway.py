@@ -8439,6 +8439,34 @@ class RunFolderTests(unittest.TestCase):
                 file_safety.scratch_dir(t)
                 self.assertNotEqual(os.stat(d).st_ino, ino)
 
+    def test_a_turn_ends_with_its_process_not_with_its_output(self):
+        for tail, want in (("exit 0", ["one", "two", "three"]), ("kill -9 $$", ["one", "two", "three"])):
+            for hold in ("sleep 20", "while :; do echo spam; done"):
+                with self.subTest(tail=tail, hold=hold):
+                    p = subprocess.Popen(
+                        ["bash", "-c", f"echo one; echo two; echo three; exec 3>&1; "
+                                       f"(sleep 0.3; {hold}) >&3 & echo $! >&2; {tail}"],
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+                    t = time.monotonic()
+                    try:
+                        got = "".join(claude_cli.stream_lines(p)).split("\n")
+                        self.assertLess(time.monotonic() - t, 5)
+                        self.assertEqual(got[:3], want)
+                    finally:
+                        os.kill(int(p.stderr.readline()), signal.SIGKILL)
+                        p.wait()
+                        p.stdout.close()
+                        p.stderr.close()
+        for mod in (claude_cli, codex_cli):
+            self.assertIn("stream_lines(proc)", inspect.getsource(mod.run_json))
+
+    def test_long_output_and_split_characters_arrive_whole(self):
+        line = "é" * 70_001
+        p = subprocess.Popen([sys.executable, "-c", "print('\\u00e9' * 70001); print('x' * 200000); print('end')"],
+                             stdout=subprocess.PIPE, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+        with p:
+            self.assertEqual(list(claude_cli.stream_lines(p)), [line + "\n", "x" * 200_000 + "\n", "end\n"])
+
     def test_turns_entering_together_lose_no_files(self):
         d = file_safety.scratch_dir("web-both-a1.jsonl")
         for i in range(30):
