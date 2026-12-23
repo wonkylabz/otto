@@ -15,6 +15,12 @@ changelog that restates it is a second copy of `git log`.
 
 - **For contributors: CI retries by itself when GitHub has no macOS machine free.** Those jobs never started, but they still turned the whole run red. A run where a job started and failed is never retried. Nothing to do on a running install.
 
+### Fixed
+
+- **A board card's buttons fit on one row on a phone again.** 0.19.0 made phone buttons bigger, which wrapped each card's footer onto two rows. The time now has its own line above them. With the large text size on a small phone, a card with five buttons can still wrap. Reload the page to pick it up.
+- **Text lines up with what sits beside it on a phone.** This covers the Memory page's clean-up note and counts, sheet titles, notices and the badges in section headers. The answer box on a card no longer pushes Send past the card's edge at the large text size.
+- **Hints on a board card no longer have a large gap above them**, on any screen size.
+
 ## [0.19.1] - 2026-12-23
 
 ### Security
