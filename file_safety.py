@@ -82,6 +82,37 @@ def _otto_root():
     return os.path.dirname(os.path.abspath(config.DATA_DIR))
 
 
+def _code_root():
+    """The checkout this process runs from. Not `_otto_root()`, which follows DATA_DIR."""
+    return os.path.dirname(os.path.abspath(config.__file__))
+
+
+def scratch_dir():
+    """The working folder for a run anchored to no repo. One shared folder, never the worker's own
+    cwd: that is the live checkout, where a failed `cd` left five stray files."""
+    os.makedirs(config.SCRATCH_DIR, mode=0o700, exist_ok=True)
+    return config.SCRATCH_DIR
+
+
+def _is_code_cwd(cwd):
+    """A run deliberately started in Otto's checkout. A clone under `data/` is not one."""
+    if not cwd:
+        return False
+    cwd, root = os.path.realpath(os.path.expanduser(cwd)), os.path.realpath(_code_root())
+    if cwd == os.path.join(root, "data") or cwd.startswith(os.path.join(root, "data") + os.sep):
+        return False
+    return cwd == root or cwd.startswith(root + os.sep)
+
+
+def _code_globs():
+    """Otto's own source. Entry by entry: `data/` holds every clone, and a deny beats any allow."""
+    root = _code_root()
+    with os.scandir(root) as it:
+        dirs = sorted(e.name for e in it if e.name != "data" and e.is_dir(follow_symlinks=False))
+    return [*(os.path.join(root, f"*{ext}") for ext in (".py", ".sh", ".md", ".txt", ".toml")),
+            *(os.path.join(root, d, "**") for d in dirs)]
+
+
 def _registered_repo_paths():
     """Every registered project repo that's an actual git working tree, as absolute paths.
     Deliberately NOT `workspace.git_repos()` — that also shells out to `git remote get-url`
@@ -190,6 +221,8 @@ def denied_globs(allow_cwd=None):
     ]
     extra = os.environ.get(_EXTRA_ENV, "")
     out += [p for p in (x.strip() for x in extra.split(os.pathsep)) if p]
+    if not _is_code_cwd(allow_cwd):
+        out += _code_globs()
     allow = os.path.realpath(os.path.expanduser(allow_cwd)) if allow_cwd else None
     for p in _registered_repo_paths():
         if allow and (allow == p or allow.startswith(p + os.sep)):
@@ -467,8 +500,18 @@ def claude_argv(cmd, cwd=None, keep=()):
                           skip=_claude_needs() | keep)
     # Last, so an argv file inside a masked directory is bound back over the mask.
     kept = [a for p in sorted(keep) if os.path.isfile(p) for a in ("--ro-bind", p, p)]
-    return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent", *data, *mounts, *kept,
+    return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent", *_code_mounts(cwd), *data,
+            *mounts, *kept,
             "--", *cmd]
+
+
+def _code_mounts(cwd):
+    """Otto's checkout read-only, `data/` writable again. The deny rules match command TEXT, so
+    `python3 -c "open('server.py','w')"` walks past them."""
+    if _is_code_cwd(cwd):
+        return []
+    root, data = _code_root(), os.path.join(_code_root(), "data")
+    return ["--ro-bind", root, root, *(["--bind", data, data] if os.path.isdir(data) else [])]
 
 
 def read_deny_mounts(cwd=None, writable=False):

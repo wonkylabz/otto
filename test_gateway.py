@@ -8090,6 +8090,75 @@ class SecretProviderTests(unittest.TestCase):
             self.assertIn(name, example, f"{name} is undocumented in .env.example")
 
 
+class RunFolderTests(unittest.TestCase):
+    """A run with no repo starts outside Otto's checkout and cannot write into it."""
+
+    ROOT = os.path.dirname(os.path.abspath(__file__))
+
+    def test_every_backend_starts_an_unanchored_run_in_the_scratch_folder(self):
+        want, seen = file_safety.scratch_dir(), {}
+
+        class Stop(Exception):
+            pass
+
+        def popen(cmd, **kw):
+            seen["cwd"] = kw.get("cwd")
+            raise Stop
+        self.assertFalse(want.startswith(self.ROOT + os.sep))
+        with mock.patch.object(claude_cli.subprocess, "Popen", popen):
+            with self.assertRaises(Stop):
+                claude_cli.run_json("hi")
+            self.assertEqual(seen.pop("cwd"), want)
+            with self.assertRaises(Stop):
+                claude_cli.run_json("hi", cwd="/elsewhere")
+            self.assertEqual(seen.pop("cwd"), "/elsewhere")
+        with mock.patch.object(codex_cli.subprocess, "Popen", popen), \
+                mock.patch.object(codex_cli, "confinement", lambda s, cwd: ("bwrap", [])):
+            with self.assertRaises(Stop):
+                codex_cli.run_json("hi")
+        self.assertEqual(seen.pop("cwd"), want)
+
+        def sandboxed(*a, **k):
+            raise Stop
+        with mock.patch.object(file_safety, "scratch_dir", sandboxed), self.assertRaises(Stop):
+            local_runtime.run_json("hi", model_entry={"base_url": "http://x", "model": "m"})
+
+    def test_ottos_source_is_write_denied_unless_the_run_was_started_there(self):
+        for rel in ("server.py", "brand_new_module.py", "run.sh", "CLAUDE.md", "web/js/chat.js",
+                    ".claude/rules/ui.md", "capabilities/bundled/qa-tester.md"):
+            p = os.path.join(self.ROOT, rel)
+            with self.subTest(rel=rel):
+                self.assertTrue(file_safety.is_denied(p))
+                self.assertTrue(file_safety.is_denied(p, allow_cwd=file_safety.scratch_dir()))
+                self.assertFalse(file_safety.is_denied(p, allow_cwd=self.ROOT))
+
+    def test_a_clone_under_data_stays_writable_but_is_not_a_run_started_in_otto(self):
+        clone = os.path.join(self.ROOT, "data", "workspaces", "w1")
+        self.assertFalse(file_safety.is_denied(os.path.join(clone, "a.py"), allow_cwd=clone))
+        self.assertTrue(file_safety.is_denied(os.path.join(self.ROOT, "server.py"), allow_cwd=clone))
+
+    def test_the_sandbox_refuses_a_write_the_deny_rules_cannot_see(self):
+        """`python3 -c open(...)` carries no path a command-text rule matches."""
+        if not shutil.which("bwrap") or not file_safety.sandbox_available():
+            self.skipTest("no usable bwrap")
+        with tempfile.TemporaryDirectory() as code:
+            os.makedirs(os.path.join(code, "data", "workspaces"))
+            src, clone = os.path.join(code, "server.py"), os.path.join(code, "data", "workspaces")
+            with open(src, "w") as f:
+                f.write("live")
+            script = ("import sys\ntry: open(sys.argv[1],'w').write('x')\n"
+                      "except OSError: pass\nopen(sys.argv[2]+'/ok','w').write('x')")
+            with mock.patch.object(file_safety, "_code_root", lambda: code), \
+                    mock.patch.object(config, "DATA_DIR", os.path.join(code, "data")):
+                argv = file_safety.claude_argv([sys.executable, "-c", script, src, clone],
+                                               cwd=file_safety.scratch_dir())
+                r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            with open(src) as f:
+                self.assertEqual(f.read(), "live")
+            self.assertTrue(os.path.exists(os.path.join(clone, "ok")))
+
+
 class FileSafetyTests(unittest.TestCase):
     """The write deny-list. Most of these assert SPELLING, which looks pedantic and is the whole
     point: every wrong form below was measured against a live `claude -p` and produced a rule

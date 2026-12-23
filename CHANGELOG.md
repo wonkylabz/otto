@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Security
+
+- **A run can no longer edit Otto itself.** A run with no repo of its own used to start inside Otto's checkout, which is the running service, and nothing stopped it from changing the code there. One factory run left five stray files in it. Those runs now start in `~/.local/state/otto/scratch` (`OTTO_SCRATCH_DIR` moves it), and Otto's own files are read-only to every run that isn't started in the checkout on purpose. Existing chats keep their history. Files a run saves by relative path now land in that folder. Restart the worker to pick it up.
+
 ### Added
 
 - **See a ticket's whole story in one place.** A ticket's reviews, QA rounds, fixes and re-runs are separate runs, and Debug showed only the one you opened, so a card could read "verify pass" while the round that failed was somewhere else. Debug now starts with where the ticket stands and why, then lists every run in order; click one to open it. `./run.sh why 159` prints the same from a terminal (an issue number, an issue URL or any run id). The worker's `[TERMINAL]` log line now names the cause too. Restart the server and the worker, and reload the page, to pick it up.

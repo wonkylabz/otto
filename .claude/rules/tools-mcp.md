@@ -42,7 +42,7 @@ paths:
 
 - **`--allowedTools` grants permission but unloads nothing** — the whole built-in set plus every MCP server, skill and agent stays in the system prompt. `--disallowedTools` on the complement removes them (`config.DISALLOWED_TOOLS`, synced with `KEEP_TOOLS` by `ContextTrimTests`).
 - **Never disallow `ToolSearch`** — deferred MCP schemas load through it (`ContextTrimTests`).
-- **`--setting-sources user` for any run with no cwd of its own** (`engine._setting_sources`) — an unanchored run inherits the worker's cwd — Otto's own checkout — loading Otto's CLAUDE.md into unrelated runs. Repo-mode/project caps DO set a cwd and keep their repo's.
+- **A run with no cwd starts in `file_safety.scratch_dir()`, never the worker's** — that is the live checkout, now write-denied and ro-bound (`RunFolderTests`). It loads `--setting-sources user`; repo-mode/project caps set a cwd and keep their repo's.
 - **A cheap tier loads NO CLAUDE.md: `setting_sources=""`, which is not the same as omitting it** (that defaults to user+project+local). `"user"` pulled in the OPERATOR's global file, and "never restate something already known" then answered NONE (`CheapTierContextTests`).
 - **`--strict-mcp-config` only on tool-free calls** (`gateway._claude_complete`) — `data/mcp-servers.json` is normally `{}`, so every server a cap uses is INHERITED; strict mode on an execution run strips them all.
 - **`--effort` only WARNS on a bad value** — an unvalidated level runs at the DEFAULT effort while every layer reports the pick honoured, so BOTH backends normalize through `config.effort_level`; local's `reasoning_effort` is advisory, accepted and ignored (`EffortLevelTests`).

@@ -546,6 +546,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
     # contract (see the read loop — it no longer EOFs on its own once the result arrives, it
     # waits for more input), so the two are introduced together and never apart.
     streaming_in = steer is not None
+    cwd = cwd or file_safety.scratch_dir()
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose"]
     if streaming_in:
         # --replay-user-messages echoes our injected messages back on stdout, so the transcript
@@ -592,8 +593,8 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
     # follows instructions worse than one shown the 10 it may.
     if disallowed_tools:
         cmd += ["--disallowedTools", *disallowed_tools]
-    # `user` skips project+local setting sources, i.e. whatever repo the WORKER happens to sit
-    # in. Otto's own CLAUDE.md (a guide to editing Otto) was being loaded into every run that
+    # `user` skips project+local setting sources. When these runs still started in the worker's
+    # own directory, Otto's own CLAUDE.md (a guide to editing Otto) was being loaded into every run that
     # isn't anchored to a repo of its own — thousands of tokens per turn of instructions about
     # an unrelated codebase. Only ever passed when there is no cwd (engine.run_attempt): a
     # repo-mode or project cap MUST keep its repo's CLAUDE.md and .claude/ config.

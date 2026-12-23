@@ -190,6 +190,7 @@ def redirect_live_state():
     # (`engine._mcp_config_path`, `activities`' `.mcp-active.json`) and file_safety's deny globs
     # join it at CALL time, and those are the writes no table can enumerate.
     config.DATA_DIR = root
+    config.SCRATCH_DIR = os.path.join(home, "scratch")
     for mod, attr, rel in _DATA_STORES:
         setattr(sys.modules[mod], attr, os.path.join(root, rel))
     for mod, attr, value in _LAZY_STORES:

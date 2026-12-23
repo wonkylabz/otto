@@ -854,6 +854,9 @@ def secret_status():
 
 DATA_DIR = os.path.join(_HERE, "data")
 
+# Where a run with no repo of its own starts. Outside the checkout, whose files are the live service.
+SCRATCH_DIR = os.path.expanduser(os.environ.get("OTTO_SCRATCH_DIR") or "~/.local/state/otto/scratch")
+
 
 def mcp_config_path(name):
     """A resolved `--mcp-config` payload. Under its own DIRECTORY so a kernel mask holds: a file
