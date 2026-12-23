@@ -298,7 +298,7 @@
     border-left: 3px solid var(--warn); border-radius: var(--r-md); padding: 15px 17px; margin-top: 4px; }
   .gate .glabel { font-size: calc(12px*var(--fs)); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--warn); margin-bottom: 9px; }
   .gate .cap { font-family: var(--mono); font-size: calc(13px*var(--fs)); color: var(--text); }
-  .gate .inv { font-family: var(--mono); font-size: calc(12px*var(--fs)); color: var(--dim); margin: 7px 0 10px; word-break: break-word; }
+  .gate .inv { font-family: var(--mono); font-size: calc(12px*var(--fs)); color: var(--text-2); margin: 7px 0 10px; word-break: break-word; }
   .gate .inv:empty { display: none; }
   .gate .repo { font-size: calc(12px*var(--fs)); color: var(--accent); margin: 0 0 12px; word-break: break-word; }
   .gate .whygate { font-size: calc(12px*var(--fs)); color: var(--warn); margin: 0 0 10px; word-break: break-word; }

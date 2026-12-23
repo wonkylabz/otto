@@ -11,6 +11,7 @@ import http.server
 import importlib
 import inspect
 import io
+import collections
 import json
 import os
 import re
@@ -6566,7 +6567,42 @@ class ReadableUiTests(unittest.TestCase):
         css = self._css("mobile.css")
         self.assertRegex(css, r"\.btn, \.btn\.sm, \.bfoot \.btn \{ min-height: 44px; min-width: 64px; \}")
         self.assertNotRegex(css, r"\.btn(?:\.sm)? \{ min-height: (?!44)")
-        self.assertRegex(css, r"\.toasts \{[^}]*top: [^}]*bottom: auto")
+        self.assertRegex(css, r"\.toasts \{[^}]*top: [^}]*bottom: auto; z-index: 3\d\d")
+        self.assertRegex(css, r"body\.paused \.toasts \{ top:")
+        self.assertRegex(css, r"\.modalClose, \.toast \.tclose \{ min-width: 44px; min-height: 44px")
+        self.assertRegex(css, r"\.gate \.actions, \.aform \.factions \{ flex-wrap: wrap")
+        self.assertRegex(self._css("layout.css"), r"\.touchtip \{ position: fixed")
+
+    def test_the_installed_app_wears_the_default_accent(self):
+        import struct
+        import zlib
+        web = os.path.dirname(self.CSS)
+        with open(os.path.join(web, "css", "tokens.css")) as f:
+            accent = re.search(r"--accent:\s*(#\w+)", f.read()).group(1).upper()
+        with open(os.path.join(web, "manifest.webmanifest")) as f:
+            self.assertEqual(json.load(f)["theme_color"], accent)
+        for name in os.listdir(os.path.join(web, "icons")):
+            with open(os.path.join(web, "icons", name), "rb") as f:
+                png = f.read()
+            i, idat = 8, b""
+            while i < len(png):
+                size = struct.unpack(">I", png[i:i + 4])[0]
+                if png[i + 4:i + 8] == b"IDAT":
+                    idat += png[i + 8:i + 8 + size]
+                i += size + 12
+            wide, raw = struct.unpack(">I", png[16:20])[0] * 4, zlib.decompress(idat)
+            above, seen = bytearray(wide), collections.Counter()
+            for at in range(0, len(raw), wide + 1):              # undo each row's PNG filter
+                kind, row = raw[at], bytearray(raw[at + 1:at + 1 + wide])
+                for x in range(wide):
+                    a, c = (row[x - 4], above[x - 4]) if x > 3 else (0, 0)
+                    b = above[x]
+                    guess = min((a, b, c), key=lambda v: abs(a + b - c - v))
+                    row[x] = (row[x] + (0, a, b, (a + b) // 2, guess)[kind]) & 255
+                seen.update(row[x:x + 3].hex() for x in range(0, wide, 4))
+                above = row
+            self.assertEqual("#" + seen.most_common(1)[0][0].upper(), accent, name)
+            self.assertIn("6b5600", seen, f"{name} lost its antenna tip")
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_holding_a_control_shows_its_title_and_does_not_press_it(self):
@@ -6577,17 +6613,22 @@ class ReadableUiTests(unittest.TestCase):
 const on={}, innerWidth=390; let tips=[];
 const document={addEventListener:(k,f)=>on[k]=f, body:{appendChild:t=>tips.push(t)},
   createElement:()=>({style:{}, offsetWidth:100, offsetHeight:30, setAttribute(){}, remove(){ tips=tips.filter(t=>t!==this); }})};
-const btn={title:"what it does"}, touch=(link,x=200)=>({touches:[{clientX:x,clientY:300}],
-  target:{closest:s=>s==="[title]"?btn:(link?btn:null)}});
+let own={}; const btn={title:"what it does", isConnected:true}, touch=(link,x=200)=>({touches:[{clientX:x,clientY:300}],
+  target:{addEventListener:(k,f)=>own[k]=f, closest:s=>s==="[title]"?btn:(link?btn:null)}});
 const wait=ms=>new Promise(r=>setTimeout(r,ms)); const seen=[];
-const press=async(ms,link,move)=>{ let held=false; on.touchstart(touch(link)); if(move) on.touchmove(touch(link,240));
-  await wait(ms); on.touchend({preventDefault(){held=true;}}); seen.push([tips.map(t=>t.textContent),held]); };
+const menu=()=>{ let no=false; on.contextmenu({preventDefault(){no=true;}}); return no; };
+const press=async(ms,link,move)=>{ let held=false; own={}; on.touchstart(touch(link)); if(move) own.touchmove(touch(link,240));
+  await wait(ms); (own.touchend||(()=>{}))({preventDefault(){held=true;}}); seen.push([tips.map(t=>t.textContent),held]); };
 """ + js + """
 (async()=>{ await press(60); await press(1); await press(60,true); await press(60,false,true);
+  on.touchstart(touch()); await wait(60); seen.push(menu()); own.touchend({preventDefault(){}}); await wait(80); seen.push(menu());
+  on.touchstart(touch()); await wait(60); own.touchcancel(); seen.push([tips.length, menu()]);
+  on.touchstart(touch()); btn.isConnected=false; await wait(60); seen.push(tips.length);
   console.log(JSON.stringify(seen)); process.exit(0); })();"""],
                              capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(out.stdout or "null"),
-                         [[["what it does"], True], [[], False], [[], False], [[], False]], out.stderr)
+                         [[["what it does"], True], [[], False], [[], False], [[], False],
+                          True, False, [0, False], 0], out.stderr)
 
 
 class EstopUiTests(unittest.TestCase):

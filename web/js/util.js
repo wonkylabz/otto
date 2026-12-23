@@ -219,13 +219,17 @@ function toast(msg, kind){
 const HOLD_MS=500;
 let HELD=null, HOLD_TIMER=0, HOLD_TIP=null;
 function holdEnd(){ clearTimeout(HOLD_TIMER); HOLD_TIMER=0; if(HOLD_TIP){ HOLD_TIP.remove(); HOLD_TIP=null; } }
+// Bound to the touched element too: a repaint can remove it mid-hold, and its events then never bubble here.
+const HOLD_EVENTS={touchmove:holdMove, touchend:holdLift, touchcancel:holdDrop};
 document.addEventListener("touchstart",e=>{
   holdEnd(); HELD=null;
   const el=e.target.closest("[title]"), at=e.touches[0];
   if(!el || !el.title || e.touches.length>1 || e.target.closest("a[href],input,textarea,select")) return;
   HELD={x:at.clientX, y:at.clientY, shown:false};
+  for(const k in HOLD_EVENTS) e.target.addEventListener(k, HOLD_EVENTS[k], {passive:false});
   HOLD_TIMER=setTimeout(()=>{
-    HOLD_TIMER=0; HELD.shown=true;
+    HOLD_TIMER=0; if(!el.isConnected) return;
+    HELD.shown=true;
     const tip=HOLD_TIP=document.createElement("div");
     tip.className="touchtip"; tip.setAttribute("role","status"); tip.textContent=el.title;
     document.body.appendChild(tip);
@@ -234,16 +238,17 @@ document.addEventListener("touchstart",e=>{
     tip.style.top=(above>12?above:HELD.y+28)+"px";
   }, HOLD_MS);
 },{passive:true});
-document.addEventListener("touchmove",e=>{
+function holdMove(e){
   const at=e.touches[0];
   if(HELD && Math.hypot(at.clientX-HELD.x, at.clientY-HELD.y)>10) holdEnd();
-},{passive:true});
+}
+function holdDrop(){ holdEnd(); HELD=null; }
 // Holding asks what a control does; letting go must not also press it. The tip stays to be read.
-document.addEventListener("touchend",e=>{
-  if(!HELD || !HELD.shown) return holdEnd();
+function holdLift(e){
+  if(!HELD || !HELD.shown) return holdDrop();
   e.preventDefault(); const tip=HOLD_TIP; setTimeout(()=>{ if(tip) tip.remove(); }, 6000);
-},{passive:false});
-document.addEventListener("touchcancel",holdEnd);
+  setTimeout(()=>{ HELD=null; }, 50);          // after the browser's own contextmenu for this hold
+}
 document.addEventListener("contextmenu",e=>{ if(HOLD_TIMER || (HELD && HELD.shown)) e.preventDefault(); });
 
 /* `postJSON` + `toast` in one line, for the overwhelmingly common shape: fire a save, re-render,

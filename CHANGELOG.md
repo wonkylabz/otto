@@ -25,7 +25,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
-- **Approve, Deny and every other button are easier to hit on a phone.** They are now at least 44px tall, and notices appear at the top of the screen, where they no longer cover Send. Reload the page.
+- **Approve, Deny and the buttons on jobs and board cards are easier to hit on a phone.** They are now at least 44px tall, and notices appear at the top of the screen, where they no longer cover Send. Reload the page.
 - **Hold a control on a touch screen to see what it does.** The help was only available by hovering. Letting go doesn't press the control. Reload the page.
 - **Small text is easier to read.** Some colours in nine of the ten themes, including the default, were too faint on their background; they are slightly stronger now. Setting names, board column counts and "0 used" labels are no longer faded. Reload the page.
 - **Notices have a solid background again.** The page behind showed through their text. Reload the page.
