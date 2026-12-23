@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import socketserver
 import subprocess
 import sys
@@ -23,9 +24,11 @@ import threading
 import time
 import unittest
 import unittest.mock
+from unittest import mock
 import urllib.error
 import urllib.parse
 import urllib.request
+import api_auth
 import config
 import contracts
 import delivery
@@ -54,7 +57,7 @@ except Exception:  # noqa: BLE001
     _HAS_TEMPORAL = False
 
 from test_support import setUpModule  # noqa: F401 - unittest calls it per module
-from test_support import server_src
+from test_support import redirect_live_state, server_src
 from test_support import (_Cap, _FAKE_MCP_SERVER, _cap_stub, _fake_embed, _patched_registry_dirs, _storage_hammer, ui_src, workflow_src)  # noqa: F401
 
 
@@ -5278,6 +5281,175 @@ class PostDispatchTests(unittest.TestCase):
         fn = next(m for m in cls.body if getattr(m, "name", "") == "do_POST")
         self.assertLessEqual(sum(1 for n in ast.walk(fn) if isinstance(n, BR)), 20,
                              "do_POST grew branches - add a route, not an elif")
+
+
+class WriteRouteTests(unittest.TestCase):
+    """Every POST route driven through the real dispatcher: bad input is refused with a reason,
+    an incomplete request never erases saved config, and each admin write does what it says."""
+
+    # Reach outside this process whatever the body says; their own tests stub what they call.
+    REACHES_OUT = {"/api/update", "/api/update/check", "/api/behaviors/suggest"}
+    RUNBOOKS = tuple("/api/runbooks/" + a for a in ("add", "edit", "remove", "reorder", "toggle", "run"))
+    RULE = {"source": "nr", "template": "look at {title}"}
+    TRIGGER = {"channels": ["C1"], "template": "look", "authors": "anyone", "id": "t1"}
+
+    def setUp(self):
+        import server
+        self.server = server
+        self.root = redirect_live_state()
+
+        def blocked(*a, **k):
+            raise OSError("blocked in tests")
+        for target, name, new in ((subprocess, "Popen", blocked), (subprocess, "run", blocked),
+                                  (socket.socket, "connect", blocked),
+                                  (server, "TEMPORAL_OK", False), (server, "CAPS", []),
+                                  (server, "POLICY", {"capabilities": {}, "mcps": {}}),
+                                  (server, "rebuild", lambda *a, **k: None)):
+            p = mock.patch.object(target, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def post(self, path, body):
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        h, out = object.__new__(self.server.Handler), []
+        h.path, h.rfile, h.wfile = path, io.BytesIO(raw), io.BytesIO()
+        h.headers = {"Content-Length": str(len(raw)), "Content-Type": "application/json",
+                     "X-Otto-Token": api_auth.token()}
+        h.client_address, h.server = ("127.0.0.1", 1), mock.Mock(server_address=("127.0.0.1", 1))
+        h._send = lambda code, body=b"", *a, **k: out.append((code, body))
+        h.send_response = lambda code, *a: out.append((code, "{}"))
+        h.send_header, h.end_headers = lambda *a: None, lambda: None
+        with contextlib.redirect_stdout(io.StringIO()):
+            h.do_POST()
+        self.assertEqual(len(out), 1, f"{path} must answer exactly once")
+        code, text = out[0]
+        try:
+            return code, json.loads(text)
+        except ValueError:
+            return code, text
+
+    def routes(self):
+        return [r for r in (*self.server._POST_ROUTES, *self.RUNBOOKS) if r not in self.REACHES_OUT]
+
+    def config(self):
+        out = {}
+        for name in sorted(os.listdir(self.root)):
+            if name.endswith(".json"):
+                with open(os.path.join(self.root, name)) as fh:
+                    out[name] = json.load(fh)
+        return out
+
+    def test_a_body_that_is_not_a_json_object_is_refused_with_a_reason(self):
+        for route in (*self.routes(), *self.REACHES_OUT):
+            for body in ([], "text", 5, b"{not json"):
+                with self.subTest(route=route, body=body):
+                    code, out = self.post(route, body)
+                    self.assertEqual(code, 400)
+                    self.assertIn("request body", out["error"])
+
+    def test_an_empty_request_is_an_answer_never_a_crash(self):
+        for route in self.routes():
+            with self.subTest(route=route):
+                code, out = self.post(route, {})
+                self.assertIn(code, (200, 400, 401, 404, 409, 503), out)
+
+    def test_an_incomplete_request_never_erases_saved_config(self):
+        good = {"/api/event-rules": {"rules": [self.RULE]},
+                "/api/slack-triggers": {"rules": [self.TRIGGER]},
+                "/api/policy": {"capabilities": {"a": {"enabled": False}}, "mcps": {"m": {"enabled": False}}},
+                "/api/board-config": {"config": {"enabled": True}},
+                "/api/slack-config": {"config": {"enabled": True}},
+                "/api/pr-review-config": {"config": {"enabled": True, "repos": ["a/b"]}},
+                "/api/sweep": {"config": {"enabled": True}}}
+        self.assertEqual(set(good), set(self.server._REPLACES))
+        for route, body in good.items():
+            before = self.config()
+            self.assertEqual(self.post(route, body)[0], 200, route)
+            self.assertNotEqual(self.config(), before, f"{route} saved nothing: the check is empty")
+        saved = self.config()
+        for route, body in good.items():
+            bad = [{}, {k: None for k in body}, {k: 5 for k in body}, next(iter(body.values()))]
+            bad += [{k: v for k, v in body.items() if k != gone} for gone in body]
+            bad += [{"config": {}}] if "config" in body else []
+            for b in bad:
+                with self.subTest(route=route, body=b):
+                    code, out = self.post(route, b)
+                    self.assertEqual(code, 400)
+                    self.assertTrue(out["error"])
+                    self.assertEqual(self.config(), saved)
+        self.assertEqual(self.post("/api/event-rules", {"rules": []})[0], 200)   # on purpose: allowed
+        self.assertEqual(events.load_rules(), [])
+
+    def test_a_custom_capability_is_added_edited_and_removed(self):
+        body = {"name": "helper", "description": "d", "risk": "read", "prompt": "p"}
+        self.assertEqual(self.post("/api/capability/add", body)[0], 200)
+        self.assertEqual([c["name"] for c in policy.custom_caps()], ["helper"])
+        self.assertEqual(self.post("/api/capability/edit", {"name": "helper", "risk": "write"})[0], 200)
+        cap = policy.custom_caps()[0]
+        self.assertEqual((cap["risk"], cap["description"], cap["prompt"]), ("write", "d", "p"))
+        self.assertEqual(policy.load()["capabilities"]["helper"]["risk"], "write")
+        self.assertEqual(self.post("/api/capability/edit", {"name": "ghost"})[0], 400)
+        with mock.patch.object(self.server, "CAPS", [mock.Mock()]) as caps:
+            caps[0].name = "helper"
+            self.assertEqual(self.post("/api/capability/add", body)[0], 400)
+        gateway.set_cap_exec("helper", gateway.load()["pool"][0]["name"])
+        self.assertEqual(self.post("/api/capability/remove", {"name": "helper"})[0], 200)
+        self.assertEqual(policy.custom_caps(), [])
+        self.assertNotIn("helper", gateway.load().get("cap_exec") or {})
+
+    def test_an_mcp_server_is_inert_until_activated_and_gone_once_removed(self):
+        code, out = self.post("/api/mcp/add", {"name": "s1", "command": "npx", "args": ["-y", "x"]})
+        self.assertEqual((code, out["confirmed"], out["command"]), (200, False, "npx -y x"))
+        self.assertFalse(policy.mcp_confirmed(policy.mcp_defs()["s1"]))
+        self.assertEqual(self.post("/api/mcp/activate", {"name": "ghost"})[0], 400)
+        self.assertEqual(self.post("/api/mcp/activate", {"name": "s1"})[0], 200)
+        self.assertTrue(policy.mcp_confirmed(policy.mcp_defs()["s1"]))
+        self.assertEqual(self.post("/api/mcp/remove", {"name": "s1"})[0], 200)
+        self.assertNotIn("s1", policy.mcp_defs())
+
+    def test_a_project_repo_keeps_its_instructions_and_check_command(self):
+        with tempfile.TemporaryDirectory() as repo:
+            self.assertEqual(self.post("/api/project/add", {"path": repo + "/nope"})[0], 400)
+            self.assertEqual(self.post("/api/project/add", {"url": "not a url"})[0], 400)
+            code, out = self.post("/api/project/add", {"path": repo})
+            self.assertEqual((code, "no .claude/" in out["warning"]), (200, True))
+            path = out["path"]
+            self.post("/api/project/instructions", {"path": path, "instructions": "be brief"})
+            code, out = self.post("/api/project/verify", {"path": path, "verify": "make test"})
+            self.assertEqual((code, out["meta"]["instructions"], out["meta"]["verify"]),
+                             (200, "be brief", "make test"))
+            self.assertEqual(self.post("/api/project/verify", {"path": "/x", "verify": "y"})[0], 404)
+            self.assertEqual(self.post("/api/conventions/refresh", {"path": "/x"})[0], 400)
+            self.post("/api/project/remove", {"path": path})
+            self.assertNotIn(path, registry.projects())
+
+    def test_models_are_saved_with_the_stored_key_behind_the_mask(self):
+        entry = {"name": "L", "provider": "local", "base_url": "http://127.0.0.1:1/v1", "model": "m",
+                 "headers": {"Authorization": "Bearer sk-secret"}}
+        self.assertEqual(self.post("/api/models", {"pool": [entry]})[0], 200)
+        shown = gateway.masked(gateway.load())
+        self.assertNotIn("sk-secret", json.dumps(shown))
+        code, out = self.post("/api/models", {"pool": shown["pool"], "endpoints": shown["endpoints"]})
+        self.assertEqual((code, out["ok"]), (200, True))
+        self.assertIn("sk-secret", json.dumps(gateway.load()))
+        self.assertEqual(self.post("/api/models/capexec", {"name": "c", "model": "L"})[1]["cap_exec"], {"c": "L"})
+        self.assertEqual(self.post("/api/models/capexec", {"name": "c"})[1]["cap_exec"], {})
+        self.assertEqual(self.post("/api/models/caplocal", {"name": "c", "model": "L"})[1]["cap_local_exec"],
+                         {"c": "L"})
+        self.assertFalse(self.post("/api/models/discover", {})[1]["ok"])
+
+    def test_a_runbook_is_saved_edited_and_removed_without_temporal(self):
+        body = {"name": "Daily", "requests": ["check disks"], "request": "check disks"}
+        code, out = self.post("/api/runbooks/add", body)
+        self.assertEqual(code, 200, out)
+        rid = out["id"]
+        self.assertEqual(self.post("/api/runbooks/edit", {**body, "id": rid, "name": "Weekly"})[0], 200)
+        self.assertEqual(runbooks.load()[rid]["name"], "Weekly")
+        self.assertEqual(self.post("/api/runbooks/edit", {**body, "id": "ghost"})[0], 404)
+        self.assertEqual(self.post("/api/runbooks/add", {**body, "cron": "0 9 * * *"})[0], 503)
+        self.assertEqual(self.post("/api/runbooks/nope", {})[0], 404)
+        self.assertEqual(self.post("/api/runbooks/remove", {"id": rid})[0], 200)
+        self.assertNotIn(rid, runbooks.load())
 
 
 class KnowledgeTabWidthTests(unittest.TestCase):

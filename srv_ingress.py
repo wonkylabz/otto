@@ -34,7 +34,7 @@ class IngressRoutes:
 
     def _post_board_config(self, body):
         """POST /api/board-config"""
-        saved = board.save(body.get("config", body))
+        saved = board.save(body["config"])
         # Reconcile the poll schedule so enable/disable + interval changes take effect now.
         status = board.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         self._send(200, json.dumps({"ok": True, "config": saved, "schedule": status}))
@@ -82,14 +82,14 @@ class IngressRoutes:
 
     def _post_pr_review_config(self, body):
         """POST /api/pr-review-config"""
-        saved = pr_review.save(body.get("config", body))
+        saved = pr_review.save(body["config"])
         status = pr_review.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         self._send(200, json.dumps({"ok": True, "config": saved, "schedule": status}))
 
     def _post_sweep_config(self, body):
         """POST /api/sweep — the attention sweep's config; enabling creates its schedule."""
         try:
-            saved = sweep.save(body.get("config", body))
+            saved = sweep.save(body["config"])
         except (TypeError, ValueError) as e:
             self._send(400, json.dumps({"error": f"invalid sweep config: {e}"}))
             return
@@ -125,7 +125,7 @@ class IngressRoutes:
 
     def _post_slack_config(self, body):
         """POST /api/slack-config"""
-        saved = slack.save(body.get("config", body))
+        saved = slack.save(body["config"])
         # Reconcile the Slack poll schedule so the toggle takes effect immediately.
         status = slack.reconcile_schedule() if _srv().TEMPORAL_OK else "temporal unavailable"
         # The socket thread follows the same config, so it reconciles at the same moment the
