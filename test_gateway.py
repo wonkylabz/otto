@@ -8225,6 +8225,8 @@ class RunFolderTests(unittest.TestCase):
                            "plan": local_runtime._bwrap_argv(cmd, mine),
                            "codex": [*guard, "bash", "-c", cmd]}.items():
             with self.subTest(backend=name):
+                # Asserted on argv too: a /tmp tmpfs already hides this test's own scratch folder.
+                self.assertIn(("--tmpfs", os.path.realpath(config.SCRATCH_DIR)), [*zip(argv, argv[1:])])
                 r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 self.assertNotIn("secret.txt", r.stdout)
