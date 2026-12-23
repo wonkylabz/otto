@@ -841,40 +841,16 @@ def reconcile_schedule():
 
 async def _reconcile_schedule(cfg):
     import temporal_client as tc
-    from temporalio.client import (
-        Schedule, ScheduleActionStartWorkflow, ScheduleIntervalSpec, ScheduleOverlapPolicy,
-        SchedulePolicy, ScheduleSpec, ScheduleUpdate,
-    )
     from datetime import timedelta
     from workflows import BoardPollWorkflow
-    c = await tc.client()
-    h = c.get_schedule_handle(SCHED_ID)
     if not enabled(cfg):
-        try:
-            await h.delete()
-        except Exception:  # noqa: BLE001 - not there to begin with
-            pass
+        await tc.delete_schedule(SCHED_ID)
         return "disabled (no poll schedule)"
     every = timedelta(seconds=max(30, int(cfg.get("poll_seconds") or 120)))
-    fresh = Schedule(
-        action=ScheduleActionStartWorkflow(
-            BoardPollWorkflow.run, id="board-poll-run", task_queue=tc.TASK_QUEUE),
-        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
-        # SKIP: never stack a second poll on an in-flight one.
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
-    )
-    try:
-        await h.describe()
-    except Exception:  # noqa: BLE001 - missing -> create
-        await c.create_schedule(SCHED_ID, fresh)
-        return f"created (every {int(every.total_seconds())}s)"
-
-    def _apply(inp, fresh=fresh):
-        s = inp.description.schedule
-        s.spec, s.action, s.policy = fresh.spec, fresh.action, fresh.policy
-        return ScheduleUpdate(schedule=s)
-    await h.update(_apply)
-    return f"updated (every {int(every.total_seconds())}s)"
+    verb = await tc.ensure_schedule(SCHED_ID, BoardPollWorkflow.run, "board-poll-run", every,
+                                    # a poll may take 10 minutes, whatever its interval
+                                    timeout=max(every * config.POLL_TIMEOUT_FACTOR, timedelta(minutes=30)))
+    return f"{verb} (every {int(every.total_seconds())}s)"
 
 
 def poll_status():
@@ -934,40 +910,14 @@ def reconcile_reaper_schedule():
 
 async def _reconcile_reaper_schedule():
     import temporal_client as tc
-    from temporalio.client import (
-        Schedule, ScheduleActionStartWorkflow, ScheduleIntervalSpec, ScheduleOverlapPolicy,
-        SchedulePolicy, ScheduleSpec, ScheduleUpdate,
-    )
     from datetime import timedelta
     from workflows import ReaperWorkflow
-    c = await tc.client()
-    h = c.get_schedule_handle(REAPER_SCHED_ID)
     if not config.REAPER_SECONDS:
-        try:
-            await h.delete()
-        except Exception:  # noqa: BLE001 - not there to begin with
-            pass
+        await tc.delete_schedule(REAPER_SCHED_ID)
         return "disabled (OTTO_REAPER_SECONDS=0)"
     every = timedelta(seconds=max(60, int(config.REAPER_SECONDS)))
-    fresh = Schedule(
-        action=ScheduleActionStartWorkflow(
-            ReaperWorkflow.run, id="reaper-run", task_queue=tc.TASK_QUEUE,
-            execution_timeout=every * config.POLL_TIMEOUT_FACTOR),
-        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
-    )
-    try:
-        await h.describe()
-    except Exception:  # noqa: BLE001 - missing -> create
-        await c.create_schedule(REAPER_SCHED_ID, fresh)
-        return f"created (every {int(every.total_seconds())}s)"
-
-    def _apply(inp, fresh=fresh):
-        s = inp.description.schedule
-        s.spec, s.action, s.policy = fresh.spec, fresh.action, fresh.policy
-        return ScheduleUpdate(schedule=s)
-    await h.update(_apply)
-    return f"updated (every {int(every.total_seconds())}s)"
+    verb = await tc.ensure_schedule(REAPER_SCHED_ID, ReaperWorkflow.run, "reaper-run", every)
+    return f"{verb} (every {int(every.total_seconds())}s)"
 
 
 def reaper_status():

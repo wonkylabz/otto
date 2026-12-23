@@ -3815,20 +3815,118 @@ class PollScheduleExecutionTimeoutTests(unittest.TestCase):
     rewritten under a live worker takes the ingress off the air until someone terminates the run
     by hand. A finite execution_timeout is what bounds that to a single expiry."""
 
-    SOURCES = (("slack.py", "SlackPollWorkflow"), ("board.py", "ReaperWorkflow"),
-               ("pr_review.py", "PrReviewPollWorkflow"))
+    # id: (workflow, run id, interval, time limit), in seconds, at the interval floor of each
+    WIRED = {"board-poll": ("BoardPollWorkflow", "board-poll-run", 30, 1800),
+             "reaper": ("ReaperWorkflow", "reaper-run", 60, 600),
+             "digest": ("DigestWorkflow", "digest-run", 60, 600),
+             "memory-gc": ("MemoryGcWorkflow", "memory-gc-run", 60, 600),
+             "pr-review-poll": ("PrReviewPollWorkflow", "pr-review-poll-run", 60, 600),
+             "slack-poll": ("SlackPollWorkflow", "slack-poll-run", 20, 200),
+             "sweep": ("SweepWorkflow", "sweep-run", 900, 9000),
+             "factory-sprint": ("FactorySprintWorkflow", "factory-sprint-run", 300, 14400)}
+
+    def _reconcile_all(self, exists, on=True, trigger=False, down=False):
+        """Every polling schedule, reconciled against a fake Temporal: {id: Schedule}."""
+        import asyncio
+        import board
+        import digest
+        import factory
+        import memory_gc
+        import pr_review
+        import slack
+        import sweep
+        import temporal_client as tc
+        got, was = {}, types.SimpleNamespace
+
+        class Handle:
+            def __init__(self, sid):
+                self.sid = sid
+
+            async def describe(self):
+                if not exists:
+                    raise RuntimeError("no such schedule")
+
+            async def update(self, fn):
+                old = was(spec=None, action=None, policy=None, state="paused by a human")
+                got[self.sid] = fn(was(description=was(schedule=old))).schedule
+
+            async def delete(self):
+                got[self.sid] = "deleted"
+
+            async def trigger(self):
+                got[self.sid + " fired"] = True
+
+        class Client:
+            def get_schedule_handle(self, sid):
+                return Handle(sid)
+
+            async def create_schedule(self, sid, sched):
+                got[sid] = sched
+
+        async def client():
+            if down:
+                raise RuntimeError("Temporal is down")
+            return Client()
+
+        async def go():
+            return [await c for c in (
+                board._reconcile_schedule({"poll_seconds": 1}), board._reconcile_reaper_schedule(),
+                digest._reconcile_schedule(), memory_gc._reconcile_schedule(),
+                pr_review._reconcile_schedule({"poll_seconds": 1}),
+                slack._reconcile_schedule({"poll_seconds": 1}),
+                sweep._reconcile_schedule(), factory._reconcile({"sprint_every_s": 1}, trigger))]
+        import slack_triggers
+        with mock.patch.object(tc, "client", client), \
+                mock.patch.object(config, "REAPER_SECONDS", int(on)), \
+                mock.patch.object(config, "DIGEST_TICK_S", int(on)), \
+                mock.patch.object(config, "MEMORY_GC_TICK_S", int(on)), \
+                mock.patch.object(board, "enabled", return_value=on), \
+                mock.patch.object(pr_review, "enabled", return_value=on), \
+                mock.patch.object(slack, "any_enabled", return_value=on), \
+                mock.patch.object(slack_triggers, "any_active", return_value=False), \
+                mock.patch.object(factory, "enabled", return_value=on), \
+                mock.patch.object(sweep, "load", return_value={"enabled": on, "every_s": 1}):
+            if down:
+                return [c() for c in (board.reconcile_schedule, board.reconcile_reaper_schedule,
+                                      digest.reconcile_schedule, memory_gc.reconcile_schedule,
+                                      pr_review.reconcile_schedule, slack.reconcile_schedule,
+                                      sweep.reconcile_schedule, factory.reconcile_schedule)]
+            return got, asyncio.run(go())
 
     def test_every_skip_schedule_bounds_its_execution(self):
-        for path, wf in self.SOURCES:
-            src = pathlib.Path(path).read_text()
-            i = src.index(wf + ".run")
-            action = src[i:i + 400]
-            self.assertIn("execution_timeout", action,
-                          f"{path}: {wf} is scheduled with OverlapPolicy.SKIP and no "
-                          "execution_timeout — one wedged run deafens this ingress forever")
-            self.assertIn("POLL_TIMEOUT_FACTOR", action,
-                          f"{path}: {wf}'s timeout must scale with its own interval via "
-                          "config.POLL_TIMEOUT_FACTOR, not a literal")
+        from temporalio.client import ScheduleOverlapPolicy
+        for exists, verb in ((False, "created"), (True, "updated")):
+            got, said = self._reconcile_all(exists)
+            self.assertEqual(self.WIRED, {
+                sid: (s.action.workflow, s.action.id, s.spec.intervals[0].every.total_seconds(),
+                      s.action.execution_timeout.total_seconds()) for sid, s in got.items()})
+            self.assertTrue(all(s.startswith(verb) and "every " in s for s in said), said)
+            for sid, s in got.items():
+                with self.subTest(sid, exists=exists):
+                    every = s.spec.intervals[0].every
+                    self.assertEqual(s.policy.overlap, ScheduleOverlapPolicy.SKIP)
+                    self.assertGreaterEqual(s.action.execution_timeout,
+                                            every * config.POLL_TIMEOUT_FACTOR)
+                    if exists:
+                        self.assertEqual(s.state, "paused by a human")
+
+    def test_switched_off_deletes_and_an_unreachable_temporal_never_reads_as_off(self):
+        got, _ = self._reconcile_all(True, on=False)
+        self.assertEqual(got, dict.fromkeys(self.WIRED, "deleted"))
+        for on in (True, False):
+            said = self._reconcile_all(True, on=on, down=True)
+            self.assertEqual(said, ["skipped (Temporal is down)"] * 8)
+
+    def test_starting_the_factory_fires_a_sprint_now(self):
+        for exists in (True, False):
+            self.assertIn("factory-sprint fired", self._reconcile_all(exists, trigger=True)[0])
+        self.assertNotIn("factory-sprint fired", self._reconcile_all(True)[0])
+
+    def test_no_module_builds_its_own_polling_schedule(self):
+        own = [p.name for p in pathlib.Path(".").glob("*.py") if not p.name.startswith("test_")
+               and " SchedulePolicy(" in p.read_text()
+               and p.name not in ("temporal_client.py", "scheduler.py")]
+        self.assertEqual(own, [])
 
     def test_the_factor_leaves_headroom_over_a_healthy_poll(self):
         # A timeout at or near 1x the interval would kill merely-slow polls, which is a worse

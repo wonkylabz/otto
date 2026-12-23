@@ -1216,45 +1216,19 @@ def reconcile_schedule(trigger=False):
 async def _reconcile(state, trigger):
     import temporal_client as tc
     from datetime import timedelta
-    from temporalio.client import (
-        Schedule, ScheduleActionStartWorkflow, ScheduleIntervalSpec, ScheduleOverlapPolicy,
-        SchedulePolicy, ScheduleSpec, ScheduleUpdate,
-    )
     from workflows import FactorySprintWorkflow
-    c = await tc.client()
-    h = c.get_schedule_handle(SCHED_ID)
     if not enabled(state):
-        try:
-            await h.delete()
-        except Exception:  # noqa: BLE001 - not there to begin with
-            pass
+        await tc.delete_schedule(SCHED_ID)
         return "deleted"
     every = timedelta(seconds=max(300, int(state.get("sprint_every_s") or 1800)))
-    fresh = Schedule(
-        # A sprint holds a whole PM run, so its bound is generous; SKIP never stacks two.
-        action=ScheduleActionStartWorkflow(
-            FactorySprintWorkflow.run, id=SPRINT_WF_ID, task_queue=tc.TASK_QUEUE,
-            execution_timeout=max(every * config.POLL_TIMEOUT_FACTOR, timedelta(hours=4))),
-        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=every)]),
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
-    )
-    try:
-        await h.describe()
-    except Exception:  # noqa: BLE001 - missing -> create
-        await c.create_schedule(SCHED_ID, fresh)
-        status = "created"
-    else:
-        def _apply(inp, fresh=fresh):
-            sch = inp.description.schedule
-            sch.spec, sch.action, sch.policy = fresh.spec, fresh.action, fresh.policy
-            return ScheduleUpdate(schedule=sch)
-        await h.update(_apply)
-        status = "updated"
+    # A sprint holds a whole PM run, so its bound is generous.
+    done = await tc.ensure_schedule(SCHED_ID, FactorySprintWorkflow.run, SPRINT_WF_ID, every,
+                                    timeout=max(every * config.POLL_TIMEOUT_FACTOR, timedelta(hours=4)))
     if trigger:
         # The schedule's action takes no args, so trigger() runs exactly what a tick would.
-        await h.trigger()
-        status += ", first sprint triggered"
-    return f"{status} (every {int(every.total_seconds())}s)"
+        await (await tc.client()).get_schedule_handle(SCHED_ID).trigger()
+        done += ", first sprint triggered"
+    return f"{done} (every {int(every.total_seconds())}s)"
 
 
 def status():
