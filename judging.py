@@ -578,10 +578,12 @@ def verify(request, cap, result, project=None, local=False, unattended=False, au
             "Loading a skill puts its instructions in front of the agent, which then carries them "
             "out with ordinary tools. A skill has no separate call per operation (`open`, "
             "`update`, `close`...), so none will ever appear. A post or action done with a plain "
-            "tool after loading the skill WAS done through that skill: never FAIL it as "
+            "tool WAS done through a skill ON THIS LIST that covers it: never FAIL it as "
             "hand-written, direct, or missing the skill's own call. You are not shown the skill's "
-            "templates, so do not fail a short message for wording only the skill defines. Still "
-            "judge the content against every rule you ARE shown.\n")
+            "templates, so do not fail a short message for wording only the skill defines. This "
+            "credits ONLY the skills listed: where a rule requires going through a skill that is "
+            "NOT on the list, loading a different one does not satisfy it. Still judge the "
+            "content against every rule you ARE shown.\n")
     # The tree the attempt was given vs. what the request describes. No judge asked this before:
     # every one of them scored "does the output satisfy the request" against whatever tree the
     # run happened to hold, so a run aimed at the wrong branch passed on the strength of a

@@ -802,10 +802,10 @@ def _audit(wid, request, cap, result, cost, attempt=None, verified=None, tokens=
 
 
 def accept_run(wid, request, cap, result="", repo=None):
-    """Record a human ACCEPTING a run the automated judges failed (Needs-you → Accept).
+    """Record a human ACCEPTING a run the automated judges failed (Needs-you → Judge was wrong).
 
-    This is the only label Otto can't produce for itself, and until it existed the click was a
-    Dismiss — indistinguishable from "stale, hide it". Two consumers: `scorecard` separates a
+    This is the only label Otto can't produce for itself, and until it existed the click was
+    indistinguishable from "seen it, nothing to do". Two consumers: `scorecard` separates a
     capability that failed from a JUDGE that failed (see `false_fails` there), and the run's
     approach joins `solutions` — a human-accepted result is a stronger signal than a verify pass,
     which is the only thing that store took before. `cap` follows record_terminal's contract (a

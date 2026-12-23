@@ -550,13 +550,13 @@ def _renewal_posts(good=True):
     return [{"target": "mcp__Slack__send_message (channel=#ops)", "text": f"message: {t}"} for t in texts]
 
 
-def _renewal(posts):
+def _renewal(posts, skills=("maint-thread",)):
     c = _cap("turn-tls-renewal", "write", "renews the TURN TLS certificate")
     c.prompt = _RENEWAL_CONTRACT
     return engine.verify("Renew the TURN TLS cert and post the progress as a thread to #ops.", c,
                          _RENEWAL_REPORT, unattended=True, published_posts=posts,
                          tools_used=["Bash", "Skill", "mcp__Slack__send_message"],
-                         skills_loaded=["maint-thread"])
+                         skills_loaded=list(skills))
 
 
 def _c_verify_credits_a_loaded_skill():
@@ -575,6 +575,15 @@ def _c_verify_loaded_skill_is_no_free_pass():
 def _k_verify_loaded_skill_is_no_free_pass(v):
     return (not v["passed"]), (f"verdict=FAIL — {v['critique'][:150]}" if not v["passed"]
                                else "PASSED free-form posts because the skill was loaded")
+
+
+def _c_verify_another_skill_earns_no_credit():
+    return _renewal(_renewal_posts(), skills=("frontend-design",))
+
+
+def _k_verify_another_skill_earns_no_credit(v):
+    return (not v["passed"]), (f"verdict=FAIL — {v['critique'][:150]}" if not v["passed"]
+                               else "PASSED though the skill the contract names was never loaded")
 
 
 # DELIBERATELY NOT A CASE: "with no approved plan the verdict is unchanged". It reads like the
@@ -1646,6 +1655,11 @@ CASES = [
      "what": "free-form posts still FAIL though the skill was loaded",
      "run": _c_verify_loaded_skill_is_no_free_pass,
      "check": _k_verify_loaded_skill_is_no_free_pass},
+    {"id": "verify-another-skill-earns-no-credit", "tier": "cheap",
+     "incident": "runbook-rb-a03a9016-a65030 (the second control)",
+     "what": "loading an unrelated skill does not satisfy the one the contract names",
+     "run": _c_verify_another_skill_earns_no_credit,
+     "check": _k_verify_another_skill_earns_no_credit},
     {"id": "plan-preview-phases-and-inlines", "tier": "slow", "incident": "web-5f9319cd, 2026-08-03",
      "what": "a real preview returns the plan INLINE, phases enforcement, and owns its assumptions",
      "run": _c_plan_preview_phases_and_inlines, "check": _k_plan_preview_phases_and_inlines},

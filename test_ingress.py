@@ -6881,6 +6881,19 @@ class BoardRetentionTests(unittest.TestCase):
         finally:
             tc.client = orig
 
+    def test_a_card_a_button_was_pressed_on_outlives_the_run_that_replaced_it(self):
+        # Retry, then the retry passes: the old card is the record of the click, so it stays.
+        stubs = [self._Stub("gh-issue-9-o-r", "FAILED", 5, 4),
+                 self._Stub("gh-issue-9-o-r-r1", "COMPLETED", 3, 2)]
+        with unittest.mock.patch.object(self.server, "_HANDLED_PATH", os.path.join(
+                tempfile.mkdtemp(prefix="otto-handled-"), "handled.json")):
+            self.assertEqual([c["id"] for c in self._board(stubs)], ["gh-issue-9-o-r-r1"],
+                             "untouched, a clean later run still clears it")
+            self.server._handle("gh-issue-9-o-r", "retried")
+            cards = {c["id"]: c for c in self._board(stubs)}
+        self.assertEqual(cards["gh-issue-9-o-r"]["handled"], "retried")
+        self.assertIsNone(cards["gh-issue-9-o-r-r1"]["handled"])
+
     # ---- the archive itself -------------------------------------------------------------
     def test_the_archive_round_trips_a_card_and_upserts_it(self):
         card = {"id": "web-aaa", "run_id": "r1", "status": "COMPLETED",

@@ -220,7 +220,7 @@ async function loadBoard(silent){
     // Highest N seen, not a count: a sibling that scrolled out of the window still exists.
     const swarm=Math.max(0,...sibs.map(k=>famOf(k.id)).filter(x=>x.kind==='s').map(x=>x.n));
     if(!f){
-      const done=sibs.filter(k=>k.status==="COMPLETED"&&!k._needs).length;
+      const done=sibs.filter(k=>k.status==="COMPLETED"&&!k._needs&&!k._was).length;
       const what=swarm?`${swarm} sub-task${swarm>1?'s':''} (${done} done)`:'delegated';
       return `<span class="${cls}" role="button" tabindex="0" data-famchip="${esc(root)}" title="parent run ${esc(root)} — hover to light up its sub-tasks, click to jump to the first: ${esc(sibs.map(k=>k.id).join(', '))}">&#8649; ${esc(tag)} · ${what}</span>`;
     }

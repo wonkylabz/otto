@@ -4754,6 +4754,7 @@ class PublishedContentJudgeTests(unittest.TestCase):
         engine.verify("renew", self.cap, "Renewed.", skills_loaded=["maint-thread"])
         self.assertIn("SKILLS this attempt loaded", self.prompts[0])
         self.assertIn("maint-thread", self.prompts[0])
+        self.assertIn("credits ONLY the skills listed", self.prompts[0])
         engine.verify("renew", self.cap, "Renewed.", skills_loaded=[])
         self.assertNotIn("SKILLS this attempt loaded", self.prompts[1])
 
