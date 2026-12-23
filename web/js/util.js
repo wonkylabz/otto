@@ -226,7 +226,7 @@ document.addEventListener("touchstart",e=>{
   const el=e.target.closest("[title]"), at=e.touches[0];
   if(!el || !el.title || e.touches.length>1 || e.target.closest("a[href],input,textarea,select")) return;
   HELD={x:at.clientX, y:at.clientY, shown:false};
-  for(const k in HOLD_EVENTS) e.target.addEventListener(k, HOLD_EVENTS[k], {passive:false});
+  for(const k in HOLD_EVENTS) e.target.addEventListener(k, HOLD_EVENTS[k], {passive:k!=="touchend"});
   HOLD_TIMER=setTimeout(()=>{
     HOLD_TIMER=0; if(!el.isConnected) return;
     HELD.shown=true;
@@ -247,7 +247,7 @@ function holdDrop(){ holdEnd(); HELD=null; }
 function holdLift(e){
   if(!HELD || !HELD.shown) return holdDrop();
   e.preventDefault(); const tip=HOLD_TIP; setTimeout(()=>{ if(tip) tip.remove(); }, 6000);
-  setTimeout(()=>{ HELD=null; }, 50);          // after the browser's own contextmenu for this hold
+  const was=HELD; setTimeout(()=>{ if(HELD===was) HELD=null; }, 50);          // after the browser's own contextmenu for this hold
 }
 document.addEventListener("contextmenu",e=>{ if(HOLD_TIMER || (HELD && HELD.shown)) e.preventDefault(); });
 

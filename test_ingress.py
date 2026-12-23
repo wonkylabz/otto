@@ -6568,6 +6568,8 @@ class ReadableUiTests(unittest.TestCase):
         self.assertRegex(css, r"\.btn, \.btn\.sm, \.bfoot \.btn \{ min-height: 44px; min-width: 64px; \}")
         self.assertNotRegex(css, r"\.btn(?:\.sm)? \{ min-height: (?!44)")
         self.assertRegex(css, r"\.toasts \{[^}]*top: [^}]*bottom: auto; z-index: 3\d\d")
+        self.assertRegex(css, r"\.jactions \.addbtn \{ min-height: 44px")
+        self.assertRegex(css, r"\.bfoot a \{[^}]*min-height: 44px")
         self.assertRegex(css, r"body\.paused \.toasts \{ top:")
         self.assertRegex(css, r"\.modalClose, \.toast \.tclose \{ min-width: 44px; min-height: 44px")
         self.assertRegex(css, r"\.gate \.actions, \.aform \.factions \{ flex-wrap: wrap")
@@ -6623,12 +6625,13 @@ const press=async(ms,link,move)=>{ let held=false; own={}; on.touchstart(touch(l
 (async()=>{ await press(60); await press(1); await press(60,true); await press(60,false,true);
   on.touchstart(touch()); await wait(60); seen.push(menu()); own.touchend({preventDefault(){}}); await wait(80); seen.push(menu());
   on.touchstart(touch()); await wait(60); own.touchcancel(); seen.push([tips.length, menu()]);
+  on.touchstart(touch()); await wait(60); own.touchend({preventDefault(){}}); on.touchstart(touch()); await wait(70); seen.push(tips.length>0 && menu()); own.touchcancel();
   on.touchstart(touch()); btn.isConnected=false; await wait(60); seen.push(tips.length);
   console.log(JSON.stringify(seen)); process.exit(0); })();"""],
                              capture_output=True, text=True, timeout=20)
         self.assertEqual(json.loads(out.stdout or "null"),
                          [[["what it does"], True], [[], False], [[], False], [[], False],
-                          True, False, [0, False], 0], out.stderr)
+                          True, False, [0, False], True, 0], out.stderr)
 
 
 class EstopUiTests(unittest.TestCase):
