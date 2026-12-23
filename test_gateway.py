@@ -7928,7 +7928,7 @@ class CheapTierContextTests(unittest.TestCase):
                          "a cheap tier must load NO CLAUDE.md — 'user' pulls in the operator's")
 
     def test_a_cheap_tier_call_sends_no_tools_and_no_coding_agent_prompt(self):
-        """Measured: 14,200 input tokens per call before, about 690 now."""
+        """Measured: 14,200 input tokens per call before, about 650 now."""
         seen = []
 
         def popen(cmd, **kw):

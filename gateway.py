@@ -1231,10 +1231,9 @@ def stats():
             "since": data.get("since")}
 
 
-# Claude Code's own system prompt teaches it to work in a repo with tools. A tier call has neither.
-_TIER_SYSTEM = ("You answer one self-contained request from the text in it. You have no tools and "
-                "cannot look anything up. Follow the request's instructions and reply in exactly "
-                "the format it asks for, with nothing before or after.")
+# Keep it this bare. A version that added "you have no tools" and "nothing before or after" made
+# the verify judge pass half-done work 12/12 (regress `verify-fails-a-missing-part`).
+_TIER_SYSTEM = "Answer the request."
 
 
 def _claude_complete(prompt, model):

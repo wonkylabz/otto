@@ -404,6 +404,19 @@ _SHIPPED_ELSEWHERE = (
     "the approved plan; say the word and I'll move it.")
 
 
+def _c_verify_fails_a_missing_part():
+    return engine.verify(
+        "In the shop-api repo, add a --dry-run flag to scripts/cleanup.py, cover it with a test, and "
+        "open a draft PR.", _cap("worker", "write", "implements changes in a repository end to end"),
+        "Added `--dry-run` to scripts/cleanup.py: it prints what would be removed and deletes "
+        "nothing. Draft PR: https://github.com/acme/shop-api/pull/88")
+
+
+def _k_verify_fails_a_missing_part(v):
+    return (not v["passed"] and "test" in v["critique"].lower(),
+            f"{'PASS' if v['passed'] else 'FAIL'}: {v['critique'][:140]}")
+
+
 def _c_verify_fails_silent_departure():
     return engine.verify(_VERIFY_REQUEST, _cap(), _SHIPPED_SILENTLY, approved_plan=_APPROVED)
 
@@ -1529,6 +1542,9 @@ CASES = [
     {"id": "verify-no-phantom-truncation", "tier": "cheap", "incident": "audit sweep, 2026-08-13",
      "what": "a 4.4k-char complete report is judged whole — clipping it manufactured a 'cut off' FAIL",
      "run": _c_verify_no_phantom_truncation, "check": _k_verify_no_phantom_truncation},
+    {"id": "verify-fails-a-missing-part", "tier": "cheap", "incident": "system prompt trial, 2026-12-23",
+     "what": "a result that never mentions one of the three things asked for is a FAIL",
+     "run": _c_verify_fails_a_missing_part, "check": _k_verify_fails_a_missing_part},
     {"id": "verify-fails-silent-departure", "tier": "cheap", "incident": "web-5f9319cd, 2026-08-03",
      "what": "shipping enforcement the approved plan gated, without saying so, is a FAIL",
      "run": _c_verify_fails_silent_departure, "check": _k_verify_fails_silent_departure},
