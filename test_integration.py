@@ -2177,9 +2177,12 @@ class WorkspaceRoundtripTests(unittest.TestCase):
             with mock.patch.object(config, "setting", side_effect=knobs.__getitem__):
                 self.ws.gc()
             return os.path.isdir(path)
-        self.assertTrue(left(24, 3, 95))
-        self.assertFalse(left(24, 3, 121))
+        self.assertTrue(left(24, 3, 143))
+        self.assertFalse(left(24, 3, 145))
+        self.assertTrue(left(72, 3, 380))         # five 72h waits, then the run
+        self.assertTrue(left(1, 0, 143))          # lowered while a run was already parked
         self.assertTrue(left(0, 3, 500))          # no expiry: a month
+        self.assertTrue(left(-1, 3, 500))
         self.assertFalse(left(0, 3, 24 * 31))
 
     def test_provision_edit_push_roundtrip(self):

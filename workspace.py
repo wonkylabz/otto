@@ -26,6 +26,7 @@ from ui import trace
 
 WORKSPACES = os.path.join(config.DATA_DIR, "workspaces")
 GC_MAX_AGE_H = float(os.environ.get("OTTO_WORKSPACE_TTL_H", "24"))   # sweep stale leftovers
+_GC_FLOOR_H = 24 * 5 + 24                 # default gate wait x (3 re-plans + 2), plus a day to run
 
 # A registered checkout is whatever state the user left it in — it can be many commits behind its
 # remote (measured on the live install: `infra`'s local `master` was 8 commits behind
@@ -630,11 +631,13 @@ def _find_basename(path, base, limit=1):
 
 def _gc_age_h():
     """The TTL, or longer than any run can hold a clone: a resumed chat makes its clone BEFORE the
-    approval gate, whose full wait restarts on every re-plan. Folder mtime can't tell use."""
+    approval gate, whose full wait restarts on every re-plan and once more on feedback past the
+    limit. Floored at the defaults: a parked run keeps the settings it started with."""
     gate = config.setting("gate_timeout_h")
-    if not gate:                                     # an approval that never expires
+    if gate <= 0:                                    # an approval that never expires
         return max(GC_MAX_AGE_H, 30 * 24)
-    return max(GC_MAX_AGE_H, gate * (max(0, config.setting("max_plan_revisions")) + 1) + 24)
+    waits = max(0, config.setting("max_plan_revisions")) + 2
+    return max(GC_MAX_AGE_H, _GC_FLOOR_H, gate * waits + 24)
 
 
 def gc(max_age_h=None):
