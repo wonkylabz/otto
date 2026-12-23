@@ -8125,6 +8125,40 @@ class RunFolderTests(unittest.TestCase):
         with mock.patch.object(file_safety, "scratch_dir", sandboxed), self.assertRaises(Stop):
             local_runtime.run_json("hi", model_entry={"base_url": "http://x", "model": "m"})
 
+    def _launch(self, cwd, **env):
+        seen = {}
+
+        def popen(cmd, **kw):
+            seen.update(kw["env"], cmd=cmd)
+            raise InterruptedError
+        with mock.patch.object(claude_cli.subprocess, "Popen", popen), \
+                mock.patch.object(claude_cli, "child_env", lambda: dict(env)), \
+                mock.patch.object(file_safety, "sandbox_available", return_value=True), \
+                self.assertRaises(InterruptedError):
+            claude_cli.run_json("hi", cwd=cwd)
+        return seen
+
+    def test_a_claude_run_keeps_its_temp_files_on_the_main_disk(self):
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            a, again, b = self._launch(one), self._launch(one), self._launch(two)
+            tmp = a["TMPDIR"]
+            self.assertEqual(os.path.dirname(tmp), config.SCRATCH_DIR)
+            self.assertEqual((a["CLAUDE_CODE_TMPDIR"], again["TMPDIR"]), (tmp, tmp))
+            self.assertNotEqual(b["TMPDIR"], tmp)
+            real = os.path.realpath(tmp)                  # bound back over the mask of the others
+            i = a["cmd"].index(os.path.realpath(config.SCRATCH_DIR))
+            self.assertIn(["--bind", real, real], [a["cmd"][j:j + 3] for j in range(i, len(a["cmd"]))])
+            self.assertEqual(self._launch(one, TMPDIR="/mine")["TMPDIR"], "/mine")
+
+    def test_temp_folders_are_swept_a_day_after_their_last_turn(self):
+        day = 24 * 3600
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(config, "SCRATCH_DIR", root):
+            for name, age in (("tmp-old", day + 60), ("tmp-new", day - 600), ("web-1", day + 60)):
+                os.makedirs(os.path.join(root, name))
+                os.utime(os.path.join(root, name), (time.time() - age,) * 2)
+            file_safety._sweep_scratch()
+            self.assertEqual(sorted(os.listdir(root)), ["tmp-new", "web-1"])
+
     def test_ottos_source_is_write_denied_unless_the_run_was_started_there(self):
         for rel in ("server.py", "brand_new_module.py", "run.sh", "CLAUDE.md", "web/js/chat.js",
                     "Makefile", "newpkg/__init__.py", ".claude/rules/ui.md", "capabilities/bundled/qa-tester.md"):
