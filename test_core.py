@@ -1367,8 +1367,8 @@ class AdminBadgeSourcesTests(unittest.TestCase):
 
     def test_the_poll_reads_every_source_the_health_endpoint_publishes(self):
         srv_text = server_src()
-        i = srv_text.index('elif self.path == "/api/health"')
-        payload = srv_text[i:srv_text.index("elif", i + 10)]
+        i = srv_text.index("def _get_health(")
+        payload = srv_text[i:srv_text.index("    def ", i + 10)]
         poll = re.search(r"async function pollAdminBadge\(\).*?\n}", self._html(), re.S).group(0)
         for key in ("mcp", "models"):
             self.assertIn(f'"{key}": {{"unhealthy"', payload,
@@ -2884,7 +2884,7 @@ class OnboardingTests(unittest.TestCase):
 
     def test_a_finished_install_is_not_probed_on_every_page_load(self):
         src = server_src()
-        block = src[src.index('self.path.startswith("/api/onboarding?")'):][:600]
+        block = src[src.index("def _get_onboarding("):][:600]
         self.assertIn('st["auto_open"] or "warm=1"', block)
         self.assertIn("/api/onboarding?warm=1", ui_src())
 
@@ -3052,7 +3052,7 @@ class OnboardingTests(unittest.TestCase):
                 t.join(2)
         self.assertEqual(len(ran), 3, "both Slack identities and the gh login were warmed")
         self.assertNotIn("_warm_onboarding_caches", inspect.getsource(server.main), "never at boot")
-        get = server_src()[server_src().index('startswith("/api/onboarding?")'):][:900]
+        get = server_src()[server_src().index("def _get_onboarding("):][:900]
         self.assertNotIn("mcp=True", get, "a GET must never spawn MCP servers")
 
     def test_a_failed_reask_keeps_the_resolved_login(self):

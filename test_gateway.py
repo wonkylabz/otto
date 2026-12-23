@@ -3356,9 +3356,7 @@ class ModelMigrationTests(unittest.TestCase):
     def test_the_models_api_surfaces_dangling_pins(self):
         """Admin has to be able to SAY so, or the panel keeps showing a pick no run uses."""
         import server
-        src = inspect.getsource(server.Handler._dispatch_get
-                                if hasattr(server.Handler, "_dispatch_get")
-                                else server.Handler.do_GET)
+        src = inspect.getsource(server.Handler._get_models)
         self.assertIn('"dangling": cfg.get("dangling"', src)
 
     def test_load_keeps_fable(self):
@@ -3862,9 +3860,7 @@ class DeleteClaudeRowTests(unittest.TestCase):
         # The warning has to state WHICH model, so Admin needs the value — it is a config
         # constant, not anything the pool can derive.
         import server
-        src = inspect.getsource(server.Handler._dispatch_get
-                                if hasattr(server.Handler, "_dispatch_get")
-                                else server.Handler.do_GET)
+        src = inspect.getsource(server.Handler._get_models)
         self.assertIn('"router_model": config.ROUTER_MODEL', src)
 
 
@@ -5892,8 +5888,8 @@ class McpHealthTests(unittest.TestCase):
         # request, so a refresh there is a multi-second blank panel on the first open of each hour.
         # The client refreshes health separately, after painting.
         src = server_src()
-        body = src[src.index('elif self.path == "/api/policy":'):]
-        body = body[:body.index("else:")]
+        body = src[src.index("def _get_policy("):]
+        body = body[:body.index("    def ", 10)]
         self.assertIn("policy.all_mcps(POLICY)", body)
         self.assertNotIn("allow_refresh", body)
 
@@ -12753,8 +12749,8 @@ class FastLaneReviewRoundOneTests(unittest.TestCase):
 
     def test_listing_tools_by_GET_never_spawns_a_server(self):
         src = server_src()
-        i = src.index('elif self.path.startswith("/api/mcp/tools")')
-        get_branch = src[i:src.index("elif", i + 10)]
+        i = src.index("def _get_mcp_tools(")
+        get_branch = src[i:src.index("    def ", i + 10)]
         self.assertIn("spawn=False", get_branch)
         self.assertNotIn("server_tools(", get_branch)
 

@@ -5253,10 +5253,10 @@ class PostDispatchTests(unittest.TestCase):
         exercising them. A route the page calls with nothing to serve it is a 404 in the
         browser and nowhere else."""
         srv, html = server_src(), ui_src()
-        exact = set(re.findall(r'^    "(/api/[^"]+)": Handler\._post_\w+,$', srv, re.M))
-        prefixes = [p for p, _ in re.findall(r'^    \("(/api/[^"]+)", Handler\.(_post_\w+)\),$',
-                                             srv, re.M)]
-        # GET side + the inline POSTs (estop, events) still live in the if-chains
+        import server
+        exact = {*server._POST_ROUTES, *server._GET_ROUTES}
+        prefixes = [p for p, _ in (*server._POST_PREFIXES, *server._GET_PREFIXES)]
+        # The inline POSTs (estop, events, attachments) are answered before the table
         inline = set(re.findall(r'self\.path == "(/api/[^"]+)"', srv))
         inline |= set(re.findall(r'self\.path\.startswith\("(/api/[^"]+)"\)', srv))
         for tup in re.findall(r"self\.path in \(([^)]*)\)", srv):
@@ -5266,6 +5266,36 @@ class PostDispatchTests(unittest.TestCase):
         missing = sorted(u for u in set(re.findall(r'["\'`](/api/[a-zA-Z0-9/_-]+)', html))
                          if u not in served and not any(u.startswith(p) for p in pre))
         self.assertEqual([], missing, "the UI calls these and nothing serves them")
+
+    def test_every_get_handler_is_reachable_and_no_route_is_shadowed(self):
+        import server
+        # `_get_attachment` is the helper `_get_attachment_file` calls with the id.
+        defined = set(re.findall(r"def (_get_\w+)\(self\)", server_src()))
+        table = [*server._GET_ROUTES.items(), *server._GET_PREFIXES]
+        self.assertEqual(defined, {h.__name__ for _, h in table} - {"_login"})
+        keys = re.findall(r'^    "(/[^"]*)": Handler\.(?:_get_\w+|_login),$', server_src(), re.M)
+        self.assertEqual(sorted(set(keys)), sorted(keys), "duplicate key in _GET_ROUTES")
+        self.assertEqual(set(keys), set(server._GET_ROUTES))
+        for prefix, _ in server._GET_PREFIXES:
+            self.assertEqual([], [r for r in server._GET_ROUTES if r.startswith(prefix)])
+
+    def test_a_get_is_routed_by_its_path_and_needs_the_token(self):
+        import server
+
+        def get(path, authed=True):
+            h, out = object.__new__(server.Handler), []
+            h.path, h._authed = path, lambda: authed
+            h._refuse_unauthed = lambda: out.append("refused")
+            h._send = lambda code, *a, **k: out.append(code)
+            with unittest.mock.patch.dict(server._GET_ROUTES, {"/api/stats": lambda s: out.append("stats")}):
+                h.do_GET()
+            return out
+        self.assertEqual(get("/api/stats"), ["stats"])
+        self.assertEqual(get("/api/stats?days=7"), ["stats"])
+        self.assertEqual(get("/api/statsx"), [404])
+        for path in (*server._GET_ROUTES, *(p for p, _ in server._GET_PREFIXES), "/api/nope"):
+            if path.startswith("/api/"):
+                self.assertEqual(get(path, authed=False), ["refused"], path)
 
     def test_do_post_stays_a_dispatcher(self):
         """193 branches before. It must stay thin — a new endpoint is a table entry plus a
@@ -6555,7 +6585,7 @@ class EstopUiTests(unittest.TestCase):
         self.assertIn("applyEstop(h.estop)", html)      # refreshHealth, per turn
         self.assertIn("applyEstop(d.estop)", html)      # pollAdminBadge, 15s
         import server
-        src = inspect.getsource(server.Handler._dispatch_get)
+        src = inspect.getsource(server.Handler._get_health)
         self.assertIn('"estop": estop.status()', src)
 
     def test_a_refused_submit_repaints_the_header(self):
