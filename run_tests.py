@@ -2,7 +2,7 @@
 """The whole unittest suite, in parallel: `./.venv/bin/python run_tests.py`.
 
 One process per test file, the big ones split by class, because the suite mostly waits. It runs
-exactly what `python -m unittest` runs and fails if the two would not add up."""
+what `python -m unittest` runs and fails if the two would not add up."""
 import argparse
 import concurrent.futures
 import os
@@ -53,7 +53,9 @@ def _run(chunk):
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     m = re.findall(r"^Ran (\d+) tests?", p.stdout, re.M)
     ran = int(m[-1]) if m else 0
-    return label, p.returncode == 0 and ran == want, ran, want, time.time() - t0, p.stdout
+    skipped = re.findall(r"^OK \(.*?skipped=(\d+)", p.stdout, re.M)
+    return (label, p.returncode == 0 and ran == want, ran, want, time.time() - t0, p.stdout,
+            int(skipped[-1]) if skipped else 0)
 
 
 def main(argv=None):
@@ -62,17 +64,17 @@ def main(argv=None):
     ap.add_argument("-j", type=int, default=min(16, 2 * (os.cpu_count() or 2)),
                     help="processes at once (default: %(default)s)")
     a = ap.parse_args(argv)
-    t0, total, bad = time.time(), 0, 0
+    t0, total, bad, skips = time.time(), 0, 0, 0
     chunks = plan(a.names)
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
         for f in concurrent.futures.as_completed([ex.submit(_run, c) for c in chunks]):
-            label, ok, ran, want, secs, out = f.result()
-            total += ran
+            label, ok, ran, want, secs, out, skipped = f.result()
+            total, skips = total + ran, skips + skipped
             print(f"{'ok  ' if ok else 'FAIL'} {label} {ran} tests {secs:.1f}s", flush=True)
             if not ok:
                 bad += 1
                 print(out if ran == want else f"{out}\nran {ran} tests, expected {want}", flush=True)
-    print(f"\n{total} tests in {time.time() - t0:.0f}s: {'FAILED' if bad else 'OK'}")
+    print(f"\n{total} tests in {time.time() - t0:.0f}s: {'FAILED' if bad else 'OK'} (skipped={skips})")
     return 1 if bad or not total else 0
 
 

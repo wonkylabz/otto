@@ -8,6 +8,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"     # everything, macOS included, once a day
+  workflow_dispatch:
 
 # A PR branch is pushed to repeatedly; without this each push queued its jobs BEHIND the
 # ones it had already obsoleted. `main` is never cancelled — its runs are the release record.
@@ -17,8 +20,8 @@ concurrency:
 
 jobs:
   # macOS runners are scarce: jobs that never got one were most of the red runs, on changes that
-  # could not behave differently there. So a PR gets macOS only when it touches what does, and
-  # `main` always gets it.
+  # could not behave differently there. So a PR or a push gets macOS only when it touches what
+  # does, and the daily run always does.
   plan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -30,11 +33,13 @@ jobs:
           fetch-depth: 0
       - id: pick
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          mac='^(\.github/workflows/test\.yml|requirements\.txt|install\.sh|run\.sh|launchd/|file_safety\.py|local_runtime\.py|claude_cli\.py|codex_cli\.py|doctor\.py|updater\.py|estop\.py|storage\.py)'
+          mac='^(\.github/workflows/test\.yml|requirements\.txt|install\.sh|run\.sh|launchd/|file_safety\.py|local_runtime\.py|claude_cli\.py|codex_cli\.py|doctor\.py|updater\.py|estop\.py|storage\.py|activities\.py|mcp_client\.py|workspace\.py|test_support\.py|run_tests\.py)'
           include='{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.13"},{"os":"ubuntu-latest","python-version":"3.14"}'
-          if [ -z "$BASE" ] || git diff --name-only "$BASE...HEAD" | grep -qE "$mac"; then
+          # Its own command: inside the pipe a failing diff reads as "nothing changed".
+          files=$([ -z "$BASE" ] || git diff --no-renames --name-only "$BASE...HEAD")
+          if [ -z "$BASE" ] || grep -qE "$mac" <<<"$files"; then
             include="$include,"'{"os":"macos-latest","python-version":"3.12"},{"os":"macos-latest","python-version":"3.14"}'
           fi
           echo "include=[$include]" >> "$GITHUB_OUTPUT"

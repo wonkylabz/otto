@@ -1954,6 +1954,8 @@ class ParallelRunnerTests(unittest.TestCase):
                        "test_y.py": self.CASE.format("C", "pass")})
         self.assertEqual(ok.returncode, 0, ok.stdout)
         self.assertIn("6 tests", ok.stdout)
+        skip = self._in({"test_x.py": self.CASE.format("A", "self.skipTest('no bwrap')")})
+        self.assertIn("(skipped=1)", skip.stdout)
         self.assertEqual(self._in({"test_x.py": self.CASE.format("A", "self.fail()")}).returncode, 1)
 
     def test_a_file_that_cannot_be_imported_fails_the_run(self):
