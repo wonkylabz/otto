@@ -29,6 +29,7 @@ function addPick(cap){
 // duration is measured from its own start (when it first goes active/gatehold) if it had one,
 // else from the anchor — so even stages set straight to "done" (a skipped clarify/gate, or the
 // Temporal watcher seeing a stage already complete) get the wall-clock elapsed to reach them.
+let stageNow="";   // above the first buildPipe(), which resets it
 let stageAnchor=0;
 
 // Wall-clock span of a finished run: earliest stage start to latest stage finish, from the
@@ -57,7 +58,6 @@ const SKIP_DETAILS=new Set(["skipped","no questions","read-only · auto-approved
 const PLAN_PART="Planning";
 /* Below 1100px the pipeline rail is hidden, so the thinking line carries the stage (CSS shows it
    only there). RUN is left out: its line already says what is running. */
-let stageNow="";
 function paintStage(){
   const n=[...pipeEl.children].filter(c=>/\b(active|gatehold)\b/.test(c.className)).pop();
   const p=n&&n.dataset.lbl!=="RUN"&&PIPE.find(x=>x[0]===n.dataset.lbl);

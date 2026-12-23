@@ -6576,6 +6576,15 @@ console.log(JSON.stringify(seen));""")
         self.assertEqual(got, ["picking a capability · ", "", "checking for missing info · ", "",
                                "approval check · ", "", ""])
 
+    def test_a_new_pipeline_forgets_the_old_stage(self):
+        got = self._node("function buildPipe(", "function addPick(", """
+let stageNow="approval check · ", stageAnchor=0; const PIPE=[], pipeEl={classList:{add(){}}};
+buildPipe(); console.log(JSON.stringify(stageNow));""")
+        self.assertEqual(got, "")
+
+    def test_the_missing_info_check_is_shown_while_it_runs(self):
+        self.assertRegex(ui_src(), r'times\.CLARIFY\.start\) setNode\("CLARIFY","active"')
+
     def test_an_unreadable_count_keeps_the_last_one(self):
         got = self._node("async function pollBoardBadge(", "poll(pollBoardBadge", """
 let reply, set=[]; const POLL_SKIP="skip", bv={hidden:true};
@@ -8678,6 +8687,32 @@ class UiAssetLayoutTests(unittest.TestCase):
         # be a control that silently does nothing.
         self.assertIn("frontmatter", src)
         self.assertIn("box.disabled=isFixed", src)
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_every_script_loads_in_page_order(self):
+        """The scripts share one scope, so a `let` read before its line kills everything below
+        it — chat went dead that way with the whole suite green."""
+        with open(os.path.join(self.WEB, "index.html")) as f:
+            files = [os.path.join(self.WEB, p) for p in re.findall(r'<script src="/([^"]+)"', f.read())]
+        self.assertGreater(len(files), 20)
+        out = subprocess.run(["node", "-e", """
+const vm=require("vm"), fs=require("fs");
+// Stands in for any DOM object: every property, call and index gives another one.
+const any=new Proxy(function(){}, {apply:()=>any, construct:()=>any, set:()=>true, has:()=>true,
+  get:(t,k)=>k===Symbol.toPrimitive?()=>"":k===Symbol.iterator?function*(){}:k==="then"?undefined:
+    k==="prototype"?t.prototype:k==="length"?0:any});
+const quiet=()=>0, box={console, document:any, navigator:any, location:any, matchMedia:()=>any, addEventListener:quiet,
+  removeEventListener:quiet, setTimeout:quiet, setInterval:quiet, clearTimeout:quiet, clearInterval:quiet,
+  requestAnimationFrame:quiet, cancelAnimationFrame:quiet, getComputedStyle:()=>any, performance, URL, URLSearchParams,
+  AbortController, innerWidth:1300, innerHeight:800, CSS:any, customElements:{define(){}, get(){}},
+  HTMLElement:class{}, MutationObserver:class{observe(){}}, ResizeObserver:class{observe(){}},
+  localStorage:{getItem:()=>null,setItem(){},removeItem(){}}, sessionStorage:{getItem:()=>null,setItem(){},removeItem(){}},
+  fetch:()=>new Promise(()=>{})};
+box.window=box.self=box; vm.createContext(box); const bad=[];
+for(const f of process.argv.slice(1)) try{ vm.runInContext(fs.readFileSync(f,"utf8"), box, {filename:f}); }
+  catch(e){ bad.push(f.split("/").pop()+": "+e.message); }
+console.log(JSON.stringify(bad)); process.exit(0);""", *files], capture_output=True, text=True, timeout=30)
+        self.assertEqual(json.loads(out.stdout or "null"), [], out.stderr)
 
     def test_no_asset_exceeds_the_ceiling(self):
         for rel, path in self._assets().items():
