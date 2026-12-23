@@ -15,7 +15,8 @@ on:
 # A PR branch is pushed to repeatedly; without this each push queued its jobs BEHIND the
 # ones it had already obsoleted. `main` is never cancelled — its runs are the release record.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # One group per run outside PRs: GitHub cancels a WAITING run when a newer one joins its group.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
