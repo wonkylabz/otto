@@ -497,7 +497,8 @@ def stream_lines(proc):
     except (AttributeError, OSError):        # not a real pipe
         yield from proc.stdout
         return
-    buf, after = b"", 0
+    os.set_blocking(fd, False)      # a process left behind can take the bytes select just saw
+    parts, after = [], 0            # parts: the line so far, joined once so a long one stays cheap
     with selectors.DefaultSelector() as sel:
         sel.register(fd, selectors.EVENT_READ)
         while after < _AFTER_EXIT_BYTES:
@@ -506,15 +507,20 @@ def stream_lines(proc):
                 if dead:
                     break
                 continue
-            chunk = os.read(fd, 65536)
+            try:
+                chunk = os.read(fd, 65536)
+            except BlockingIOError:
+                continue
             if not chunk:
                 break
             after += len(chunk) if dead else 0
-            *lines, buf = (buf + chunk).split(b"\n")
+            *lines, rest = chunk.split(b"\n")
             for line in lines:
-                yield line.decode("utf-8", "replace") + "\n"
-    if buf:
-        yield buf.decode("utf-8", "replace")
+                yield b"".join((*parts, line)).decode("utf-8", "replace") + "\n"
+                parts = []
+            parts.append(rest)
+    if any(parts):
+        yield b"".join(parts).decode("utf-8", "replace")
 
 
 def drain_stderr(proc):

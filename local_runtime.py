@@ -41,6 +41,7 @@ import shlex
 import shutil
 import signal
 import struct
+import stat
 import subprocess
 import tempfile
 import termios
@@ -483,12 +484,23 @@ def _t_bash(args, cwd, mode=None):
             shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _open_file(path, mode="r"):
+    """Regular files only: opening a FIFO waits for its other end, with no time limit."""
+    def opener(p, flags):
+        fd = os.open(p, flags | os.O_NONBLOCK, 0o666)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise ValueError(f"{p} is not a regular file")
+        return fd
+    return open(path, mode, errors="replace" if mode == "r" else None, opener=opener)
+
+
 def _t_read(args, cwd):
     path = _abspath(args["file_path"], cwd)
     _read_guard(path, cwd)
     offset = max(1, int(args.get("offset") or 1))
     limit = min(int(args.get("limit") or _READ_MAX_LINES), _READ_MAX_LINES)
-    with open(path, errors="replace") as f:
+    with _open_file(path) as f:
         lines = f.readlines()
     picked = lines[offset - 1:offset - 1 + limit]
     return "".join(f"{i}\t{line}" for i, line in enumerate(picked, start=offset)) or "(empty file)"
@@ -560,7 +572,7 @@ def _read_guard(path, cwd=None):
 def _t_edit(args, cwd):
     path = _abspath(args["file_path"], cwd)
     _deny_guard(path, cwd)
-    with open(path, errors="replace") as f:
+    with _open_file(path) as f:
         text = f.read()
     old, new = args["old_string"], args["new_string"]
     n = text.count(old)
@@ -568,7 +580,7 @@ def _t_edit(args, cwd):
         raise ValueError("old_string not found in file")
     if n > 1 and not args.get("replace_all"):
         raise ValueError(f"old_string occurs {n} times; pass replace_all or make it unique")
-    with open(path, "w") as f:
+    with _open_file(path, "w") as f:
         f.write(text.replace(old, new) if args.get("replace_all") else text.replace(old, new, 1))
     return f"edited {path}"
 
@@ -577,7 +589,7 @@ def _t_write(args, cwd):
     path = _abspath(args["file_path"], cwd)
     _deny_guard(path, cwd)
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w") as f:
+    with _open_file(path, "w") as f:
         f.write(args["content"])
     return f"wrote {path}"
 

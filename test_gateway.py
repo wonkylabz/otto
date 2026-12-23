@@ -14,6 +14,7 @@ import json
 import os
 import math
 import re
+import selectors
 import shlex
 import shutil
 import signal
@@ -8460,6 +8461,46 @@ class RunFolderTests(unittest.TestCase):
                         p.stderr.close()
         for mod in (claude_cli, codex_cli):
             self.assertIn("stream_lines(proc)", inspect.getsource(mod.run_json))
+
+    def test_bytes_taken_by_another_reader_do_not_hang_the_turn(self):
+        p = subprocess.Popen(["bash", "-c", "echo hi; exec 3>&1; sleep 20 >&3 & echo $! >&2; sleep 0.3"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        real, got = selectors.DefaultSelector.select, []
+
+        def steal(sel, timeout=None):
+            ready = real(sel, timeout)
+            if ready and not got:
+                got.append(os.read(p.stdout.fileno(), 65536))
+            return ready
+        try:
+            with mock.patch.object(selectors.DefaultSelector, "select", steal):
+                th = threading.Thread(target=lambda: got.append(list(claude_cli.stream_lines(p))), daemon=True)
+                th.start()
+                th.join(5)
+            self.assertEqual(got, [b"hi\n", []])
+        finally:
+            os.kill(int(p.stderr.readline()), signal.SIGKILL)
+            th.join(5)
+            p.wait()
+            p.stdout.close()
+            p.stderr.close()
+
+    def test_local_file_tools_refuse_a_named_pipe(self):
+        d = file_safety.scratch_dir("web-pipe-a1.jsonl")
+        os.mkfifo(os.path.join(d, "p"))
+        for tool, args in (("Read", {}), ("Edit", {"old_string": "a", "new_string": "b"}), ("Write", {"content": "x"})):
+            with self.subTest(tool=tool):
+                got = []
+
+                def call(tool=tool, args=args, got=got):
+                    try:
+                        local_runtime._TOOL_IMPL[tool]({"file_path": "p", **args}, d)
+                    except (ValueError, OSError) as e:
+                        got.append(e)
+                th = threading.Thread(target=call, daemon=True)
+                th.start()
+                th.join(3)
+                self.assertEqual(len(got), 1)
 
     def test_long_output_and_split_characters_arrive_whole(self):
         line = "é" * 70_001
