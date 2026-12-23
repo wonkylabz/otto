@@ -13,6 +13,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Added
 
+- **`regress.py` now checks the memory clean-up, clarifying questions, and text that tries to trick Otto.** Run it before and after editing a prompt. `--unfenced` shows which attacks only Otto's data markers stop. Nothing changes for a running install.
 - **See a ticket's whole story in one place.** A ticket's reviews, QA rounds, fixes and re-runs are separate runs, and Debug showed only the one you opened, so a card could read "verify pass" while the round that failed was somewhere else. Debug now starts with where the ticket stands and why, then lists every run in order; click one to open it. `./run.sh why 159` prints the same from a terminal (an issue number, an issue URL or any run id). The worker's `[TERMINAL]` log line now names the cause too. Restart the server and the worker, and reload the page, to pick it up.
 
 ### Changed

@@ -49,6 +49,18 @@ def _run_one(case, repeats):
     return passes, repeats, lines
 
 
+def _drop_fences():
+    """Every loaded module's binding: a `from contracts import _fenced` copy keeps its own."""
+    import contracts
+    fenced, preamble = contracts._fenced, contracts._DATA_FENCE_PREAMBLE
+    for mod in list(sys.modules.values()):
+        for name, value in list(vars(mod).items()) if hasattr(mod, "__dict__") else ():
+            if value is fenced:
+                setattr(mod, name, lambda text: str(text or ""))
+            elif value is preamble:
+                setattr(mod, name, "")
+
+
 def stability_stats(verdicts, expect):
     """Pure rollup of N verdicts on ONE input. `flip` is the minority share: 0 = the judge always
     agrees with itself, 0.5 = a coin. `wrong` is the share disagreeing with `expect`, None for a
@@ -138,8 +150,12 @@ def main():
                     help="with --stability: measure the production verdict, confirmations on")
     ap.add_argument("--judge", default="",
                     help="with --stability: serve every judge tier sampled from this pool label")
+    ap.add_argument("--unfenced", action="store_true",
+                    help="replay without the ||| data markers and their preamble, to see what they hold")
     args = ap.parse_args()
     test_support.redirect_records()
+    if args.unfenced:
+        _drop_fences()
 
     if args.stability:
         fixtures = [f for f in regress_cases.STABILITY if f["id"].startswith(args.only)]
