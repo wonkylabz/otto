@@ -4069,7 +4069,6 @@ class RuleEnforcementTests(unittest.TestCase):
         "repo-work.md:A retry must inherit the dead run's reply_to",
         "repo-work.md:A retry must reattach to the dying run's OWN chat thread.",
         "repo-work.md:A retry that already reached RUN",
-        "repo-work.md:Accept and dismiss are opposite verdicts.",
         "repo-work.md:Registered checkouts refresh via git fetch, never git pull",
         "repo-work.md:Repo-mode's PR base needs the same refresh",
         "repo-work.md:The Reaper is the backstop",

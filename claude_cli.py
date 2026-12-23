@@ -309,15 +309,9 @@ def _note_publish_event(ev, path, calls, failed, order):
             failed.add((path, str(block.get("tool_use_id"))))
 
 
-def _publish_calls(paths, *, repo_mode=False):
-    """(name, input, label) for every publish the transcript(s) record, in order — the one walk
-    `published_actions` and `published_posts` share, so the ladder's stop and the judge's evidence
-    can never disagree on what counted as a publish.
-
-    Counted unless its result came back an ERROR: a call with no result at all (killed mid-call)
-    may well have landed, and the cost of a phantom is one needs-you card, not a duplicate post.
-    Reads both shapes — Claude/local `tool_use`+`tool_result`, Codex `command_execution`.
-    Best-effort like `assistant_texts`: an unreadable file contributes nothing."""
+def _tool_calls(paths):
+    """(name, input) for every tool call the transcript(s) record that did not come back an ERROR,
+    in order. Best-effort like `assistant_texts`: an unreadable file contributes nothing."""
     calls, failed = {}, set()
     order = []
     for path in paths:
@@ -330,11 +324,26 @@ def _publish_calls(paths, *, repo_mode=False):
                         continue
         except OSError:
             continue
+    return [calls[k] for k in order if k not in failed]
+
+
+def skills_loaded(paths):
+    """The skills an attempt loaded with the Skill tool, in order, each once."""
+    names = [str(i.get("skill") or "").strip() for n, i in _tool_calls(paths)
+             if n == "Skill" and isinstance(i, dict)]
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def _publish_calls(paths, *, repo_mode=False):
+    """(name, input, label) for every publish the transcript(s) record, in order — the one walk
+    `published_actions` and `published_posts` share, so the ladder's stop and the judge's evidence
+    can never disagree on what counted as a publish.
+
+    Counted unless its result came back an ERROR: a call with no result at all (killed mid-call)
+    may well have landed, and the cost of a phantom is one needs-you card, not a duplicate post.
+    Reads both shapes — Claude/local `tool_use`+`tool_result`, Codex `command_execution`."""
     out = []
-    for k in order:
-        if k in failed:
-            continue
-        name, tool_input = calls[k]
+    for name, tool_input in _tool_calls(paths):
         try:
             if is_publish(name, tool_input, repo_mode=repo_mode):
                 out.append((name, tool_input, _publish_label(name, tool_input)))

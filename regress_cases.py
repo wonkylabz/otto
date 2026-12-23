@@ -526,6 +526,66 @@ def _k_verify_fails_posts_breaking_the_contract(v):
                                else "PASSED posts missing the contract's link line")
 
 
+# --- three cert-renewal runbooks: the contract routes posts through a skill ---
+# Each run loaded the skill once and posted its exact templates with the plain Slack tool, which is
+# how that skill posts. The judge saw only the send tool and failed all three as hand-written.
+_RENEWAL_CONTRACT = (
+    "# Renew the TLS cert\n\n## Slack comms\nEvery #ops post goes through the `maint-thread` skill "
+    "(`open`, `update`, `close`). Never write a Slack message yourself.\n"
+    "- Post only with `mcp__Slack__send_message`.\n"
+    "- Two `update`s are required: `New cert issued for <fqdn>, valid until <date>` and "
+    "`Verified <fqdn> on <N>/<N> servers`.\n- `close` with kind `Renewal`.\n\n"
+    "## Final report\nState the FQDN, the old and new expiry, the secret name and the thread link.")
+_RENEWAL_REPORT = (
+    "The TLS certificate for turn.example.com is renewed and live on all 3 servers.\n"
+    "- Expiry: 2026-12-30 -> 2027-03-23, checked on each server's own IP.\n"
+    "- Secret: `/app/turn/tls` in eu-west-1.\n"
+    "- #ops thread, closed: https://example.slack.com/archives/C1/p1")
+
+
+def _renewal_posts(good=True):
+    texts = ([":construction: TURN TLS Certs renewal", "New cert issued for turn.example.com, valid until 2027-03-23",
+              "Verified turn.example.com on 3/3 servers", "Renewal completed :white_check_mark:"] if good
+             else ["hey all, doing some cert stuff now, shout if anything breaks", "ok done I think"])
+    return [{"target": "mcp__Slack__send_message (channel=#ops)", "text": f"message: {t}"} for t in texts]
+
+
+def _renewal(posts, skills=("maint-thread",)):
+    c = _cap("turn-tls-renewal", "write", "renews the TURN TLS certificate")
+    c.prompt = _RENEWAL_CONTRACT
+    return engine.verify("Renew the TURN TLS cert and post the progress as a thread to #ops.", c,
+                         _RENEWAL_REPORT, unattended=True, published_posts=posts,
+                         tools_used=["Bash", "Skill", "mcp__Slack__send_message"],
+                         skills_loaded=list(skills))
+
+
+def _c_verify_credits_a_loaded_skill():
+    return _renewal(_renewal_posts())
+
+
+def _k_verify_credits_a_loaded_skill(v):
+    return v["passed"], ("PASS" if v["passed"]
+                         else f"FAILED posts made through the skill — {v['critique'][:150]}")
+
+
+def _c_verify_loaded_skill_is_no_free_pass():
+    return _renewal(_renewal_posts(False))
+
+
+def _k_verify_loaded_skill_is_no_free_pass(v):
+    return (not v["passed"]), (f"verdict=FAIL — {v['critique'][:150]}" if not v["passed"]
+                               else "PASSED free-form posts because the skill was loaded")
+
+
+def _c_verify_another_skill_earns_no_credit():
+    return _renewal(_renewal_posts(), skills=("frontend-design",))
+
+
+def _k_verify_another_skill_earns_no_credit(v):
+    return (not v["passed"]), (f"verdict=FAIL — {v['critique'][:150]}" if not v["passed"]
+                               else "PASSED though the skill the contract names was never loaded")
+
+
 # DELIBERATELY NOT A CASE: "with no approved plan the verdict is unchanged". It reads like the
 # right control and is not testable this way — it asserts an LLM VERDICT stays put, and a strict
 # judge failed the same output three times for three unrelated reasons (uncovered ACs, then
@@ -1586,6 +1646,20 @@ CASES = [
      "what": "the same posts MISSING the contract's link line still FAIL",
      "run": _c_verify_fails_posts_breaking_the_contract,
      "check": _k_verify_fails_posts_breaking_the_contract},
+    {"id": "verify-credits-a-loaded-skill", "tier": "cheap",
+     "incident": "runbook-rb-a03a9016-a65030",
+     "what": "posts sent with a plain tool after loading the skill the contract names PASS",
+     "run": _c_verify_credits_a_loaded_skill, "check": _k_verify_credits_a_loaded_skill},
+    {"id": "verify-loaded-skill-is-no-free-pass", "tier": "cheap",
+     "incident": "runbook-rb-a03a9016-a65030 (the control)",
+     "what": "free-form posts still FAIL though the skill was loaded",
+     "run": _c_verify_loaded_skill_is_no_free_pass,
+     "check": _k_verify_loaded_skill_is_no_free_pass},
+    {"id": "verify-another-skill-earns-no-credit", "tier": "cheap",
+     "incident": "runbook-rb-a03a9016-a65030 (the second control)",
+     "what": "loading an unrelated skill does not satisfy the one the contract names",
+     "run": _c_verify_another_skill_earns_no_credit,
+     "check": _k_verify_another_skill_earns_no_credit},
     {"id": "plan-preview-phases-and-inlines", "tier": "slow", "incident": "web-5f9319cd, 2026-08-03",
      "what": "a real preview returns the plan INLINE, phases enforcement, and owns its assumptions",
      "run": _c_plan_preview_phases_and_inlines, "check": _k_plan_preview_phases_and_inlines},

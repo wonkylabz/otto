@@ -127,6 +127,7 @@ _DATA_STORES = (
     ("scheduler", "_LEGACY_STORE", "schedules.json"),
     ("server", "_DISMISSED_PATH", "dismissed.json"),
     ("server", "_RETRIES_PATH", "retries.json"),
+    ("server", "_HANDLED_PATH", "handled.json"),
     ("slack", "_CFG", "slack.json"),
     ("slack", "_STATE", "slack-state.json"),
     ("slack_triggers", "_RULES", "slack-triggers.json"),

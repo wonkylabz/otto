@@ -78,7 +78,7 @@ Errored and timed-out turns are failed attempts → retry → escalate. Verify-e
 
 ## Retry and accept (`/api/needs-you/*`)
 
-- **Accept and dismiss are opposite verdicts.** Dismiss is UI-only. Accept (`engine.accept_run`) means the judges were wrong — it feeds `scorecard`'s `false_fails` (a bad judge, not a bad capability) and the approach joins `solutions`. `pass_rate` is unchanged by design.
+- **"Judge was wrong" and "Mark as seen" are opposite records.** Only the first (`engine.accept_run`) feeds `false_fails` and `solutions`; `pass_rate` is unchanged by design. Every button FILES its card under Finished (`server._handle`), never hides it (`NeedsYouActionsTests`).
 - **A retry must inherit the dead run's `reply_to`**, or a retried Slack/GitHub run answers nowhere. `unattended`+`approval` are recovered *separately* — a scheduled retry must keep `auto_approve`, not gate on a screen nobody's watching.
 - **A retry that already reached RUN** (`_run_origin`'s `reached_run`) forces `unattended=True, approval="auto"` — clicking retry on an approved write re-authorizes it rather than re-routing, re-planning and re-burning the preview. A run that died earlier gets the full restart.
 - **A retry must reattach to the dying run's OWN chat thread.** `server._wf_origin_chat_key` recovers `chat_key` from its Temporal result/status and must be tried before `chats.find_reattach`'s text match, which fails silently and forks a new chat, freezing the familiar thread.

@@ -919,7 +919,9 @@ async def _board(limit=40):
 
     dismissed = _dismissed_ids()
     retries = _retries()
+    handled = storage.read_json(_HANDLED_PATH, {})
     for e in out:
+        e["handled"] = _handled_act(e, handled)
         e["retried_to"] = retries.get(e["id"])
         e["no_retry"] = factory.is_sprint(e["id"])
         # A run with no chat_key of its own (an interactive web-* run — the browser owns the
@@ -942,23 +944,24 @@ async def _board(limit=40):
         e["tickets"] = workstreams.card_tickets(e["id"], refs.get(e.get("chat_key")), slugs)
     replaced = _replaced_by(out)
     fac = factory.load()
-    # Only a card still ON the board can carry the ticket: one the operator dismissed, or the
-    # factory hides, is nothing a reader can see, so suggesting Dismiss off it hid the last card
-    # of an unfinished ticket (review round 3).
-    by_id = {e["id"]: e for e in out if e["id"] not in dismissed
+    # Only a card still ASKING can carry the ticket: one the operator handled, or the factory
+    # hides, is nothing a reader will act on, so suggesting "Mark as seen" off it buried the last
+    # card of an unfinished ticket (review round 3).
+    by_id = {e["id"]: e for e in out if e["id"] not in dismissed and not e["handled"]
              and not factory.superseded(e["id"], fac)
              and not factory.triaged(e["id"], e.get("needs_human"), fac)}
     for e in out:
         nxt = (replaced.get(e["id"]) or (None, False))[0]
         # Named only while the later card CARRIES the ticket — running, or itself needing a look —
-        # since the board suggests Dismiss off it. A later run that was declined or paused sits in
-        # Finished, and dismissing this card then hides the only sign the ticket is unfinished.
+        # since the board suggests "Mark as seen" off it. A later run that was declined or paused
+        # sits in Finished, and clearing this card then loses the only sign the ticket is unfinished.
         e["replaced_by"] = nxt if nxt in by_id and _carries(by_id[nxt]) else None
     return [e for e in out if e["id"] not in dismissed
             and not factory.superseded(e["id"], fac)
             and not factory.triaged(e["id"], e.get("needs_human"), fac)
-            # A later run of the same work finished clean: nothing is left to decide here.
-            and not (replaced.get(e["id"]) or (None, False))[1]]
+            # A later run of the same work finished clean: nothing is left to decide here. A card
+            # the operator pressed a button on stays, as the record of what they decided.
+            and (e["handled"] or not (replaced.get(e["id"]) or (None, False))[1])]
 
 
 _GENERATION_RE = re.compile(r"^(gh-issue-\d+(?:-.+?)?)(?:-r(\d+))?$")
@@ -1055,6 +1058,7 @@ async def _board_full_result(wid):
 # what the test suite's redirect table and the .gitignore scan both key on (issue #41).
 _DISMISSED_PATH = os.path.join(config.DATA_DIR, "dismissed.json")
 _RETRIES_PATH = os.path.join(config.DATA_DIR, "retries.json")
+_HANDLED_PATH = os.path.join(config.DATA_DIR, "handled.json")
 
 
 def _retries():
@@ -1074,9 +1078,8 @@ def _record_retry(wid, new_id):
 
 
 def _dismissed_ids():
-    """Workflow ids a human has acknowledged on the Needs-you board — hidden from /api/board
-    from then on. Not a Temporal or audit mutation: the run's own history is untouched, this
-    just stops it rotting visibly in the UI."""
+    """Workflow ids hidden from /api/board: a run whose chat was deleted, and every card a button
+    hid before the buttons filed cards under Finished instead (`_handle`)."""
     return set(storage.read_json(_DISMISSED_PATH, []))
 
 
@@ -1085,6 +1088,31 @@ def _dismiss(wid):
         cur = cur or []
         return cur if wid in cur else cur + [wid]
     storage.mutate_json(_DISMISSED_PATH, _add, [])
+
+
+def _handle(wid, act):
+    """Record what a human decided on a card: `accepted`, `seen`, `retried` or `stopped`. The card
+    stays on the board, filed under Finished with that decision on it — a card that vanished on a
+    click left no sign of which button was pressed. UI state only, never an audit mutation."""
+    at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def _set(cur):
+        return {**(cur or {}), wid: {"act": act, "at": at}}
+    storage.mutate_json(_HANDLED_PATH, _set, {})
+
+
+def _handled_act(card, handled):
+    """The decision on this card, or None. A decision made before this run STARTED was about an
+    earlier run under the same id, and must not file the new one away unread."""
+    h = handled.get(card["id"])
+    if not h:
+        return None
+    try:
+        if datetime.datetime.fromisoformat(card["start"]) > datetime.datetime.fromisoformat(h["at"]):
+            return None
+    except (KeyError, TypeError, ValueError):
+        pass
+    return h.get("act")
 
 
 def _slack_reply_target(wid):
@@ -1120,6 +1148,8 @@ def _classify(row):
     """Bucket a board row for the Needs-you dashboard. Returns a bucket key or None (nothing to
     surface). Priority: explicit needs-human > awaiting a human > failed > in-flight."""
     status, phase = row.get("status"), row.get("phase")
+    if row.get("handled") and status != "RUNNING":
+        return None                 # a human already decided this one (`_handle`)
     if row.get("needs_human"):
         return "needs_human"
     if row.get("status") == "COMPLETED" and row.get("verified") is False and not row.get("pr"):
