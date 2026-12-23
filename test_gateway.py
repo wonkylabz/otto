@@ -8167,6 +8167,10 @@ class FileSafetyTests(unittest.TestCase):
                 ".config/google-chrome/**", ".config/chromium/**", ".config/BraveSoftware/**",
                 "snap/firefox/**", "Library/Application Support/Google/Chrome/**",
                 "Library/Application Support/Firefox/**", "Library/Cookies/**"})
+            inside = {os.path.relpath(g, data) for g in self.fs.denied_globs()
+                      if g.startswith(data + os.sep)}
+            self.assertEqual(inside, {"otto.db*", "*.json", "transcripts/**", "logs/**", "ESTOP",
+                                      "uploads/**", ".api/**"})
         self.assertTrue(self.fs.is_read_denied(os.path.join(data, "otto.db")))
 
     def test_the_estop_sentinel_cannot_be_written_or_deleted_by_a_run(self):

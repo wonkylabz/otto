@@ -2059,37 +2059,44 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
         # it, or the sender's retry with the identical body is swallowed as a duplicate for the
         # whole replay window and the alert is simply lost (issue #32). That includes a raising
         # _wf_start — a Temporal hiccup is exactly what a sender retries.
+        # Released BEFORE the answer goes out: a sender retrying the moment it reads the response
+        # must not find its own signature still claimed.
         committed = False
         try:
-            try:
-                payload = json.loads(raw or b"{}")
-            except ValueError:
-                self._send(400, json.dumps({"error": "invalid JSON"})); return
-            source = self.path[len("/api/events/"):].strip("/")
-            norm = events.to_request(source, payload)
-            if not norm:
-                # No rule matched -> no-op. The claim IS released: nothing ran, and a rule the
-                # operator adds a minute later must still see the sender's next delivery.
-                self._send(200, json.dumps({"ignored": True})); return
-            cap = None
-            if norm.get("cap"):
-                # Resolve a pinned capability from the trusted registry (don't take risk from a rule).
-                c = next((c for c in CAPS if c.name == norm["cap"]), None)
-                if c is None:
-                    self._send(400, json.dumps({"error": f"rule pins unknown capability '{norm['cap']}'"})); return
-                cap = c.ref()
-            wid = "evt-" + uuid.uuid4().hex
-            # Each delivery opens its OWN Chat thread (keyed on its own wid): without one an
-            # event run reached the audit trail and nobody's sidebar.
-            tc.run(_wf_start(wid, {"request": norm["request"], "cap": cap, "unattended": True,
-                                   "approval": norm["approval"], "reply_to": norm.get("reply_to"),
-                                   "chat_key": wid, "chat_title": f"{source}: {norm['request']}"[:80],
-                                   "chat_labels": ["event"]}))
-            committed = True
-            self._send(202, json.dumps({"id": wid, "request": norm["request"]}))
+            code, body = self._start_event(raw)
+            committed = code == 202
         finally:
             if not committed:
                 events.release_signature(sig)
+        self._send(code, json.dumps(body))
+
+    def _start_event(self, raw):
+        """`(status, body)` for one verified delivery. Only a 202 means a run started."""
+        try:
+            payload = json.loads(raw or b"{}")
+        except ValueError:
+            return 400, {"error": "invalid JSON"}
+        source = self.path[len("/api/events/"):].strip("/")
+        norm = events.to_request(source, payload)
+        if not norm:
+            # No rule matched -> no-op. The claim IS released: nothing ran, and a rule the
+            # operator adds a minute later must still see the sender's next delivery.
+            return 200, {"ignored": True}
+        cap = None
+        if norm.get("cap"):
+            # Resolve a pinned capability from the trusted registry (don't take risk from a rule).
+            c = next((c for c in CAPS if c.name == norm["cap"]), None)
+            if c is None:
+                return 400, {"error": f"rule pins unknown capability '{norm['cap']}'"}
+            cap = c.ref()
+        wid = "evt-" + uuid.uuid4().hex
+        # Each delivery opens its OWN Chat thread (keyed on its own wid): without one an
+        # event run reached the audit trail and nobody's sidebar.
+        tc.run(_wf_start(wid, {"request": norm["request"], "cap": cap, "unattended": True,
+                               "approval": norm["approval"], "reply_to": norm.get("reply_to"),
+                               "chat_key": wid, "chat_title": f"{source}: {norm['request']}"[:80],
+                               "chat_labels": ["event"]}))
+        return 202, {"id": wid, "request": norm["request"]}
 
     def do_POST(self):
         if not self._csrf_ok():

@@ -1390,8 +1390,15 @@ class HttpApiTests(unittest.TestCase):
     def test_unmatched_event_does_not_burn_the_signature(self):
         """Nothing ran, so a rule the operator adds a minute later must still see the sender's
         next delivery of that same body."""
-        ts, sent = int(time.time()), {"what": "unmatched-probe"}   # unique: see the test above
-        st, body = _post_event(self.base, "no-such-source", sent, ts=ts)
+        import events
+        ts, sent = int(time.time()), {"what": "unmatched-probe"}
+        real = events.release_signature
+
+        def slow(sig):              # a release after the answer loses to the sender's retry
+            time.sleep(0.2)
+            real(sig)
+        with mock.patch.object(events, "release_signature", slow):
+            st, body = _post_event(self.base, "no-such-source", sent, ts=ts)
         self.assertEqual((st, body.get("ignored")), (200, True))
         st, body = _post_event(self.base, "no-such-source", sent, ts=ts)
         self.assertEqual((st, body.get("ignored")), (200, True))   # not a 409
