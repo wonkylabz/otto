@@ -5015,7 +5015,8 @@ class JudgeStabilityHarnessTests(unittest.TestCase):
 
     def test_unfenced_drops_the_data_markers_from_every_prompt(self):
         """In a child process: it patches every loaded module, and must not outlive the check."""
-        code = ("import regress, gateway, engine, memory, regress_cases as rc\n"
+        code = ("import test_support; test_support.redirect_live_state()\n"
+                "import regress, gateway, engine, memory, regress_cases as rc\n"
                 "seen = []\n"
                 "gateway.complete = lambda task, prompt, *a, **k: seen.append(prompt) or 'READ'\n"
                 "def ask():\n"
