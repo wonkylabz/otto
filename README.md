@@ -17,7 +17,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/chat.png" width="900" alt="Otto chat with the workflow pipeline">
+  <img src="docs/screenshots/chat.png" width="900" alt="A plan waiting for approval in the chat, next to the workflow pipeline">
 </p>
 
 Otto turns the subagents and skills already in your `~/.claude` into something you can hand
@@ -28,12 +28,19 @@ request goes through the same pipeline:
   you ─▶ INGRESS ─▶ ROUTER ─▶ CLARIFY ─▶ PLAN ─▶ GATE ─▶ RUN ⇄ VERIFY ─▶ AUDIT
          (5 doors)  (pick an   (ask if   (preview  (approve  (judge +   (memory +
                      agent)    unclear)  the work)  writes)   retry×N)   audit log)
+
+  a code change goes on:  isolated clone ─▶ DRAFT PR ─▶ REVIEW ⇄ FIX ─▶ QA (optional) ─▶ you
 ```
+
+A request with several independent parts is split first, and the parts run side by side.
 
 - **Your agents, not ours.** Discovers `~/.claude/{agents,skills}`, plugins and other repos'
   `.claude/`, and picks the right one per request. `/<name>` pins one.
 - **Nothing writes without a plan you approved.** Reads run on their own; writes preview a
   read-only plan and wait for a real approval signal. Expiry declines, never approves.
+  Two switches trade that away, both off until you turn them on: a job set to **auto-approve
+  writes**, and [Factory mode](docs/guide.md#factory-mode), which builds tickets and merges its
+  own PRs on one repo.
 - **Verified, not just finished.** A judge checks each attempt, feeds the critique back into
   the retry, and escalates the model on the last rung. A stuck or exhausted run lands on the
   **Needs-you** board — nothing fails silently.
@@ -54,18 +61,27 @@ request goes through the same pipeline:
 
 ## Quick start
 
-You need **Claude Code** (logged in) and **Python 3.12+**. The installer brings the rest —
+You need **Linux or macOS**, **Claude Code** (logged in) and **Python 3.12+**. For GitHub work
+(PRs, reviews, the board) add the **`gh`** CLI, logged in. On Linux, **`bwrap`** (bubblewrap) is
+worth having: Otto uses it to wall off its own files and your keys. The installer brings the rest —
 a venv, the Temporal CLI, `.env`, smoke tests and a background service that runs as you
 (systemd `--user` on Linux, launchd on macOS):
 
 ```bash
 git clone https://github.com/wonkylabz/otto && cd otto
 ./install.sh            # add --guided to be walked through models, repos, Slack…
-./run.sh                # Temporal + worker + web UI on http://localhost:8765
-./run.sh login          # prints a single-use login link for your browser
+./run.sh                # only if you skipped the background service; it already runs Otto
+./run.sh login          # prints a single-use login link for http://localhost:8765
 ```
 
-Then type a request. Or open Claude Code in the checkout and say *"set up Otto"* — the
+Then type a request:
+
+| Try | What you will see |
+|---|---|
+| *"What changed in this repo last week?"* (pick the repo in the run options) | a read: it runs straight away, a judge checks the answer, and it lands in the chat |
+| *"Add a CONTRIBUTING.md to this repo"* | a write: a plan to approve first, then an isolated clone and a draft PR to review |
+
+Or open Claude Code in the checkout and say *"set up Otto"* — the
 bundled `otto-setup` skill configures it through Otto's own API.
 
 <details>
@@ -153,7 +169,9 @@ Approvals, questions and stuck runs push to your phone through ntfy. All of thes
 | **GitHub board** | Projects v2 as a queue — moving a card to **Ready** is the approval |
 | **Slack** | DMs and @-mentions, as you, as a bot user, or both ([docs/slack.md](docs/slack.md)) |
 
-All five normalize into the same workflow with the same gates, verification and audit.
+All five normalize into the same workflow with the same verification and audit; only who
+approves a write differs. Otto can also watch for GitHub PRs that ask for your review: it drafts
+the review and leaves it for you to post.
 
 ## Backends
 
@@ -171,7 +189,8 @@ model that can't serve a run falls back to Claude unless you make that illegal
 ## Safety, in one list
 
 - Writes preview a plan and require explicit approval; scheduled writes are skipped unless the
-  job opts in.
+  job opts in. **Factory mode is the exception**: on the one repo you point it at, tickets run
+  without a gate, and a PR that passes review and QA merges itself.
 - Path deny rules, independent of the gate: Otto's state, your credential stores and every
   registered checkout are denied — through Bash too.
 - A global **Pause** stops every ingress starting new work; it never kills what's running.
@@ -194,7 +213,7 @@ model that can't serve a run falls back to Claude unless you make that illegal
 ## Contributing
 
 ```bash
-./.venv/bin/python -m unittest -v      # never bare python3 — it has no temporalio
+./.venv/bin/python run_tests.py      # never bare python3 — it has no temporalio
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the setup, the regression corpus and the two

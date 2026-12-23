@@ -111,7 +111,7 @@ const NEEDS_HINT={verify_exhausted:"Didn't pass automated verification after all
                   "unreviewed fix":"Factory mode: QA's fix commits didn't pass a fresh review, so it wasn't merged — read the PR, then merge it or Retry.",
                   "harness kept dying":"The run kept crashing before any judge read it — not a verdict on the work. Retry.",
                   unverified:"Delivered but never passed verification — read the result, then Retry, or Accept it if the judge was wrong.",
-                  "run failed":"The workflow ended in a failed/terminated state — check the audit log, then Retry."};
+                  "run failed":"The workflow ended in a failed/terminated state — open Debug on the card to see why, then Retry."};
 /* The ONE button a card suggests, and why: Retry when the cause is gone or was never the work
    (a limit, a crash, findings to fix); Accept only where reading the result is the whole job;
    Dismiss when nothing is left to decide. No suggestion where only reading the PR can tell —

@@ -6511,6 +6511,18 @@ setTimeout(()=>{ console.log(calls); process.exit(0); }, 100);
             self.assertRegex(self._html(), r'getJSON\("' + re.escape(path) + r'"\)')
 
 
+class SlackScopeNoteTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_an_ungranted_scope_says_what_that_scope_is_for(self):
+        """Every gap read "private channels stay invisible", a missing reaction scope included."""
+        fn = re.search(r"function scopeNote\(g\)\{.*?\n\}", ui_src(), re.S).group(0)
+        out = subprocess.run(["node", "-e", "const esc=s=>s;" + fn + """
+console.log(scopeNote({known:true, optional:[["reactions:write","acknowledge with a reaction"]]}));"""],
+                             capture_output=True, text=True, timeout=20).stdout
+        self.assertIn("acknowledge with a reaction", out)
+        self.assertNotIn("private channels", out)
+
+
 class EstopUiTests(unittest.TestCase):
     """The pause control (`web/js/chat.js`, markup in `web/index.html`). Verified in a real browser (click →
     strip + label + server sentinel → submit refused 409 → click → released); what this pins is
