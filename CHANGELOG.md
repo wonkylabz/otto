@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-23
+
 ### Security
 
 - **A run can no longer leave agent instructions for its own retry, follow-up or judge.** Otto removes `AGENTS.md`, `CLAUDE.md`, `.claude` and similar files from a run's folder before the next turn. A run could avoid that by creating a `.git`, making the folder read-only, or leaving a process behind that put them back. Each turn now gets a new folder at the same path, with the run's other files moved into it. A folder where another turn is still running is cleaned in place instead, so a process there can put them back until that turn ends. On macOS, or on Linux without `bwrap`, a leftover process can still put them back. Git's own settings in a `.git` are kept. This covers runs with no repo of their own; repo runs keep their repo's files. If such a run clones a repo straight into its folder, that repo's own copies are removed too, so check a commit made from there for deletions. Restart the worker to pick it up.
@@ -958,7 +960,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/wonkylabz/otto/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/wonkylabz/otto/compare/v0.18.4...v0.19.0
 [0.18.4]: https://github.com/wonkylabz/otto/compare/v0.18.3...v0.18.4
 [0.18.3]: https://github.com/wonkylabz/otto/compare/v0.18.2...v0.18.3
