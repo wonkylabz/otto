@@ -25,6 +25,9 @@ changelog that restates it is a second copy of `git log`.
 
 ### Fixed
 
+- **A finished run is no longer lost to a bookkeeping error.** If the supervisor's own Audit row could not be written, the whole attempt failed even though its work was done. It now logs the error and keeps the result. Restart the worker to pick it up.
+- **The stuck-run sweep says when it could not look.** With Temporal unreachable it used to report that nothing was stuck; the worker log now says it could not list runs. Restart the worker to pick it up.
+- **Old repo clones are deleted on schedule.** They were only cleaned up when the next clone was made, so a quiet install kept gigabytes of them. The stuck-run sweep now removes any older than a day (`OTTO_WORKSPACE_TTL_H`). Restart the worker to pick it up.
 - **Data health no longer flags a project workstream as sprawl.** A workstream you filed many ticket chats under (one ticket each) showed up in Audit → Data as "N refs (> 10)" with no fix, and came back with every new ticket. A chat that names too many tickets is still flagged, with its Detach fix. Restart the server to pick it up.
 - **A long QA or review report is now judged whole.** The judge read only its first 6,000 characters, so it stopped good PRs for a report that "cuts off" or a check it "never shows". It now reads 12,000, and a longer report keeps its start and its closing verdict, with the cut marked. Restart the worker to pick it up.
 - **The factory no longer pushes "Otto needs you" for a ticket it is about to retry itself.** The Needs-you board already hid those cards, but the phone push never checked. A reason the factory can't handle, a held factory or a stopped one still pushes. Restart the worker to pick it up.
