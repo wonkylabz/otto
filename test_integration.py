@@ -1390,10 +1390,10 @@ class HttpApiTests(unittest.TestCase):
     def test_unmatched_event_does_not_burn_the_signature(self):
         """Nothing ran, so a rule the operator adds a minute later must still see the sender's
         next delivery of that same body."""
-        ts = int(time.time())
-        st, body = _post_event(self.base, "no-such-source", {"what": "x"}, ts=ts)
+        ts, sent = int(time.time()), {"what": "unmatched-probe"}   # unique: see the test above
+        st, body = _post_event(self.base, "no-such-source", sent, ts=ts)
         self.assertEqual((st, body.get("ignored")), (200, True))
-        st, body = _post_event(self.base, "no-such-source", {"what": "x"}, ts=ts)
+        st, body = _post_event(self.base, "no-such-source", sent, ts=ts)
         self.assertEqual((st, body.get("ignored")), (200, True))   # not a 409
 
 
@@ -5139,6 +5139,49 @@ class PlanRevisionGateTests(unittest.IsolatedAsyncioTestCase):
                 out = await h.result()
                 self.assertEqual(out["result"], "done")
 
+    async def test_a_decline_through_decide_runs_nothing(self):
+        """`decide` is the only door that decides a gate now; the other declines here use the
+        retired `approve` signal, so a `decide` that always approved kept the suite green."""
+        from workflows import OttoWorkflow
+        async with await _time_skipping_env() as env:
+            async for h in self._start(env, "prq6"):
+                await self._await_status(
+                    h, lambda st: st["awaiting_approval"], "never reached awaiting_approval")
+                got = await h.execute_update(OttoWorkflow.decide,
+                                             {"approve": False, "revision": 0})
+                self.assertEqual(got["decision"], "denied")
+                out = await h.result()
+                self.assertTrue(out["result"].startswith("Declined"), out)
+                self.assertEqual(self.run_requests, [])
+
+    async def test_a_decision_sent_before_the_gate_parks_is_refused(self):
+        """Admitted early, an approval would clear the gate on a plan that did not exist yet."""
+        import asyncio
+        import threading
+        from temporalio.client import WorkflowUpdateFailedError
+        from workflows import OttoWorkflow
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def blocking_preview(request, c, cwd=None, resume_session=None, wid=None, **kw):
+            started.set()
+            release.wait(20)
+            return {"plan": "1. plan version 1", "cost": 0, "tokens": None}
+
+        engine.plan_preview = blocking_preview
+        async with await _time_skipping_env() as env:
+            async for h in self._start(env, "prq7"):
+                await asyncio.to_thread(started.wait, 20)
+                with self.assertRaises(WorkflowUpdateFailedError):
+                    await h.execute_update(OttoWorkflow.decide, {"approve": True, "revision": None})
+                release.set()
+                await self._await_status(
+                    h, lambda st: st["awaiting_approval"], "the early approval cleared the gate")
+                self.assertEqual(self.run_requests, [])
+                await h.execute_update(OttoWorkflow.decide, {"approve": False, "revision": None})
+                await h.result()
+                self.assertEqual(self.run_requests, [])
+
     async def test_decide_is_refused_unless_it_is_about_the_gate_standing(self):
         """#261: `approve` was last-write-wins. An approve sent mid re-plan sat in `_decision`
         until the revised plan landed and then cleared the gate on a plan nobody had read; a late
@@ -6805,7 +6848,8 @@ class WorkflowReviewLoopTests(unittest.IsolatedAsyncioTestCase):
                     and not kwargs.get("local_disabled")):
                 return {"workflow": wid or "w", "result": "(timed out)", "cost": 0.0,
                         "is_error": True, "session_id": "local-s", "model": "flash",
-                        "backend": "local", "attempt": attempt}
+                        "backend": "local", "attempt": attempt,
+                        "tokens": {"output": self.dead_round_tokens}}
             if self.fix_errors and cap.name == config.WORKER_CAP and critique:
                 return {"workflow": wid or "w", "result": "(local model produced reasoning but "
                         "no final answer — finish_reason: length)", "cost": 0.0, "is_error": True,
@@ -7237,6 +7281,14 @@ class WorkflowReviewLoopTests(unittest.IsolatedAsyncioTestCase):
             out = await self._run_reviewed("revq9")
         self.assertEqual(len(self._review_runs()), 1, self.runs)
         self.assertEqual(out["review"]["state"], "inconclusive")
+
+    async def test_a_dead_fix_round_that_crossed_the_hard_budget_is_not_re_run(self):
+        """The fix loop has its own backstop, so the review loop's test above does not cover it."""
+        self.fix_local_dies, self.dead_round_tokens = True, 5000
+        with mock.patch.dict(os.environ, {"OTTO_BUDGET_HARD_TOKENS": "1000"}):
+            out = await self._run_reviewed("revq11")
+        self.assertEqual([bool(r["local_disabled"]) for r in self._fix_runs()], [False], self.runs)
+        self.assertNotEqual(out["review"]["state"], "pass")
 
     async def test_a_re_run_round_books_its_move_off_local(self):
         """The audit row holding the verdict is the one the fallback badge and `insights` read."""
