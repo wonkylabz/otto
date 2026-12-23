@@ -54,7 +54,13 @@
   .tabs:not(.moreopen):has(.tab > #tabbadge-admin:not([hidden])) .tabmore::after { content: ""; position: absolute; border: none;
     top: 6px; left: calc(50% + 9px); width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 
-  .toasts { left: 12px; right: 12px; bottom: calc(var(--navh) + 10px); z-index: 160; }
+  /* Top, not bottom: the composer's Send and a sheet's buttons live at the bottom.
+     Under the header, so Pause stays reachable. Above modals (300). */
+  .toasts { left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 70px); bottom: auto; z-index: 310; }
+  body.paused .toasts { top: calc(env(safe-area-inset-top) + 144px); }
+  .gate .actions, .aform .factions { flex-wrap: wrap; }
+  .btn, .btn.sm, .bfoot .btn { min-height: 44px; min-width: 64px; }
+  .modalClose, .toast .tclose { min-width: 44px; min-height: 44px; }
 
   /* Chat list: a collapsible strip above the conversation instead of a hidden sidebar */
   .chatview, .chatview.histcollapsed { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); }
@@ -131,8 +137,8 @@
   #schedulesview .job .jreq::before { content: none; }
   #schedulesview .job .jactions { order: 4; flex: 1 1 100%; margin: 8px 0 0; padding-top: 8px;
     border-top: 1px solid var(--line); gap: 8px; }
-  #schedulesview .job .jactions .addbtn { min-height: 36px; padding: 0 14px; }
-  #schedulesview .job .jactions .remove { margin-left: auto; min-width: 36px; min-height: 36px; font-size: calc(20px*var(--fs)); }
+  #schedulesview .job .jactions .addbtn { min-height: 44px; padding: 0 14px; }
+  #schedulesview .job .jactions .remove { margin-left: auto; min-width: 44px; min-height: 44px; font-size: calc(20px*var(--fs)); }
   #memoryview .job .remove { width: 36px; height: 36px; margin: -6px -10px -6px 0; font-size: calc(20px*var(--fs)); }
 
   /* Wide Admin tables: each row becomes a card; the header row's labels move onto the cells */
@@ -201,8 +207,7 @@
   .bcol.empty .bempty { display: none; }
   .bcol:not(.empty) { padding: 8px 6px; }
   .bfoot { gap: 0 2px; font-size: calc(12px*var(--fs)); }
-  .bfoot a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 8px; }
-  .bfoot .btn { min-height: 36px; }
+  .bfoot a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 8px; }
 
   /* Modals become bottom sheets */
   .modalOverlay { padding: 0; align-items: flex-end; z-index: 300; }

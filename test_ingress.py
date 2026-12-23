@@ -11,6 +11,7 @@ import http.server
 import importlib
 import inspect
 import io
+import collections
 import json
 import os
 import re
@@ -6698,6 +6699,128 @@ console.log(JSON.stringify(seen));""")
                                ["a", False], ["opener", False], ["b", True], ["b", False], 0, "opener",
                                [["body", False], ["m", True], ["m", True], ["m", True]],
                                ["opener"], ["b", False], 0])
+
+
+class ReadableUiTests(unittest.TestCase):
+    """Text you can read in every theme, and buttons you can hit with a thumb."""
+
+    CSS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "css")
+
+    def _css(self, name):
+        with open(os.path.join(self.CSS, name)) as f:
+            return re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+
+    def test_every_theme_clears_4_5_to_1_on_every_surface(self):
+        def rgb(h):
+            return [int(h[i:i + 2], 16) for i in (1, 3, 5)]
+
+        def lum(c):
+            return sum(w * (v / 12.92 if v <= .03928 else ((v + .055) / 1.055) ** 2.4)
+                       for w, v in zip((.2126, .7152, .0722), (x / 255 for x in c)))
+
+        def ratio(a, b):
+            hi, lo = sorted((lum(a), lum(b)), reverse=True)
+            return (hi + .05) / (lo + .05)
+
+        themes, low = 0, []
+        for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self._css("tokens.css")):
+            v = dict(re.findall(r"(--[\w-]+)\s*:\s*([^;]+)", body))
+            if "--ground" not in v:
+                continue
+            themes += 1
+            name = re.search(r'data-theme="([\w-]+)"', sel).group(1)
+            for ink in ("text", "text-2", "dim", "accent", "ok", "warn", "danger"):
+                for bg in ("ground", "surface", "surface-2", "raised"):
+                    base = rgb(v["--" + bg])
+                    backs = {bg: base}
+                    if f"--{ink}-soft" in v:           # a chip: the colour on its own wash
+                        *c, a = map(float, re.findall(r"[\d.]+", v[f"--{ink}-soft"]))
+                        backs[f"{ink}-soft on {bg}"] = [x * a + y * (1 - a) for x, y in zip(c, base)]
+                    low += [f"{name}: --{ink} on {k} is {r:.2f}" for k, b in backs.items()
+                            if (r := ratio(rgb(v["--" + ink]), b)) < 4.5]
+        self.assertEqual(themes, 10)
+        self.assertEqual(low, [])
+
+    def test_no_rule_uses_a_colour_nobody_defined(self):
+        """An undefined var() is dropped in silence: notices were see-through that way."""
+        css = "".join(self._css(n) for n in os.listdir(self.CSS))
+        known = set(re.findall(r"(--[\w-]+)\s*:", css + ui_src()))
+        self.assertEqual(set(re.findall(r"var\((--[\w-]+)\)", css)) - known, set())
+
+    def test_small_labels_are_not_faded_below_the_theme(self):
+        css = self._css("app.css")
+        for sel in (r"\.setinfo \.setenv", r"\.bcolhead span", r"\.usedchip\.zero"):
+            self.assertNotRegex(css, sel + r" \{[^}]*opacity")
+
+    def test_phone_buttons_are_thumb_sized_and_toasts_stay_off_them(self):
+        css = self._css("mobile.css")
+        self.assertRegex(css, r"\.btn, \.btn\.sm, \.bfoot \.btn \{ min-height: 44px; min-width: 64px; \}")
+        self.assertNotRegex(css, r"\.btn(?:\.sm)? \{ min-height: (?!44)")
+        self.assertRegex(css, r"\.toasts \{[^}]*top: [^}]*bottom: auto; z-index: 3\d\d")
+        self.assertRegex(css, r"\.jactions \.addbtn \{ min-height: 44px")
+        self.assertRegex(css, r"\.bfoot a \{[^}]*min-height: 44px")
+        self.assertRegex(css, r"body\.paused \.toasts \{ top:")
+        self.assertRegex(css, r"\.modalClose, \.toast \.tclose \{ min-width: 44px; min-height: 44px")
+        self.assertRegex(css, r"\.gate \.actions, \.aform \.factions \{ flex-wrap: wrap")
+        self.assertRegex(self._css("layout.css"), r"\.touchtip \{ position: fixed")
+
+    def test_the_installed_app_wears_the_default_accent(self):
+        import struct
+        import zlib
+        web = os.path.dirname(self.CSS)
+        with open(os.path.join(web, "css", "tokens.css")) as f:
+            accent = re.search(r"--accent:\s*(#\w+)", f.read()).group(1).upper()
+        with open(os.path.join(web, "manifest.webmanifest")) as f:
+            self.assertEqual(json.load(f)["theme_color"], accent)
+        for name in os.listdir(os.path.join(web, "icons")):
+            with open(os.path.join(web, "icons", name), "rb") as f:
+                png = f.read()
+            i, idat = 8, b""
+            while i < len(png):
+                size = struct.unpack(">I", png[i:i + 4])[0]
+                if png[i + 4:i + 8] == b"IDAT":
+                    idat += png[i + 8:i + 8 + size]
+                i += size + 12
+            wide, raw = struct.unpack(">I", png[16:20])[0] * 4, zlib.decompress(idat)
+            above, seen = bytearray(wide), collections.Counter()
+            for at in range(0, len(raw), wide + 1):              # undo each row's PNG filter
+                kind, row = raw[at], bytearray(raw[at + 1:at + 1 + wide])
+                for x in range(wide):
+                    a, c = (row[x - 4], above[x - 4]) if x > 3 else (0, 0)
+                    b = above[x]
+                    guess = min((a, b, c), key=lambda v: abs(a + b - c - v))
+                    row[x] = (row[x] + (0, a, b, (a + b) // 2, guess)[kind]) & 255
+                seen.update(row[x:x + 3].hex() for x in range(0, wide, 4))
+                above = row
+            self.assertEqual("#" + seen.most_common(1)[0][0].upper(), accent, name)
+            self.assertIn("6b5600", seen, f"{name} lost its antenna tip")
+
+    @unittest.skipUnless(shutil.which("node"), "needs node")
+    def test_holding_a_control_shows_its_title_and_does_not_press_it(self):
+        src = ui_src()
+        i = src.index("const HOLD_MS=")
+        js = src[i:src.index("/* `postJSON` + `toast` in one line", i)].replace("=500", "=20")
+        out = subprocess.run(["node", "-e", """
+const on={}, innerWidth=390; let tips=[];
+const document={addEventListener:(k,f)=>on[k]=f, body:{appendChild:t=>tips.push(t)},
+  createElement:()=>({style:{}, offsetWidth:100, offsetHeight:30, setAttribute(){}, remove(){ tips=tips.filter(t=>t!==this); }})};
+let own={}; const btn={title:"what it does", isConnected:true}, touch=(link,x=200)=>({touches:[{clientX:x,clientY:300}],
+  target:{addEventListener:(k,f)=>own[k]=f, closest:s=>s==="[title]"?btn:(link?btn:null)}});
+const wait=ms=>new Promise(r=>setTimeout(r,ms)); const seen=[];
+const menu=()=>{ let no=false; on.contextmenu({preventDefault(){no=true;}}); return no; };
+const press=async(ms,link,move)=>{ let held=false; own={}; on.touchstart(touch(link)); if(move) own.touchmove(touch(link,240));
+  await wait(ms); (own.touchend||(()=>{}))({preventDefault(){held=true;}}); seen.push([tips.map(t=>t.textContent),held]); };
+""" + js + """
+(async()=>{ await press(60); await press(1); await press(60,true); await press(60,false,true);
+  on.touchstart(touch()); await wait(60); seen.push(menu()); own.touchend({preventDefault(){}}); await wait(80); seen.push(menu());
+  on.touchstart(touch()); await wait(60); own.touchcancel(); seen.push([tips.length, menu()]);
+  on.touchstart(touch()); await wait(60); own.touchend({preventDefault(){}}); on.touchstart(touch()); await wait(70); seen.push(tips.length>0 && menu()); own.touchcancel();
+  on.touchstart(touch()); btn.isConnected=false; await wait(60); seen.push(tips.length);
+  console.log(JSON.stringify(seen)); process.exit(0); })();"""],
+                             capture_output=True, text=True, timeout=20)
+        self.assertEqual(json.loads(out.stdout or "null"),
+                         [[["what it does"], True], [[], False], [[], False], [[], False],
+                          True, False, [0, False], True, 0], out.stderr)
 
 
 class EstopUiTests(unittest.TestCase):

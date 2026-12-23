@@ -242,6 +242,42 @@ function toast(msg, kind){
   setTimeout(kill, kind==="ok" ? 3500 : 8000);
 }
 
+/* Touch has no hover, so holding anything with a `title` shows it. Links keep their own menu. */
+const HOLD_MS=500;
+let HELD=null, HOLD_TIMER=0, HOLD_TIP=null;
+function holdEnd(){ clearTimeout(HOLD_TIMER); HOLD_TIMER=0; if(HOLD_TIP){ HOLD_TIP.remove(); HOLD_TIP=null; } }
+// Bound to the touched element too: a repaint can remove it mid-hold, and its events then never bubble here.
+const HOLD_EVENTS={touchmove:holdMove, touchend:holdLift, touchcancel:holdDrop};
+document.addEventListener("touchstart",e=>{
+  holdEnd(); HELD=null;
+  const el=e.target.closest("[title]"), at=e.touches[0];
+  if(!el || !el.title || e.touches.length>1 || e.target.closest("a[href],input,textarea,select")) return;
+  HELD={x:at.clientX, y:at.clientY, shown:false};
+  for(const k in HOLD_EVENTS) e.target.addEventListener(k, HOLD_EVENTS[k], {passive:k!=="touchend"});
+  HOLD_TIMER=setTimeout(()=>{
+    HOLD_TIMER=0; if(!el.isConnected) return;
+    HELD.shown=true;
+    const tip=HOLD_TIP=document.createElement("div");
+    tip.className="touchtip"; tip.setAttribute("role","status"); tip.textContent=el.title;
+    document.body.appendChild(tip);
+    const w=tip.offsetWidth, h=tip.offsetHeight, above=HELD.y-h-24;
+    tip.style.left=Math.max(12, Math.min(HELD.x-w/2, innerWidth-w-12))+"px";
+    tip.style.top=(above>12?above:HELD.y+28)+"px";
+  }, HOLD_MS);
+},{passive:true});
+function holdMove(e){
+  const at=e.touches[0];
+  if(HELD && Math.hypot(at.clientX-HELD.x, at.clientY-HELD.y)>10) holdEnd();
+}
+function holdDrop(){ holdEnd(); HELD=null; }
+// Holding asks what a control does; letting go must not also press it. The tip stays to be read.
+function holdLift(e){
+  if(!HELD || !HELD.shown) return holdDrop();
+  e.preventDefault(); const tip=HOLD_TIP; setTimeout(()=>{ if(tip) tip.remove(); }, 6000);
+  const was=HELD; setTimeout(()=>{ if(HELD===was) HELD=null; }, 50);          // after the browser's own contextmenu for this hold
+}
+document.addEventListener("contextmenu",e=>{ if(HOLD_TIMER || (HELD && HELD.shown)) e.preventDefault(); });
+
 /* `postJSON` + `toast` in one line, for the overwhelmingly common shape: fire a save, re-render,
    say something only if it was refused. Returns true when the write landed, so a caller that
    must NOT re-render on failure can branch on it. `what` names the action in the message —

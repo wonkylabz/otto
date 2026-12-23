@@ -1252,7 +1252,7 @@ function renderAdmin(data, models, el, settings){
     :`<p class="sub" style="margin:6px 0 0">No project repos imported yet.</p>`;
   el.innerHTML=`
     <div class="phead"><h1>Configuration</h1>
-      <p class="sub"><b style="color:var(--accent)">Read</b> caps run on their own; <b style="color:var(--warn)">write</b> caps wait for approval — click a risk pill to flip it. Hover any control for what it does.</p>
+      <p class="sub"><b style="color:var(--accent)">Read</b> caps run on their own; <b style="color:var(--warn)">write</b> caps wait for approval — click a risk pill to flip it. Hover any control for what it does, or hold it on a touch screen.</p>
       <span class="pside saved" id="saved">saved ✓</span></div>
     ${appearanceSection()}
     ${modelsSection(models)}
