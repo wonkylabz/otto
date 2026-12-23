@@ -56,7 +56,10 @@ function overlayOpened(m){
 function overlayClosed(m){
   if(!FOCUS_BACK.has(m)) return;
   const from=FOCUS_BACK.get(m), at=document.activeElement; FOCUS_BACK.delete(m);
-  if(from && from.isConnected && (!at || at===document.body || m.contains(at))){ from.focus(); focusAgain(from); }
+  if(!from || (at && at!==document.body && !m.contains(at))) return;
+  if(at && m.contains(at)) at.blur();
+  if(from.isConnected) from.focus();   // a save may already have repainted it away
+  focusAgain(from);
 }
 function topOverlay(){
   return [...document.querySelectorAll(".modalOverlay:not([hidden]):not(.askOverlay)")].pop();
@@ -80,7 +83,8 @@ document.addEventListener("keydown",e=>{
   // Chrome tabs to a scroll area with no controls in it; say so, or the list below misses it.
   for(const x of m.querySelectorAll("[data-scrollstop]")){ x.removeAttribute("tabindex"); delete x.dataset.scrollstop; }
   for(const x of m.querySelectorAll(".modalBody, .modalBody *"))
-    if(x.scrollHeight>x.clientHeight+1 && /auto|scroll/.test(getComputedStyle(x).overflowY)
+    if((x.scrollHeight>x.clientHeight+1 && /auto|scroll/.test(getComputedStyle(x).overflowY)
+        || x.scrollWidth>x.clientWidth+1 && /auto|scroll/.test(getComputedStyle(x).overflowX))
        && !x.querySelector("a[href],button,input,select,textarea,summary,[tabindex]")){ x.tabIndex=0; x.dataset.scrollstop="1"; }
   const picked=new Set([...m.querySelectorAll("input[type=radio]:checked")].map(r=>r.name));
   const f=[...m.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]")].filter(x=>

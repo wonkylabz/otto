@@ -6531,19 +6531,24 @@ class KeyboardAccessTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_focus_follows_a_control_to_its_repainted_copy(self):
         src = ui_src()
-        i = src.index("function focusAgain(")
-        got = self._node(src[i:src.index("/* Card timestamps:", i)] + """
+        i = src.index("let POINTED=0;")
+        got = self._node("const on={}, document={addEventListener:(k,f)=>on[k]=f};"
+                         + src[i:src.index("/* Card timestamps:", i)] + """
 const mk=(cls,name,value)=>({isConnected:true, classList:[cls], attributes:[{name:"role",value:"x"},{name,value}],
   closest:()=>null, getAttribute(n){ return n===name?value:null; }, focus(){ document.activeElement=this; }});
 const old=mk("switch","data-togglejob","2"), other=mk("switch","data-togglejob","1"),
       twin=mk("switch","data-togglejob","2"), body={}, field={};
-let page=[old]; const document={body, activeElement:old, getElementsByClassName:()=>page};
+let page=[old]; Object.assign(document,{body, activeElement:old, getElementsByClassName:()=>page, getElementById:()=>twin});
 focusAgain(old);
 setTimeout(()=>{ old.isConnected=false; document.activeElement=body; page=[other,twin]; },150);
 setTimeout(()=>{ const followed=document.activeElement===twin;
-  document.activeElement=field; focusAgain(old);
-  console.log(JSON.stringify([followed, document.activeElement===field])); process.exit(0); },450);""")
-        self.assertEqual(got, [True, True])
+  document.activeElement=field; focusAgain(old); const kept=document.activeElement===field;
+  const byId=mk("add","data-none","x"); byId.id="add-job"; byId.isConnected=false;
+  document.activeElement=body; focusAgain(byId); const idFound=document.activeElement===twin;
+  document.activeElement=body; page=[]; focusAgain(old); on.pointerdown(); page=[twin];
+  setTimeout(()=>{ console.log(JSON.stringify([followed, kept, idFound, document.activeElement===body])); process.exit(0); },250);
+},450);""")
+        self.assertEqual(got, [True, True, True, True])
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_a_switch_has_a_role_a_state_and_an_escaped_name(self):
@@ -6552,16 +6557,17 @@ setTimeout(()=>{ const followed=document.activeElement===twin;
         js = src[i:src.index("/* Card timestamps:", i)]
         got = self._node("const on={}; const document={addEventListener:(k,f)=>on[k]=f};"
                          "const esc=s=>String(s).replace(/</g,'&lt;');" + js + """
-focusAgain=()=>{};
+let after=0; focusAgain=()=>after++;
 let clicks=0; const key=(k,hit)=>on.keydown({key:k, repeat:false, preventDefault(){},
   target:{matches:s=>hit&&[".switch",".riskpill",".htitle"].every(c=>s.split(",").includes(c)), click:()=>clicks++}});
 key(" ",true); key("Enter",true); key("a",true); key("Enter",false);
-console.log(JSON.stringify([switchHTML(true,"<x",'data-a="1"'), switchHTML(false,"y","",true), clicks]));""")
+const flip={classList:{toggle(){}}, setAttribute(k,v){ this[k]=v; }}; setSwitch(flip,true);
+console.log(JSON.stringify([switchHTML(true,"<x",'data-a="1"'), switchHTML(false,"y","",true), clicks, after, flip["aria-checked"]]));""")
         self.assertEqual(got, [
             '<span class="switch on" role="switch" tabindex="0" aria-checked="true" '
             'aria-label="&lt;x" data-a="1"></span>',
             '<span class="switch locked" role="switch" tabindex="0" aria-checked="false" '
-            'aria-disabled="true" aria-label="y" ></span>', 2])
+            'aria-disabled="true" aria-label="y" ></span>', 2, 2, True])
 
     @unittest.skipUnless(shutil.which("node"), "needs node")
     def test_tab_stays_in_the_dialog_and_closing_gives_focus_back(self):
@@ -6573,9 +6579,12 @@ const on={}; let ASK_DONE=null;
 const el=(id,x={})=>({id, tabIndex:0, isConnected:true, getClientRects:()=>[1], setAttribute(){},
   querySelector:()=>null, closest:()=>null, focus(){ document.activeElement=this; }, ...x});
 const opener=el("opener"), a=el("a"), b=el("b"), off=el("off",{disabled:true});
-const box=el("box",{tabIndex:-1});
-const m=el("m",{hidden:false, matches:()=>true, contains:x=>[box,a,b].includes(x), querySelector:s=>s===".modalBox"?box:null,
-  querySelectorAll:s=>s.startsWith("a[href]")?[a,off,b]:[]});
+const box=el("box",{tabIndex:-1}); let extra=false;
+const area=el("area",{tabIndex:-1, dataset:{}, scrollHeight:10, clientHeight:10, scrollWidth:10, clientWidth:10, blur(){}});
+const getComputedStyle=()=>({overflowX:"auto",overflowY:"auto"});
+b.closest=()=>m;   // b sits in the dialog's body, a in its header
+const m=el("m",{hidden:false, matches:()=>true, contains:x=>[box,a,b,area].includes(x), querySelector:s=>s===".modalBox"?box:null,
+  querySelectorAll:s=>s.startsWith("a[href]")?(extra?[a,off,b,area]:[a,off,b]):s.startsWith(".modalBody")?[area]:[]});
 const focusAgain=()=>{};
 const document={activeElement:opener, body:el("body"), addEventListener:(k,f)=>on[k]=f,
   querySelectorAll:s=>s.startsWith(".modalOverlay")?[m]:[]};
@@ -6588,10 +6597,13 @@ fire([{type:"childList", addedNodes:[m], removedNodes:[]}]); seen.push(document.
 tab(true); tab(false); document.activeElement=opener; tab(false); tab(true);
 document.activeElement=a; tab(false);
 ASK_DONE=()=>{}; document.activeElement=opener; tab(false); ASK_DONE=null; document.activeElement=a;
+document.activeElement=document.body; tab(false);                      // repainted: on into the body
+extra=true; area.scrollWidth=99; document.activeElement=b; tab(false); seen.push(area.tabIndex);
+a.blur=()=>{}; document.activeElement=a;
 m.hidden=true; fire([{type:"attributes", target:m}]); seen.push(document.activeElement.id, watched);
 console.log(JSON.stringify(seen));""")
         self.assertEqual(got, ["box", ["b", True], ["a", True], ["a", True], ["b", True],
-                               ["a", False], ["opener", False], "opener",
+                               ["a", False], ["opener", False], ["b", True], ["b", False], 0, "opener",
                                [["body", False], ["m", True], ["m", True], ["m", True]]])
 
 

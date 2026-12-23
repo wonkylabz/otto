@@ -142,17 +142,19 @@ document.addEventListener("keydown",e=>{
 });
 function setSwitch(s, on){ s.classList.toggle("on",on); s.setAttribute("aria-checked",!!on); }
 /* A repaint replaces the control that had focus, and focus falls to <body>. Follow it to its
-   replacement: same class, same data-* value. Stops as soon as anything else takes focus. */
-function focusAgain(el, tries=30){
+   replacement: same id, or same class and data-* value. Stops as soon as anything else takes focus. */
+let POINTED=0;   // a click anywhere, even on empty space, is the person choosing a new place
+document.addEventListener("pointerdown",()=>{ POINTED++; }, true);
+function focusAgain(el, tries=30, since=POINTED){
   const at=document.activeElement;
-  if(at && at!==document.body && at!==el) return;
+  if(since!==POINTED || (at && at!==document.body && at!==el)) return;
   if(!el.isConnected){
     const host=el.closest("[data-chat]")||el, id=[...host.attributes].find(x=>x.name.startsWith("data-"));
-    const twin=id && [...document.getElementsByClassName(host.classList[0])]
-      .find(x=>x.getAttribute(id.name)===id.value);
+    const twin=el.id ? document.getElementById(el.id)
+      : id && [...document.getElementsByClassName(host.classList[0])].find(x=>x.getAttribute(id.name)===id.value);
     if(twin){ (host===el?twin:twin.querySelector("."+el.classList[0])||twin).focus(); return; }
   }
-  if(tries) setTimeout(()=>focusAgain(el, tries-1), 100);
+  if(tries) setTimeout(()=>focusAgain(el, tries-1, since), 100);
 }
 
 /* Card timestamps: "14:06" today, "29 Jul 14:06" otherwise — the full ISO stays in the title. */
