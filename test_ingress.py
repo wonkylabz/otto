@@ -5276,6 +5276,11 @@ class PostDispatchTests(unittest.TestCase):
         keys = re.findall(r'^    "(/[^"]*)": Handler\.(?:_get_\w+|_login),$', server_src(), re.M)
         self.assertEqual(sorted(set(keys)), sorted(keys), "duplicate key in _GET_ROUTES")
         self.assertEqual(set(keys), set(server._GET_ROUTES))
+        aliases = {"/login", "/index.html", "/js/", "/icons/", "/api/schedules"}
+        for path, handler in table:
+            if path not in aliases:         # each docstring names its path, so a swapped pair shows
+                self.assertEqual(handler.__doc__.split()[1].rstrip("*?"), path)
+        self.assertIs(server._GET_ROUTES["/api/schedules"], server._GET_ROUTES["/api/runbooks"])
         for prefix, _ in server._GET_PREFIXES:
             self.assertEqual([], [r for r in server._GET_ROUTES if r.startswith(prefix)])
 
