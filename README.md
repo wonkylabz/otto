@@ -63,8 +63,9 @@ A request with several independent parts is split first, and the parts run side 
 
 You need **Linux or macOS**, **Claude Code** (logged in) and **Python 3.12+**. For GitHub work
 (PRs, reviews, the board) add the **`gh`** CLI, logged in. On Linux, install **`bwrap`** too
-(`sudo apt install bubblewrap`): without it a run can read Otto's own API token, and so approve
-its own plan. The installer brings the rest —
+(`sudo apt install bubblewrap`). Without it, and always on macOS, a Claude run can read Otto's own
+API token, and so could approve its own plan; `./.venv/bin/python doctor.py` tells you whether the
+protection works. The installer brings the rest —
 a venv, the Temporal CLI, `.env`, smoke tests and a background service that runs as you
 (systemd `--user` on Linux, launchd on macOS):
 
