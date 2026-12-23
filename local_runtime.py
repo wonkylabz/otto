@@ -246,6 +246,7 @@ def _confined_argv(command, cwd=None):
     argv = ["bwrap", "--bind", "/", "/", "--dev-bind", "/dev", "/dev", "--proc", "/proc",
             "--unshare-user", "--die-with-parent"]
     argv += _write_deny_mounts(cwd)     # before the read masks: a later mount wins
+    argv += file_safety.code_mounts(cwd)
     argv += _read_deny_mounts(cwd, writable=True)
     argv += file_safety.rebound_write_deny_mounts(cwd)
     if cwd:
@@ -1405,7 +1406,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
     400 and no observable change, so a server that does not implement it ignores it silently. Sent
     only when a level is set, so an endpoint that rejects unknown fields is unaffected by default."""
     m = model_entry or {}
-    cwd = cwd or file_safety.scratch_dir()
+    cwd = cwd or file_safety.scratch_dir(transcript)
     # Normalized once, here, not per turn — and via the same normalizer the Claude backend uses,
     # so "default" means "send no field" on both backends rather than a level named twice.
     effort_level = config.effort_level(effort)

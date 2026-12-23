@@ -13,7 +13,7 @@ changelog that restates it is a second copy of `git log`.
 
 ### Security
 
-- **A run can no longer edit Otto itself.** A run with no repo of its own used to start inside Otto's checkout, which is the running service, and nothing stopped it from changing the code there. One factory run left five stray files in it. Those runs now start in `~/.local/state/otto/scratch` (`OTTO_SCRATCH_DIR` moves it), and Otto's own files are read-only to every run that isn't started in the checkout on purpose. Existing chats keep their history. Files a run saves by relative path now land in that folder. Restart the worker to pick it up.
+- **A run can no longer edit Otto itself.** A run with no repo of its own used to start inside Otto's checkout, which is the running service, and nothing stopped it from changing the code there. One factory run left five stray files in it. Each of those runs now starts in a folder of its own under `~/.local/state/otto/scratch`, removed after a week without use, and Otto's own files are write-protected for every run that isn't started in the checkout on purpose (on macOS, a Claude run's protection is Claude Code's own deny rules, which a script can still get around). Existing chats keep their history. Files a run saves by relative path now land in that folder. Restart the worker to pick it up.
 
 ### Added
 

@@ -52,9 +52,13 @@ the list has to be handed to the executor instead.
 import contextlib
 import contextvars
 import glob as globmod
+import itertools
+import json
 import os
+import re
 import shutil
 import subprocess
+import time
 
 import api_auth
 import config
@@ -87,11 +91,61 @@ def _code_root():
     return os.path.dirname(os.path.abspath(config.__file__))
 
 
-def scratch_dir():
-    """The working folder for a run anchored to no repo. One shared folder, never the worker's own
-    cwd: that is the live checkout, where a failed `cd` left five stray files."""
-    os.makedirs(config.SCRATCH_DIR, mode=0o700, exist_ok=True)
-    return config.SCRATCH_DIR
+# What a CLI loads from its cwd by itself. `.git` counts: its config can name a command to run.
+_AGENT_CONFIG = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json",
+                 ".claude", ".codex", ".git")
+
+
+def scratch_dir(transcript=None, session=None):
+    """The working folder for a run anchored to no repo: its own, shared by its retries, and the
+    one `session` ran in for a follow-up. Never the worker's cwd, which is the live checkout. A
+    call with no transcript (the cheap tiers) shares one, so its prompt cache keeps hitting."""
+    _sweep_scratch()
+    run = re.sub(r"-(a\d+|plan)\.jsonl$", "", os.path.basename(transcript or "")) or "_shared"
+    path = _session_scratch(session) or os.path.join(config.SCRATCH_DIR, run)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    os.utime(path)
+    # What is left here must never instruct or configure the next turn.
+    for name in _AGENT_CONFIG:
+        p = os.path.join(path, name)
+        try:
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p, ignore_errors=True)
+            else:
+                os.unlink(p)
+        except OSError:
+            pass
+    return path
+
+
+def _session_scratch(session):
+    """The scratch folder a Claude session was created in, read from its own history."""
+    if not session:
+        return None
+    root = os.path.realpath(config.SCRATCH_DIR) + os.sep
+    for p in globmod.glob(os.path.join(_home(), ".claude", "projects", "*",
+                                       globmod.escape(session) + ".jsonl")):
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                cwds = [json.loads(ln).get("cwd") for ln in itertools.islice(f, 50) if '"cwd"' in ln]
+        except (OSError, ValueError, AttributeError):
+            continue
+        if cwds and isinstance(cwds[0], str) and os.path.realpath(cwds[0]).startswith(root):
+            return cwds[0]
+    return None
+
+
+def _sweep_scratch():
+    """Drop run folders idle past the transcript TTL, the window a run can be looked into."""
+    cutoff = time.time() - config.TRANSCRIPT_TTL_H * 3600
+    try:
+        with os.scandir(config.SCRATCH_DIR) as it:
+            old = [e.path for e in it if e.is_dir(follow_symlinks=False)
+                   and e.stat(follow_symlinks=False).st_mtime < cutoff]
+    except OSError:
+        return
+    for p in old:
+        shutil.rmtree(p, ignore_errors=True)
 
 
 def _is_code_cwd(cwd):
@@ -223,6 +277,8 @@ def denied_globs(allow_cwd=None):
     out += [p for p in (x.strip() for x in extra.split(os.pathsep)) if p]
     if not _is_code_cwd(allow_cwd):
         out += _code_globs()
+    out += [p for n in _AGENT_CONFIG for p in (os.path.join(config.SCRATCH_DIR, "*", n),
+                                               os.path.join(config.SCRATCH_DIR, "*", n, "**"))]
     allow = os.path.realpath(os.path.expanduser(allow_cwd)) if allow_cwd else None
     for p in _registered_repo_paths():
         if allow and (allow == p or allow.startswith(p + os.sep)):
@@ -500,14 +556,17 @@ def claude_argv(cmd, cwd=None, keep=()):
                           skip=_claude_needs() | keep)
     # Last, so an argv file inside a masked directory is bound back over the mask.
     kept = [a for p in sorted(keep) if os.path.isfile(p) for a in ("--ro-bind", p, p)]
-    return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent", *_code_mounts(cwd), *data,
+    return ["bwrap", "--dev-bind", "/", "/", "--die-with-parent",
+            *([] if _is_code_cwd(cwd) else _pin_ancestors([os.path.join(_code_root(), "**")])),
+            *code_mounts(cwd), *data,
             *mounts, *kept,
             "--", *cmd]
 
 
-def _code_mounts(cwd):
+def code_mounts(cwd):
     """Otto's checkout read-only, `data/` writable again. The deny rules match command TEXT, so
-    `python3 -c "open('server.py','w')"` walks past them."""
+    `python3 -c "open('server.py','w')"` walks past them. Mount AFTER `write_deny_mounts`, whose
+    ancestor pins re-bind the checkout writable, and BEFORE the masks over `data/`."""
     if _is_code_cwd(cwd):
         return []
     root, data = _code_root(), os.path.join(_code_root(), "data")
@@ -694,6 +753,10 @@ def seatbelt_profile(cwd=None, scratch=None):
         rules += ["(deny file-write*)", "(deny user-preference-write)",
                   f"(allow file-write* (subpath {_sbpl(os.path.realpath(scratch))}) "
                   "(subpath \"/dev\"))"]
+    if not _is_code_cwd(cwd):
+        root = os.path.realpath(_code_root())
+        rules.append(f"(deny file-write* (require-all (subpath {_sbpl(root)}) (require-not "
+                     f"(subpath {_sbpl(os.path.join(root, 'data'))}))))")
     pairs = [_sbpl_filter(g) for g in read_denied_globs(allow_cwd=cwd)]
     denied = [*dict.fromkeys(f for f, _ in pairs)]
     if denied:
@@ -816,6 +879,9 @@ def is_denied(path, allow_cwd=None):
     pattern: a symlinked path resolves one way and is written the other, and a guard that only
     knows one of them is off on this platform (macOS `/tmp` and `/var` are symlinks into
     `/private`, so a run whose cwd is a temp dir defeated the local-backend guard entirely)."""
+    # The globs can only name what the checkout holds today; a new package is as dangerous.
+    if not _is_code_cwd(allow_cwd) and _is_code_cwd(path):
+        return True
     return _matches_any(path, denied_globs(allow_cwd=allow_cwd))
 
 

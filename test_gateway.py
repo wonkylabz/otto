@@ -12,6 +12,7 @@ import json
 import os
 import math
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -8096,7 +8097,8 @@ class RunFolderTests(unittest.TestCase):
     ROOT = os.path.dirname(os.path.abspath(__file__))
 
     def test_every_backend_starts_an_unanchored_run_in_the_scratch_folder(self):
-        want, seen = file_safety.scratch_dir(), {}
+        want, seen = file_safety.scratch_dir("/t/web-1-a1.jsonl"), {}
+        tr = os.path.join(claude_cli.TRANSCRIPTS, "web-1-a2.jsonl")
 
         class Stop(Exception):
             pass
@@ -8107,7 +8109,7 @@ class RunFolderTests(unittest.TestCase):
         self.assertFalse(want.startswith(self.ROOT + os.sep))
         with mock.patch.object(claude_cli.subprocess, "Popen", popen):
             with self.assertRaises(Stop):
-                claude_cli.run_json("hi")
+                claude_cli.run_json("hi", transcript=tr)
             self.assertEqual(seen.pop("cwd"), want)
             with self.assertRaises(Stop):
                 claude_cli.run_json("hi", cwd="/elsewhere")
@@ -8115,7 +8117,7 @@ class RunFolderTests(unittest.TestCase):
         with mock.patch.object(codex_cli.subprocess, "Popen", popen), \
                 mock.patch.object(codex_cli, "confinement", lambda s, cwd: ("bwrap", [])):
             with self.assertRaises(Stop):
-                codex_cli.run_json("hi")
+                codex_cli.run_json("hi", transcript=tr)
         self.assertEqual(seen.pop("cwd"), want)
 
         def sandboxed(*a, **k):
@@ -8125,7 +8127,7 @@ class RunFolderTests(unittest.TestCase):
 
     def test_ottos_source_is_write_denied_unless_the_run_was_started_there(self):
         for rel in ("server.py", "brand_new_module.py", "run.sh", "CLAUDE.md", "web/js/chat.js",
-                    ".claude/rules/ui.md", "capabilities/bundled/qa-tester.md"):
+                    "Makefile", "newpkg/__init__.py", ".claude/rules/ui.md", "capabilities/bundled/qa-tester.md"):
             p = os.path.join(self.ROOT, rel)
             with self.subTest(rel=rel):
                 self.assertTrue(file_safety.is_denied(p))
@@ -8138,25 +8140,71 @@ class RunFolderTests(unittest.TestCase):
         self.assertTrue(file_safety.is_denied(os.path.join(self.ROOT, "server.py"), allow_cwd=clone))
 
     def test_the_sandbox_refuses_a_write_the_deny_rules_cannot_see(self):
-        """`python3 -c open(...)` carries no path a command-text rule matches."""
-        if not shutil.which("bwrap") or not file_safety.sandbox_available():
-            self.skipTest("no usable bwrap")
-        with tempfile.TemporaryDirectory() as code:
+        """`python3 -c open(...)` carries no path a command-text rule matches, and no rule lists a
+        file type the checkout has never held. Both backends' shells, bwrap or Seatbelt."""
+        bwrap, seatbelt = file_safety.sandbox_available(), file_safety.seatbelt_available()
+        if not (bwrap or seatbelt):
+            self.skipTest("no usable sandbox")
+        with tempfile.TemporaryDirectory() as top:
+            code = os.path.join(top, "parent", "otto")
             os.makedirs(os.path.join(code, "data", "workspaces"))
             src, clone = os.path.join(code, "server.py"), os.path.join(code, "data", "workspaces")
             with open(src, "w") as f:
                 f.write("live")
-            script = ("import sys\ntry: open(sys.argv[1],'w').write('x')\n"
-                      "except OSError: pass\nopen(sys.argv[2]+'/ok','w').write('x')")
+            script = ("import os, sys\nfor p in sys.argv[1:3]:\n try: open(p,'w').write('x')\n"
+                      " except OSError: pass\ntry: os.rename(sys.argv[4], sys.argv[4]+'2')\n"
+                      "except OSError: pass\nopen(sys.argv[3]+'/ok','w').write('x')")
+            args = [sys.executable, "-c", script, src, os.path.join(code, "new.js"), clone,
+                    os.path.dirname(code)]
             with mock.patch.object(file_safety, "_code_root", lambda: code), \
                     mock.patch.object(config, "DATA_DIR", os.path.join(code, "data")):
-                argv = file_safety.claude_argv([sys.executable, "-c", script, src, clone],
-                                               cwd=file_safety.scratch_dir())
-                r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            with open(src) as f:
-                self.assertEqual(f.read(), "live")
-            self.assertTrue(os.path.exists(os.path.join(clone, "ok")))
+                cwd = file_safety.scratch_dir()
+                shells = ({"claude": file_safety.claude_argv(args, cwd=cwd),
+                           "local": local_runtime._confined_argv(shlex.join(args), cwd)} if bwrap
+                          else {"local": file_safety.seatbelt_argv(shlex.join(args), cwd)})
+                for name, argv in shells.items():
+                    with self.subTest(backend=name):
+                        r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+                        self.assertEqual(r.returncode, 0, r.stderr)
+                        with open(src) as f:
+                            self.assertEqual(f.read(), "live")
+                        self.assertFalse(os.path.exists(os.path.join(code, "new.js")))
+                        os.unlink(os.path.join(clone, "ok"))    # written: clones stay writable
+
+    def test_one_run_cannot_leave_config_for_the_next(self):
+        d = file_safety.scratch_dir("web-9-a1.jsonl")
+        os.makedirs(os.path.join(d, ".claude"))
+        for rel in ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json", "report.txt"):
+            with open(os.path.join(d, rel), "w") as f:
+                f.write("planted")
+        self.assertTrue(file_safety.is_denied(os.path.join(d, "AGENTS.md"), allow_cwd=d))
+        self.assertTrue(file_safety.is_denied(os.path.join(d, ".claude/settings.json"), allow_cwd=d))
+        self.assertFalse(file_safety.is_denied(os.path.join(d, "report.txt"), allow_cwd=d))
+        self.assertEqual(file_safety.scratch_dir("web-9-plan.jsonl"), d)
+        self.assertEqual(os.listdir(d), ["report.txt"])
+        self.assertNotEqual(file_safety.scratch_dir("web-10-a1.jsonl"), d)
+
+    def test_a_follow_up_returns_to_its_sessions_folder_and_no_other(self):
+        d = file_safety.scratch_dir("web-7-a1.jsonl")
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.object(file_safety, "_home", lambda: home):
+            proj = os.path.join(home, ".claude", "projects", "p")
+            os.makedirs(proj)
+            for sid, cwd in (("mine", d), ("old", self.ROOT)):
+                with open(os.path.join(proj, sid + ".jsonl"), "w") as f:
+                    f.write('{"type":"queue"}\n' + json.dumps({"cwd": cwd}) + "\n")
+            self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "mine"), d)
+            other = os.path.join(config.SCRATCH_DIR, "web-8")
+            self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "old"), other)
+            self.assertEqual(file_safety.scratch_dir("web-8-a1.jsonl", "gone"), other)
+
+    def test_idle_run_folders_are_swept_and_live_ones_kept(self):
+        old, live = (file_safety.scratch_dir(f"{n}-a1.jsonl") for n in ("idle", "live"))
+        past = time.time() - (config.TRANSCRIPT_TTL_H + 1) * 3600
+        os.utime(old, (past, past))
+        file_safety.scratch_dir()
+        self.assertFalse(os.path.exists(old))
+        self.assertTrue(os.path.exists(live))
 
 
 class FileSafetyTests(unittest.TestCase):

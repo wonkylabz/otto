@@ -546,7 +546,7 @@ def run_json(prompt, allowed_tools=None, model=None, timeout=900, mcp_config_pat
     # contract (see the read loop — it no longer EOFs on its own once the result arrives, it
     # waits for more input), so the two are introduced together and never apart.
     streaming_in = steer is not None
-    cwd = cwd or file_safety.scratch_dir()
+    cwd = cwd or file_safety.scratch_dir(transcript, resume_session)
     cmd = ["claude", "-p", "--output-format", "stream-json", "--verbose"]
     if streaming_in:
         # --replay-user-messages echoes our injected messages back on stdout, so the transcript
