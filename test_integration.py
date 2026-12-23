@@ -805,6 +805,27 @@ class HttpApiTests(unittest.TestCase):
         self.assertEqual(saved, got["rules"])
         self.assertIn("bot", got["tokens"])
 
+    def test_a_large_text_reply_is_compressed_only_for_a_client_that_takes_it(self):
+        import gzip
+        def get(path, accept=None):
+            req = urllib.request.Request(self.base + path)
+            if accept is not None:
+                req.add_header("Accept-Encoding", accept)
+            with urllib.request.urlopen(req, timeout=10) as r:
+                raw = r.read()
+                self.assertEqual(int(r.headers["Content-Length"]), len(raw))
+                return r.headers.get("Content-Encoding"), raw
+        enc, plain = get("/js/chat.js")
+        self.assertIsNone(enc)
+        enc, packed = get("/js/chat.js", "br;q=1.0, GZIP;q=0.8")
+        self.assertEqual((enc, gzip.decompress(packed)), ("gzip", plain))
+        self.assertLess(len(packed), len(plain) / 2)
+        for accept in ("br", "gzip;q=0", "identity"):
+            self.assertEqual(get("/js/chat.js", accept), (None, plain))
+        png = sorted(os.listdir(os.path.join("web", "icons")))[0]
+        self.assertIsNone(get("/icons/" + png, "gzip")[0])          # already compressed
+        self.assertIsNone(get("/api/estop", "gzip")[0])             # too small to gain
+
     def test_a_raising_get_returns_a_500_envelope_not_a_dropped_socket(self):
         """do_POST has always wrapped its dispatch; do_GET did not, so a raising branch produced
         a socketserver traceback and a closed connection — which the UI reads as "Couldn't

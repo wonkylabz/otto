@@ -16,6 +16,7 @@ workflow — the browser only watches state and sends signals. Temporal is requi
 """
 import asyncio
 import datetime
+import gzip
 import json
 import os
 import re
@@ -1056,6 +1057,10 @@ async def _board_full_result(wid):
     return {"status": status, "result": f"workflow {status.lower()}"}
 
 
+# Phones reach Otto over a VPN or tunnel; below a packet or so, compressing gains nothing.
+_GZIP_MIN = 1400
+_GZIP_TYPES = ("text/", "application/json", "application/manifest+json", "image/svg+xml")
+
 # Derived from config.DATA_DIR like every other store, not from HERE — the DATA_DIR spelling is
 # what the test suite's redirect table and the .gitignore scan both key on (issue #41).
 _DISMISSED_PATH = os.path.join(config.DATA_DIR, "dismissed.json")
@@ -1382,11 +1387,23 @@ def rebuild():
 
 class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
               BaseHTTPRequestHandler):
+    def _takes_gzip(self):
+        for part in (self.headers.get("Accept-Encoding") or "").lower().split(","):
+            name, _, q = part.partition(";")
+            if name.strip() == "gzip":
+                return not re.fullmatch(r"\s*q=0(\.0*)?\s*", q)
+        return False
+
     def _send(self, code, body, ctype="application/json"):
         data = body.encode() if isinstance(body, str) else body
+        packed = len(data) >= _GZIP_MIN and ctype.startswith(_GZIP_TYPES) and self._takes_gzip()
+        if packed:
+            data = gzip.compress(data, compresslevel=5, mtime=0)
         try:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            if packed:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(data)))
             # Local single-user app whose state changes constantly (admin edits, runs, audit).
             # Without this the browser heuristically caches GET JSON, so a re-fetch after an
