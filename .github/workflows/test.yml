@@ -8,22 +8,51 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 3 * * *"     # everything, macOS included, once a day
+  workflow_dispatch:
 
-# A PR branch is pushed to repeatedly; without this each push queued six more jobs BEHIND the
+# A PR branch is pushed to repeatedly; without this each push queued its jobs BEHIND the
 # ones it had already obsoleted. `main` is never cancelled — its runs are the release record.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # One group per run outside PRs: GitHub cancels a WAITING run when a newer one joins its group.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # macOS runners are scarce: jobs that never got one were most of the red runs, on changes that
+  # could not behave differently there. So a PR or a push gets macOS only when it touches what
+  # does, and the daily run always does.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          mac='^(\.github/workflows/test\.yml|requirements\.txt|install\.sh|run\.sh|launchd/|file_safety\.py|local_runtime\.py|claude_cli\.py|codex_cli\.py|doctor\.py|updater\.py|estop\.py|storage\.py|activities\.py|mcp_client\.py|workspace\.py|test_support\.py|run_tests\.py)'
+          include='{"os":"ubuntu-latest","python-version":"3.12"},{"os":"ubuntu-latest","python-version":"3.13"},{"os":"ubuntu-latest","python-version":"3.14"}'
+          # Its own command: inside the pipe a failing diff reads as "nothing changed".
+          files=$([ -z "$BASE" ] || git diff --no-renames --name-only "$BASE...HEAD")
+          if [ -z "$BASE" ] || grep -qE "$mac" <<<"$files"; then
+            include="$include,"'{"os":"macos-latest","python-version":"3.12"},{"os":"macos-latest","python-version":"3.14"}'
+          fi
+          echo "include=[$include]" >> "$GITHUB_OUTPUT"
+
   unittest:
+    needs: plan
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        python-version: ["3.12", "3.13", "3.14"]
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     env:
       # test_integration._time_skipping_env reads this; unset, the SDK downloads to the job's
       # scratch temp dir, which is thrown away — one job in six then died on the fetch.
@@ -37,12 +66,12 @@ jobs:
       # Keyed on the temporalio pin ALONE, read out of requirements.txt, because the binary is
       # named for the SDK version: an SDK bump must miss the cache, and nothing else may. Keying
       # on hashFiles('requirements.txt') keyed it on every pin in that file, so a websockets or
-      # pypdf bump evicted a binary that had not changed and all six jobs re-fetched ~84MB from
+      # pypdf bump evicted a binary that had not changed and every job re-fetched ~84MB from
       # GitHub — download time paid for nothing, and paid worst on the macOS runners, where a job
       # that cannot get through its steps in the window it holds gets cancelled for capacity. (For
       # the record: the red push after #394 merged was those cancellations — jobs that never
       # started, "not acquired by Runner" — not this cache missing.)
-      # Deliberately no `restore-keys`: on a real SDK bump all six jobs miss the exact key and
+      # Deliberately no `restore-keys`: on a real SDK bump every job misses the exact key and
       # download the new binary anyway, so a prefix restore would only make each of them also
       # pull the previous SDK's ~25MB binary that none of them can run, then re-upload it on save
       # — the entry grows every bump and the bump run is slower, not faster.
@@ -58,6 +87,7 @@ jobs:
           v=$(sed -nE 's/^temporalio==([A-Za-z0-9_.]+)[[:space:]]*$/\1/p' requirements.txt)
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
+        id: server
         with:
           path: ${{ github.workspace }}/.temporal-test-server
           key: temporal-test-server-${{ runner.os }}-${{ steps.sdk.outputs.version }}
@@ -65,7 +95,10 @@ jobs:
       # Without `temporalio` the Temporal tests skip or error on import; fail here, in one
       # readable line, rather than in the middle of that output.
       - run: python -c "import temporalio, sys; print('temporalio', temporalio.__file__)"
-      - run: python -m unittest
+      # One download, not one per process of the parallel run below.
+      - if: steps.server.outputs.cache-hit != 'true'
+        run: python -c "import asyncio, test_integration as t; asyncio.run(t._time_skipping_env())"
+      - run: python run_tests.py
 
   lint:
     runs-on: ubuntu-latest
@@ -79,6 +112,7 @@ jobs:
       # Config and the reason it stops there live in pyproject.toml's [tool.ruff].
       - run: pip install ruff==0.16.8
       - run: ruff check --output-format github
+      - run: npx --yes eslint@9.39.0
       # Preinstalled on the GitHub-hosted ubuntu image. run.sh sources a gitignored .env, which
       # carries an in-file `# shellcheck source=/dev/null` rather than a blanket --exclude.
       - run: shellcheck install.sh run.sh systemd/install.sh launchd/install.sh

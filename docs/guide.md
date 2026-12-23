@@ -252,7 +252,7 @@ reports whether the helper actually resolves anything — every way it can fail 
 ## Tests
 
 ```bash
-./.venv/bin/python -m unittest -v      # after ./install.sh
+./.venv/bin/python run_tests.py         # after ./install.sh
 ```
 
 Covers the pure logic (cron, risk classification, routing-invocation, gateway resolution) plus
