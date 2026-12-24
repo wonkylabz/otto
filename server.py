@@ -1799,6 +1799,10 @@ class Handler(RunRoutes, IngressRoutes, MemoryRoutes, AdminRoutes, BenchRoutes,
         """GET /api/memory/gc/status"""
         self._send(200, json.dumps(memory_gc.status()))
 
+    def _get_memory_gc_run(self):
+        """GET /api/memory/gc/run"""
+        self._send(200, json.dumps(memory_gc.run_now_status()))
+
     def _get_knowledge(self):
         """GET /api/knowledge"""
         # Imported reference docs (issue #67) — RAG-retrieved + injected on fresh runs.
@@ -2468,6 +2472,7 @@ _GET_ROUTES = {
     "/api/solutions": Handler._get_solutions,
     "/api/behaviors": Handler._get_behaviors,
     "/api/memory/gc/status": Handler._get_memory_gc_status,
+    "/api/memory/gc/run": Handler._get_memory_gc_run,
     "/api/knowledge": Handler._get_knowledge,
     "/api/audit/content": Handler._get_audit_content,
     "/api/audit": Handler._get_audit,
@@ -2573,6 +2578,7 @@ _POST_ROUTES = {
     "/api/memory/clear": Handler._post_memory_clear,
     "/api/memory/delete": Handler._post_memory_delete,
     "/api/memory/gc/evict": Handler._post_memory_gc_evict,
+    "/api/memory/gc/run": Handler._post_memory_gc_run,
     "/api/models": Handler._post_models,
     "/api/models/capexec": Handler._post_models_capexec,
     "/api/models/caplocal": Handler._post_models_caplocal,

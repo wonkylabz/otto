@@ -6,10 +6,12 @@ The scan itself is `memory.gc_preview`, the delete is `memory.gc_evict`. This mo
 
 Fired by the `memory-gc` Temporal Schedule, a hidden system schedule like the reaper, never a
 runbook. It ticks every `MEMORY_GC_TICK_S` and asks `is_due`, so a settings edit never needs the
-schedule rebuilt. The worker runs the scan and the server shows it, so state lives in
-`data/memory-gc.json`.
+schedule rebuilt. Admin's "run now" starts the same workflow with `force`, which skips the question.
+The worker runs the scan and the server shows it, so state lives in `data/memory-gc.json`.
 """
+import asyncio
 import os
+import threading
 import time
 from datetime import timedelta
 
@@ -20,6 +22,10 @@ import storage
 
 STATE = os.path.join(config.DATA_DIR, "memory-gc.json")
 SCHED_ID = "memory-gc"     # must NOT start with "otto-": scheduler's orphan-GC owns that namespace
+RUN_NOW_ID = "memory-gc-now"    # one fixed id, so Temporal itself refuses a second click mid-scan
+
+# Every scan runs in the worker process, so one lock there keeps a tick and "run now" apart.
+_SCANNING = threading.Lock()
 
 
 def is_due(now, every_h, last_run, tick_s):
@@ -30,22 +36,29 @@ def is_due(now, every_h, last_run, tick_s):
     return not last_run or now - last_run >= every_h * 3600 - tick_s / 2
 
 
-def _stopped():
-    return estop.blocked("memory-gc") or not config.setting("memory_gc_every_h") > 0
-
-
-def run(now=None):
+def run(now=None, force=False):
     """One tick: scan if due, then evict or park. A failed scan does not spend the slot, so the
-    next tick tries again."""
-    now = time.time() if now is None else now
+    next tick tries again. `force` is "run now": it scans even when nothing is due or automatic
+    clean-ups are off, and the next automatic one is counted from it. The pause holds both."""
+    if not _SCANNING.acquire(blocking=False):
+        return {"busy": True}
+    try:
+        return _run(time.time() if now is None else now, force)
+    finally:
+        _SCANNING.release()
+
+
+def _run(now, force):
     if estop.blocked("memory-gc"):
         return {"paused": True}
     st = storage.read_json(STATE, {}) or {}
-    if not is_due(now, config.setting("memory_gc_every_h"), st.get("last_run"),
-                  config.MEMORY_GC_TICK_S):
+    every_h = config.setting("memory_gc_every_h")
+    if not force and not is_due(now, every_h, st.get("last_run"), config.MEMORY_GC_TICK_S):
         return {"due": False}
     out = memory.gc_preview(st.get("checked"))
-    if _stopped():      # a scan takes minutes: paused or turned off meanwhile means do not delete
+    # A scan takes minutes: paused or turned off meanwhile means do not delete. A forced one that
+    # started with automatic clean-ups already off was not turned off meanwhile.
+    if estop.blocked("memory-gc") or (every_h > 0 and not config.setting("memory_gc_every_h") > 0):
         return {"stopped": True}
     kept = set((storage.read_json(STATE, {}) or {}).get("kept") or [])
     found = [c for c in out["candidates"] if memory.gc_key(c) not in kept]
@@ -96,8 +109,63 @@ def status():
     if parked and mode != "evict":
         live = {memory.gc_key(i): i for i in memory.gc_items()}
         pending = [{**live[p["key"]], "reason": p["reason"]} for p in parked if p["key"] in live]
-    return {"every_h": config.setting("memory_gc_every_h") if config.MEMORY_GC_TICK_S else 0,
-            "mode": mode, "last": st.get("last"), "pending": pending}
+    every_h = config.setting("memory_gc_every_h") if config.MEMORY_GC_TICK_S else 0
+    return {"every_h": every_h, "mode": mode, "last": st.get("last"), "pending": pending,
+            "due": is_due(time.time(), every_h, st.get("last_run"), config.MEMORY_GC_TICK_S)}
+
+
+# --- "run now" -------------------------------------------------------------------------------
+
+def run_now():
+    """Start a forced scan on the worker, or return False while an earlier one is still going.
+    Starts the workflow directly: triggering the schedule would run a tick, which finds nothing due."""
+    import temporal_client as tc
+    return tc.run(_run_now())
+
+
+async def _run_now():
+    import temporal_client as tc
+    from temporalio.exceptions import WorkflowAlreadyStartedError
+    from workflows import MemoryGcWorkflow
+    c = await tc.client()
+    try:
+        # Bounded like the schedule's runs: one that never closed would refuse every later click.
+        await c.start_workflow(MemoryGcWorkflow.run, {"force": True}, id=RUN_NOW_ID,
+                               task_queue=tc.TASK_QUEUE, execution_timeout=timedelta(hours=6))
+    except WorkflowAlreadyStartedError:
+        return False
+    return True
+
+
+def run_now_status():
+    """The latest "run now": {"running": True}, or {"running": False, "result": ...} with what `run`
+    returned or {"error"} when it died, and no `result` when Temporal has no such run.
+    {"unknown": True} when Temporal did not answer: a scan may still be deleting, so never "not running"."""
+    import temporal_client as tc
+    try:
+        return tc.run(asyncio.wait_for(_run_now_status(), 5))
+    except Exception:  # noqa: BLE001 - unreachable or too slow; the page keeps what it showed
+        return {"unknown": True}
+
+
+async def _run_now_status():
+    import temporal_client as tc
+    from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
+    from wf_runtime import _failure_detail
+    c = await tc.client()
+    try:
+        d = await c.get_workflow_handle(RUN_NOW_ID).describe()
+    except Exception as e:
+        if tc.workflow_gone(e):     # never used, or aged out
+            return {"running": False}
+        raise
+    if d.status == WorkflowExecutionStatus.RUNNING:
+        return {"running": True}
+    try:
+        result = await c.get_workflow_handle(RUN_NOW_ID, run_id=d.run_id).result()
+    except WorkflowFailureError as e:
+        result = {"error": _failure_detail(e.cause)}
+    return {"running": False, "result": result}
 
 
 # --- Temporal schedule -----------------------------------------------------------------------

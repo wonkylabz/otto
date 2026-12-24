@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Added
+
+- **Run the memory clean-up whenever you want.** Admin → Runtime settings → Memory & knowledge has a **run now** button under the hours between clean-ups. It checks the whole memory straight away, even with automatic clean-ups turned off, and says what it did when it ends. The next automatic one is counted from it. It uses as many model calls as an automatic one. Only one runs at a time, and none starts while Otto is paused. Restart the server and the worker, and reload the page, to pick it up.
+
 ## [0.19.2] - 2026-12-24
 
 ### Changed

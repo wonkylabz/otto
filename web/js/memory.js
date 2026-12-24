@@ -147,12 +147,14 @@ function gcCtl(){
   const l=GC.last, n=GC.pending.length;
   if(n) return `<button class="gccount has" id="gc-count" title="review what the garbage collector flagged; nothing is deleted until you evict">${n} to review</button>`;
   if(GC.every_h===undefined) return "";   // the status read failed: say nothing rather than "off"
-  if(!GC.every_h) return `<span class="memstat" title="Turn it on in Admin → Runtime settings → Memory &amp; knowledge">auto clean-up off</span>`;
+  // Off still shows the last one: "run now" works with automatic clean-ups off.
+  if(!GC.every_h&&!l) return `<span class="memstat" title="Turn it on in Admin → Runtime settings → Memory &amp; knowledge">auto clean-up off</span>`;
+  const off=GC.every_h?"":" · auto off";
   if(!l) return `<span class="memstat">first clean-up within the hour</span>`;
   const when=esc(shortWhen(new Date(l.at*1000).toISOString()));
-  if(l.error) return `<span class="memstat" title="${esc(l.error)}. It tries again within the hour.">clean-up failed · ${when}</span>`;
+  if(l.error) return `<span class="memstat" title="${esc(l.error)}.${GC.due?" It tries again within the hour.":""}">clean-up failed · ${when}${off}</span>`;
   const did=GC.mode!=="evict"?"nothing to review":l.evicted?`${l.evicted} evicted`:"nothing stale";
-  return `<span class="memstat" title="Garbage collector: checked ${l.scanned} item(s), every ${GC.every_h}h. The removed text is in Audit. Change it in Admin → Runtime settings.">last clean-up ${when} · ${did}${l.unclassified?` · ${l.unclassified} not checked`:""}</span>`;
+  return `<span class="memstat" title="Garbage collector: checked ${l.scanned} item(s), ${GC.every_h?`every ${GC.every_h}h`:"automatic clean-ups are off"}. The removed text is in Audit. Change it in Admin → Runtime settings.">last clean-up ${when} · ${did}${l.unclassified?` · ${l.unclassified} not checked`:""}${off}</span>`;
 }
 function showGcModal(){
   const c=openFormModal("<b>Garbage collector</b><br>flagged as stale or no longer true &mdash; nothing is deleted until you evict. What you untick is kept and not flagged again.");

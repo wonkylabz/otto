@@ -1775,9 +1775,10 @@ def run_sweep(payload: dict) -> dict:
 @activity.defn
 @_heartbeats("memory gc")
 def run_memory_gc(payload: dict) -> dict:
-    """One tick of the memory garbage collector (memory_gc.run): a no-op unless a clean-up is due."""
+    """One tick of the memory garbage collector (memory_gc.run): a no-op unless a clean-up is due or
+    `force` ("run now") asks for one anyway."""
     import memory_gc
-    return memory_gc.run()
+    return memory_gc.run(force=bool(payload.get("force")))
 
 
 @activity.defn

@@ -897,10 +897,13 @@ class MemoryGcJobTests(unittest.TestCase):
         def paused(task, prompt):
             estop.blocked = lambda c: True
             return "1: STALE - superseded"
-        for complete in (turned_off, paused):
-            self.settings.clear()
-            engine.gateway.complete = complete
-            self.assertEqual(self.gc.run(now=10**9), {"stopped": True})
+        for force in (False, True):
+            for complete in (turned_off, paused):
+                with self.subTest(complete.__name__, force=force):
+                    self.settings.clear()
+                    estop.blocked = lambda c: False
+                    engine.gateway.complete = complete
+                    self.assertEqual(self.gc.run(now=10**9, force=force), {"stopped": True})
         self.assertEqual(len(engine.behaviors()), 1)
 
     def test_a_partly_failed_scan_says_so(self):
@@ -935,7 +938,58 @@ class MemoryGcJobTests(unittest.TestCase):
         self.settings.clear()
         estop.blocked = lambda c: True
         self.assertEqual(self.gc.run(now=10**9), {"paused": True})
+        self.assertEqual(self.gc.run(now=10**9, force=True), {"paused": True})
         self.assertEqual(len(engine.behaviors()), 1)
+
+    def test_run_now_scans_when_nothing_is_due_and_restarts_the_wait(self):
+        self.gc.run(now=10**9)
+        engine.add_behavior("another stale rule")
+        self.assertEqual(self.gc.run(now=10**9 + self.H), {"due": False})
+        self.assertEqual(self.gc.run(now=10**9 + 6 * self.H, force=True)["evicted"], 1)
+        self.assertEqual(self.gc.run(now=10**9 + 12 * self.H), {"due": False})
+
+    def test_run_now_works_with_automatic_cleanups_off(self):
+        self.settings["memory_gc_every_h"] = 0
+        self.assertEqual(self.gc.run(now=10**9, force=True)["evicted"], 1)
+
+    def test_a_second_scan_never_starts_while_one_is_running(self):
+        # A tick can come due halfway through a "run now".
+        inner = []
+
+        def scanning(task, prompt):
+            inner.extend(self.gc.run(now=10**9, force=f) for f in (False, True))
+            return "1: KEEP - fine"
+        engine.gateway.complete = scanning
+        self.gc.run(now=10**9, force=True)
+        self.assertEqual(inner, [{"busy": True}] * 2)
+
+    def test_a_scan_that_blew_up_does_not_block_the_next_one(self):
+        with mock.patch.object(memory, "gc_preview", side_effect=OSError("disk full")):
+            self.assertRaises(OSError, self.gc.run, now=10**9)
+        self.assertEqual(self.gc.run(now=10**9)["evicted"], 1)
+
+    def test_status_says_whether_a_failed_scan_is_retried(self):
+        # The Memory tab promises a retry within the hour, which only a due clean-up gets.
+        def down(task, prompt):
+            raise OSError("tier down")
+        now = time.time()
+        engine.gateway.complete = down
+        self.gc.run(now=now)
+        self.assertTrue(self.gc.status()["due"])
+        engine.gateway.complete = lambda task, prompt: "1: KEEP - fine"
+        self.gc.run(now=now)
+        engine.gateway.complete = down
+        self.gc.run(now=now, force=True)
+        st = self.gc.status()
+        self.assertEqual((bool(st["last"]["error"]), st["due"]), (True, False))
+
+    def test_run_now_status_survives_an_unreachable_temporal(self):
+        import temporal_client as tc
+
+        async def down():
+            raise RuntimeError("Temporal is down")
+        with mock.patch.object(tc, "client", down):
+            self.assertEqual(self.gc.run_now_status(), {"unknown": True})
 
     def test_it_is_a_system_schedule_and_the_server_creates_it(self):
         import scheduler
