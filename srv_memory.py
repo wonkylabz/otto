@@ -11,6 +11,7 @@ import attachments
 import chats
 import datahealth
 import engine
+import estop
 import knowledge
 import memory_gc
 import temporal_client as tc
@@ -135,6 +136,17 @@ class MemoryRoutes:
         """POST /api/behaviors/suggest"""
         self._send(200, json.dumps(
             engine.suggest_behavior_rule(body.get("message", ""), body.get("cap"))))
+
+    def _post_memory_gc_run(self, body):
+        """POST /api/memory/gc/run — Admin's "run now". Answers once it has started: a scan takes
+        minutes, and GET on the same path says how it went."""
+        if estop.blocked("memory-gc"):
+            raise _srv().Paused()
+        if not _srv()._temporal_connected():
+            self._send(503, json.dumps({"error": "Temporal not available"})); return
+        if not memory_gc.run_now():
+            self._send(409, json.dumps({"error": "a clean-up is already running"})); return
+        self._send(200, json.dumps({"ok": True}))
 
     def _post_memory_gc_evict(self, body):
         """POST /api/memory/gc/evict"""

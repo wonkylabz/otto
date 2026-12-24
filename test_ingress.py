@@ -5612,7 +5612,8 @@ class MemoryGcHeaderTests(unittest.TestCase):
 
     It used to be a fourth collapsible section whose badge read 0 until a scan ran, so it looked
     like a fourth (empty) store. The scan is a system job (memory_gc.py), so the header only says
-    what the last one did; in review mode its count is the only door to the candidates."""
+    what the last one did; in review mode its count is the only door to the candidates. Starting one
+    by hand sits in Admin, beside the interval it overrides (`GcRunNowUiTests`)."""
 
     def test_the_gc_is_a_header_control_not_a_section(self):
         src = ui_src()
@@ -5620,10 +5621,11 @@ class MemoryGcHeaderTests(unittest.TestCase):
         head = src[src.index("<h1>Persistent memory</h1>"):]
         self.assertLess(head.index('id="gc-ctl"'), head.index('class="pside memstat"'))
 
-    def test_nothing_in_the_page_starts_a_scan(self):
-        src = ui_src()
-        for gone in ("gc-run", "gcbin", "/api/memory/gc/run"):
-            self.assertNotIn(gone, src)
+    def test_the_memory_tab_does_not_start_a_scan(self):
+        self.assertNotIn("gcbin", ui_src())
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                               "web", "js", "memory.js"), encoding="utf-8") as f:
+            self.assertNotIn("/api/memory/gc/run", f.read())
 
     def test_memory_uses_the_shared_section_and_card(self):
         """A bespoke header or row here is how the tab drifted from every other one."""
@@ -5674,6 +5676,92 @@ class MemoryGcHeaderTests(unittest.TestCase):
         evict = src[src.index("async function evictGC("):src.index("function wireGC(")]
         self.assertIn('postForm("/api/memory/gc/evict"', evict)
         self.assertNotIn("toast(", evict)
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class GcRunNowUiTests(unittest.TestCase):
+    """Admin's "run now" for the memory clean-up, driven as JS. A scan takes minutes, so what the
+    row shows has to survive a re-render, a reload, a refusal and an answer that arrives late."""
+
+    HARNESS = """
+const el={innerHTML:""}, document={getElementById:()=>el}, said=[], gets=[], waiting=[];
+let watching=0, post={ok:true};
+const toast=(m,kind)=>said.push(kind==="ok"?m:"! "+m);
+const poll=()=>{ watching++; return ()=>{ watching--; }; };
+const postJSON=async()=>{ if(post instanceof Error) throw post; return post; };
+const fetchT=()=>{ const r=gets.shift(); return r instanceof Error?Promise.reject(r)
+  :r?Promise.resolve({json:async()=>r}):new Promise(ok=>waiting.push(r=>ok({json:async()=>r}))); };
+const settle=()=>new Promise(r=>setTimeout(r,0));
+const row=()=>[/running…/.test(el.innerHTML)?"running":/>run now</.test(el.innerHTML)?"button":"empty", watching];
+"""
+
+    def _drive(self, script):
+        src = ui_src()
+        i = src.index("let GC_RUN=null")
+        js = (self.HARNESS + src[i:src.index("function settingsSection(", i)]
+              + "(async()=>{ const out=[];" + script + "\nconsole.log(JSON.stringify(out)); })();")
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_a_click_shows_running_until_it_ends_and_then_says_what_it_did(self):
+        got = self._drive("""
+gets.push({running:false}); await checkGcRun(); out.push(row());
+gets.push({running:true}); startGcRun(); out.push(row()); await settle(); out.push(row());
+gets.push({running:false,result:{scanned:9,evicted:2,pending:0}}); await checkGcRun(); out.push(row(), said);""")
+        self.assertEqual(got, [["button", 0], ["running", 0], ["running", 1], ["button", 0],
+                               ["Memory clean-up done: 9 checked, 2 evicted"]])
+
+    def test_a_refused_click_gives_the_button_back_and_says_why(self):
+        got = self._drive("""
+for(const after of [{running:false}, new Error("server down")]){
+  post=new Error("why not"); gets.push(after); await startGcRun(); await settle(); out.push(row());
+}
+out.push(said);""")
+        self.assertEqual(got, [["button", 0], ["button", 0], ["! Couldn't start the clean-up: why not"] * 2])
+
+    def test_a_scan_somebody_else_started_is_shown_but_not_announced(self):
+        # Also a page reloaded mid-scan, and a click refused because one is already running.
+        got = self._drive("""
+gets.push({running:true}); await checkGcRun(); out.push(row());
+gets.push({running:false,result:{scanned:9,evicted:2}}); await checkGcRun(); out.push(row(), said);""")
+        self.assertEqual(got, [["running", 1], ["button", 0], []])
+
+    def test_an_answer_from_before_the_click_is_ignored(self):
+        got = self._drive("""
+checkGcRun();                                                    // asked, not answered yet
+gets.push({running:true}); await startGcRun(); await settle(); out.push(row());
+waiting[0]({running:false,result:{scanned:1,evicted:1}}); await settle(); out.push(row(), said);""")
+        self.assertEqual(got, [["running", 1], ["running", 1], []])
+
+    def test_no_answer_never_ends_a_run_or_draws_a_button_the_server_lacks(self):
+        got = self._drive("""
+gets.push({error:"not found"}); out.push(await checkGcRun(), row());          // an older server
+gets.push({running:false}); await checkGcRun(); gets.push({running:true}); await startGcRun(); await settle();
+gets.push({running:false}); out.push(await checkGcRun(), row(), said);        // Temporal cannot say""")
+        self.assertEqual(got, [False, ["empty", 0], False, ["running", 1], []])
+
+    def test_every_way_a_run_can_end_has_its_own_words(self):
+        got = self._drive("""
+for(const r of [{error:"disk full"},{busy:true},{paused:true},{stopped:true},
+                {scanned:9,evicted:0,pending:3},{scanned:9,evicted:0,pending:0},
+                {scanned:9,evicted:1,pending:0,unclassified:4}]) sayGcRun(r);
+out.push(...said);""")
+        self.assertEqual(got[0], "! Memory clean-up failed: disk full")
+        self.assertIn("already running", got[1])
+        self.assertEqual(got[2], got[3])
+        self.assertIn("before deleting anything", got[2])
+        self.assertEqual(got[4:], ["Memory clean-up done: 9 checked, 3 to review in the Memory tab",
+                                   "Memory clean-up done: 9 checked, nothing stale",
+                                   "Memory clean-up done: 5 checked, 1 evicted, 4 not checked"])
+
+    def test_the_button_sits_in_the_interval_row_and_the_panel_does_not_wait_for_it(self):
+        src = ui_src()
+        row = src[src.index("const setRow=("):src.index("// group in the declared order")]
+        self.assertIn('name==="memory_gc_every_h"?`<span class="ctl r" id="gc-run">${gcRunCtl()}</span>`', row)
+        load = src[src.index("async function loadAdmin("):src.index("// MCP health is the one slow thing")]
+        self.assertLess(load.index("renderAdmin("), load.index("checkGcRun()"))
+        self.assertNotIn("await checkGcRun()", load)
 
 
 class WorkstreamPickerTests(unittest.TestCase):

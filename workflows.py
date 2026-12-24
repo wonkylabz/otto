@@ -2160,12 +2160,13 @@ class SweepWorkflow:
 @workflow.defn
 class MemoryGcWorkflow:
     """Fired by the `memory-gc` Temporal Schedule: one garbage-collector tick (`run_memory_gc`).
+    Admin's "run now" starts it with `{"force": True}` (`memory_gc.run_now`).
     No retry: the next hourly tick is one, and a retry could overlap a scan still deleting."""
 
     @workflow.run
-    async def run(self) -> dict:
+    async def run(self, params: dict | None = None) -> dict:
         return await workflow.execute_activity(
-            run_memory_gc, {}, start_to_close_timeout=timedelta(hours=6),
+            run_memory_gc, params or {}, start_to_close_timeout=timedelta(hours=6),
             heartbeat_timeout=_HEARTBEAT, retry_policy=_RETRY_EXEC)
 
 

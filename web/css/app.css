@@ -1508,6 +1508,7 @@
   .setsel, .setnum { background: var(--raised); color: var(--text); border: 1px solid var(--line);
     border-radius: var(--r-sm); padding: 5px 8px; font-size: calc(12.5px*var(--fs)); font-family: var(--mono); }
   .setnum { width: 96px; }
+  .setctl + .ctl { margin-top: 6px; }
   .setsel { max-width: 100%; }
   .setsel:disabled, .setnum:disabled { opacity: .5; cursor: not-allowed; }
   /* MCP servers table */

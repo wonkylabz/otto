@@ -787,6 +787,25 @@ class HttpApiTests(unittest.TestCase):
         for m, n, fn in cls._orig_traces:
             setattr(m, n, fn)
 
+    def test_memory_gc_run_now_starts_it_or_says_why_not(self):
+        import estop
+        import memory_gc
+        path, started, up, free = "/api/memory/gc/run", [], [True], [True]
+        with mock.patch.object(self.server, "_temporal_connected", lambda: up[0]), \
+                mock.patch.object(memory_gc, "run_now", lambda: started.append(1) or free[0]), \
+                mock.patch.object(memory_gc, "run_now_status", lambda: {"running": True}):
+            self.assertEqual(_post(self.base, path, {}), (200, {"ok": True}))
+            self.assertEqual(_get(self.base, path), (200, {"running": True}))
+            free[0] = False
+            code, out = _post(self.base, path, {})
+            self.assertEqual((code, out["error"]), (409, "a clean-up is already running"))
+            up[0], n = False, len(started)
+            self.assertEqual(_post(self.base, path, {})[0], 503)
+            estop.engage("test")
+            self.addCleanup(estop.release)
+            code, out = _post(self.base, path, {})
+            self.assertEqual((code, out["paused"], len(started)), (409, True, n))
+
     def test_slack_triggers_round_trip_and_refuse_a_rule_with_no_bots(self):
         import slack_triggers
         orig = slack_triggers._RULES
@@ -4020,6 +4039,57 @@ class AuditViewFilterTests(unittest.TestCase):
         self.assertEqual((page["count"], page["total_cost"]), (3, 3))
         self.assertEqual(self.server._audit_view(offset=5, limit=2)["entries"], [])
         self.assertEqual(len(self.server._audit_view(limit=0)["entries"]), 3)
+
+
+@unittest.skipUnless(_HAS_TEMPORAL, "temporalio not installed")
+class MemoryGcRunNowTests(unittest.IsolatedAsyncioTestCase):
+    """Admin's "run now" for the memory clean-up, against a real Temporal server: it starts the
+    schedule's own workflow directly, and one fixed id is what keeps a second click out."""
+
+    async def test_it_forces_a_scan_refuses_a_second_one_and_reports_how_it_went(self):
+        import asyncio
+        import memory_gc
+        import temporal_client as tc
+        from workflows import MemoryGcWorkflow
+        got, finish, outcome = [], threading.Event(), [{"scanned": 3, "evicted": 1}]
+
+        def scan(force=False):
+            got.append(force)
+            if force:
+                finish.wait(20)
+            if isinstance(outcome[0], Exception):
+                raise outcome[0]
+            return outcome[0]
+
+        async with await _time_skipping_env() as env:
+            async def client():
+                return env.client
+            with mock.patch.object(tc, "client", client), mock.patch.object(memory_gc, "run", scan), \
+                    ThreadPoolExecutor(max_workers=2) as ex:
+                async with Worker(env.client, task_queue=tc.TASK_QUEUE, activity_executor=ex,
+                                  workflows=[MemoryGcWorkflow], activities=[activities.run_memory_gc]):
+                    async def ended():
+                        finish.set()
+                        try:
+                            await env.client.get_workflow_handle(memory_gc.RUN_NOW_ID).result()
+                        except Exception:  # noqa: BLE001 - the failing round; its status is asserted
+                            pass
+                        finish.clear()
+                        return await memory_gc._run_now_status()
+                    # What the schedule starts: the same workflow, with no argument at all. Bounded,
+                    # as a signature that needs one fails the workflow TASK, which retries forever.
+                    await asyncio.wait_for(env.client.execute_workflow(
+                        MemoryGcWorkflow.run, id="memory-gc-run-tick", task_queue=tc.TASK_QUEUE), 20)
+                    self.assertTrue(await memory_gc._run_now())
+                    self.assertFalse(await memory_gc._run_now())
+                    self.assertEqual(await memory_gc._run_now_status(), {"running": True})
+                    self.assertEqual(await ended(), {"running": False, "result": outcome[0]})
+                    outcome[0] = OSError("disk full")
+                    self.assertTrue(await memory_gc._run_now())
+                    failed = await ended()
+        self.assertEqual(got, [False, True, True])
+        self.assertFalse(failed["running"])
+        self.assertIn("disk full", failed["result"]["error"])
 
 
 @unittest.skipUnless(_HAS_TEMPORAL, "temporalio not installed")

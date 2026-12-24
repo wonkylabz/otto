@@ -150,7 +150,7 @@ function gcCtl(){
   if(!GC.every_h) return `<span class="memstat" title="Turn it on in Admin → Runtime settings → Memory &amp; knowledge">auto clean-up off</span>`;
   if(!l) return `<span class="memstat">first clean-up within the hour</span>`;
   const when=esc(shortWhen(new Date(l.at*1000).toISOString()));
-  if(l.error) return `<span class="memstat" title="${esc(l.error)}. It tries again within the hour.">clean-up failed · ${when}</span>`;
+  if(l.error) return `<span class="memstat" title="${esc(l.error)}.${GC.due?" It tries again within the hour.":""}">clean-up failed · ${when}</span>`;
   const did=GC.mode!=="evict"?"nothing to review":l.evicted?`${l.evicted} evicted`:"nothing stale";
   return `<span class="memstat" title="Garbage collector: checked ${l.scanned} item(s), every ${GC.every_h}h. The removed text is in Audit. Change it in Admin → Runtime settings.">last clean-up ${when} · ${did}${l.unclassified?` · ${l.unclassified} not checked`:""}</span>`;
 }

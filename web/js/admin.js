@@ -89,6 +89,7 @@ async function loadAdmin(){
   renderAdmin(data, models, el, (settings&&settings.settings)||{});
   restoreCapView(el, view);
   refreshMcpHealth(data.mcps);
+  checkGcRun();      // asks Temporal, so it is not one of the fetches the panel waits for
 }
 
 // MCP health is the one slow thing on this panel: the check shells out to `claude mcp list`, which
@@ -137,7 +138,7 @@ const SETTING_HELP={
   max_review_rounds:["Post-PR review fix rounds","Times unaddressed review findings are folded back into a fix on the same branch."],
   max_plan_revisions:["Plan revision rounds","Times you can send feedback on the approval-gate plan preview before it re-plans. 0 hides the option."],
   plan_comment:["Approved plan onto the PR","Post the approved plan as a comment on the draft PR the run opens, so the reviewer sees what was approved next to the diff it produced. A point-in-time record, one per PR, never a committed file. Off posts nothing and changes nothing else about the gate."],
-  memory_gc_every_h:["Memory GC — hours between clean-ups","How often the garbage collector re-checks every stored fact, approach and rule. 12 = twice a day. Checked hourly. 0 = off."],
+  memory_gc_every_h:["Memory GC — hours between clean-ups","How often the garbage collector re-checks every stored fact, approach and rule. 12 = twice a day, 168 = once a week. Checked hourly. 0 = off, and run now still works."],
   memory_gc_mode:["Memory GC mode","evict: delete what it flags as stale or no longer true; Audit keeps the text. review: delete nothing until you confirm it on the Memory tab."],
   memory_gc_batch_size:["Memory GC batch size","How many stored facts/approaches/rules the garbage collector classifies per LLM call."],
   memory_gc_max_verify:["Memory GC verify cap","Max real claude -p tool-verification turns one GC run spends on current-state claims; the rest wait for next time."],
@@ -265,6 +266,48 @@ function pickFontSize(id){
   });
 }
 
+/* "run now" under the clean-up interval. A scan takes minutes on the worker and renderAdmin rebuilds
+   this row, so what the server last said lives out here. GC_MINE: this page started the one that is
+   running, so it says how that went. GC_ASK numbers the questions, so only the latest answer counts. */
+let GC_RUN=null, GC_MINE=false, GC_POLL=null, GC_ASK=0;
+function gcRunCtl(){
+  if(!GC_RUN) return "";        // no answer yet, or a server from before this button
+  return GC_RUN.running
+    ? `<span class="runspin" title="Takes a few minutes, and keeps going if you leave this page."><span class="spin"></span>running…</span>`
+    : `<button class="addbtn" title="Check the whole memory now. What it flags is deleted or kept for review, as the mode below says. The next automatic clean-up is counted from this one.">run now</button>`;
+}
+function paintGcRun(run){
+  GC_RUN=run;
+  const el=document.getElementById("gc-run");
+  if(el) el.innerHTML=gcRunCtl();
+}
+function sayGcRun(r){           // r: what memory_gc.run returned
+  if(r.error) return toast("Memory clean-up failed: "+r.error);
+  if(r.busy) return toast("Another memory clean-up was already running.");
+  if(r.paused||r.stopped) return toast("Memory clean-up stopped before deleting anything: Otto was paused, or clean-ups were turned off.");
+  const missed=r.unclassified||0;               // the model gave no answer for these, so they were kept
+  toast(`Memory clean-up done: ${r.scanned-missed} checked, `+(r.pending?`${r.pending} to review in the Memory tab`
+    :r.evicted?`${r.evicted} evicted`:"nothing stale")+(missed?`, ${missed} not checked`:""),"ok");
+}
+async function checkGcRun(){
+  const ask=++GC_ASK;
+  let r;
+  try { r=await (await fetchT("/api/memory/gc/run")).json(); } catch(e){ return false; }
+  if(ask!==GC_ASK) return;      // a click or a newer check overtook this answer
+  // No answer: an old server, or Temporal could not say how the run we started went.
+  if(typeof r.running!=="boolean" || (GC_MINE && !r.running && !r.result)) return false;
+  paintGcRun(r);
+  if(r.running){ GC_POLL=GC_POLL||poll(checkGcRun,5000); return; }
+  if(GC_POLL){ GC_POLL(); GC_POLL=null; }
+  if(GC_MINE){ GC_MINE=false; sayGcRun(r.result); }
+}
+async function startGcRun(){
+  GC_ASK++; paintGcRun({running:true});         // instant feedback; a refusal is put right below
+  try { await postJSON("/api/memory/gc/run"); GC_MINE=true; GC_POLL=GC_POLL||poll(checkGcRun,5000); }
+  catch(e){ paintGcRun({running:false}); toast("Couldn't start the clean-up: "+e.message); }
+  checkGcRun();
+}
+
 function settingsSection(settings){
   const setRow=([name,s])=>{
     const [label,help]=SETTING_HELP[name]||[name,""];
@@ -285,7 +328,8 @@ function settingsSection(settings){
       <td><span class="setinfo"><span class="mn">${esc(label)}</span><small>${esc(help)}</small>
         <small class="setenv">${esc(s.env)}</small></span></td>
       <td class="c-src"><span class="settag">${tag}</span></td>
-      <td class="c-val r"><span class="ctl r setctl">${ctl}</span></td></tr>`;
+      <td class="c-val r"><span class="ctl r setctl">${ctl}</span>${
+        name==="memory_gc_every_h"?`<span class="ctl r" id="gc-run">${gcRunCtl()}</span>`:""}</td></tr>`;
   };
   // group in the declared order, then sweep whatever is left into "Other" so a setting added
   // server-side still appears instead of vanishing from the panel
@@ -1366,6 +1410,8 @@ ${sessionsSection()}`;
     inp.value=String(Number.isNaN(v)?0:v);
     saveSetting(inp.dataset.setting,inp.value,inp);
   }));
+  const gcRun=el.querySelector("#gc-run");
+  if(gcRun) gcRun.addEventListener("click",e=>{ if(e.target.closest("button")) startGcRun(); });
   // Collapse / expand a category group or a plugin sub-group (ignore clicks on the bulk link).
   el.querySelectorAll(".agroup-head, .asub-head").forEach(h=>h.addEventListener("click",e=>{
     if(e.target.closest(".capbulk")) return;
