@@ -5340,6 +5340,9 @@ class WriteRouteTests(unittest.TestCase):
             raise OSError("blocked in tests")
         for target, name, new in ((subprocess, "Popen", blocked), (subprocess, "run", blocked),
                                   (socket.socket, "connect", blocked),
+                                  # Native code, so the socket block misses it: this sweep started a
+                                  # real clean-up on the Temporal of whoever ran it.
+                                  (server.tc, "client", blocked),
                                   (server, "TEMPORAL_OK", False), (server, "CAPS", []),
                                   (server, "POLICY", {"capabilities": {}, "mcps": {}}),
                                   (server, "rebuild", lambda *a, **k: None)):
