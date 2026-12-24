@@ -139,13 +139,13 @@ async def _run_now():
 
 def run_now_status():
     """The latest "run now": {"running": True}, or {"running": False, "result": ...} with what `run`
-    returned, {"error"} when it died, and no `result` when Temporal could not say. Never raises:
-    with Temporal down the button still shows, and a click says why it can't start."""
+    returned or {"error"} when it died, and no `result` when Temporal has no such run.
+    {"unknown": True} when Temporal did not answer: a scan may still be deleting, so never "not running"."""
     import temporal_client as tc
     try:
         return tc.run(asyncio.wait_for(_run_now_status(), 5))
-    except Exception:  # noqa: BLE001 - never used, aged out of Temporal, or Temporal unreachable
-        return {"running": False}
+    except Exception:  # noqa: BLE001 - unreachable or too slow; the page keeps what it showed
+        return {"unknown": True}
 
 
 async def _run_now_status():
@@ -153,7 +153,12 @@ async def _run_now_status():
     from temporalio.client import WorkflowExecutionStatus, WorkflowFailureError
     from wf_runtime import _failure_detail
     c = await tc.client()
-    d = await c.get_workflow_handle(RUN_NOW_ID).describe()
+    try:
+        d = await c.get_workflow_handle(RUN_NOW_ID).describe()
+    except Exception as e:
+        if tc.workflow_gone(e):     # never used, or aged out
+            return {"running": False}
+        raise
     if d.status == WorkflowExecutionStatus.RUNNING:
         return {"running": True}
     try:

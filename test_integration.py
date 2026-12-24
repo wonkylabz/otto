@@ -4080,6 +4080,7 @@ class MemoryGcRunNowTests(unittest.IsolatedAsyncioTestCase):
                     # as a signature that needs one fails the workflow TASK, which retries forever.
                     await asyncio.wait_for(env.client.execute_workflow(
                         MemoryGcWorkflow.run, id="memory-gc-run-tick", task_queue=tc.TASK_QUEUE), 20)
+                    self.assertEqual(await memory_gc._run_now_status(), {"running": False})   # never used
                     self.assertTrue(await memory_gc._run_now())
                     self.assertFalse(await memory_gc._run_now())
                     self.assertEqual(await memory_gc._run_now_status(), {"running": True})

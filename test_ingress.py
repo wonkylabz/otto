@@ -5737,9 +5737,19 @@ waiting[0]({running:false,result:{scanned:1,evicted:1}}); await settle(); out.pu
     def test_no_answer_never_ends_a_run_or_draws_a_button_the_server_lacks(self):
         got = self._drive("""
 gets.push({error:"not found"}); out.push(await checkGcRun(), row());          // an older server
-gets.push({running:false}); await checkGcRun(); gets.push({running:true}); await startGcRun(); await settle();
-gets.push({running:false}); out.push(await checkGcRun(), row(), said);        // Temporal cannot say""")
-        self.assertEqual(got, [False, ["empty", 0], False, ["running", 1], []])
+gets.push({unknown:true}); out.push(await checkGcRun(), row());               // Temporal down on arrival
+gets.push({running:true}); await checkGcRun();                               // somebody else's scan
+gets.push({unknown:true}); out.push(await checkGcRun(), row());
+gets.push({running:true}); await startGcRun(); await settle();               // ours
+gets.push({unknown:true}); out.push(await checkGcRun(), row(), said);""")
+        self.assertEqual(got, [False, ["empty", 0], False, ["button", 0], False, ["running", 1],
+                               False, ["running", 1], []])
+
+    def test_a_run_temporal_no_longer_has_ends_the_spinner(self):
+        got = self._drive("""
+gets.push({running:true}); await startGcRun(); await settle();
+gets.push({running:false}); await checkGcRun(); out.push(row(), said.length, said[0].slice(0,12));""")
+        self.assertEqual(got, [["button", 0], 1, "! Lost track"])
 
     def test_every_way_a_run_can_end_has_its_own_words(self):
         got = self._drive("""

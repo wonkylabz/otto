@@ -989,7 +989,7 @@ class MemoryGcJobTests(unittest.TestCase):
         async def down():
             raise RuntimeError("Temporal is down")
         with mock.patch.object(tc, "client", down):
-            self.assertEqual(self.gc.run_now_status(), {"running": False})
+            self.assertEqual(self.gc.run_now_status(), {"unknown": True})
 
     def test_it_is_a_system_schedule_and_the_server_creates_it(self):
         import scheduler

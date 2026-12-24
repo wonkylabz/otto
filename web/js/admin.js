@@ -282,6 +282,7 @@ function paintGcRun(run){
   if(el) el.innerHTML=gcRunCtl();
 }
 function sayGcRun(r){           // r: what memory_gc.run returned
+  if(r.gone) return toast("Lost track of the memory clean-up: Temporal no longer has it. The Memory tab shows the last one that finished.");
   if(r.error) return toast("Memory clean-up failed: "+r.error);
   if(r.busy) return toast("Another memory clean-up was already running.");
   if(r.paused||r.stopped) return toast("Memory clean-up stopped before deleting anything: Otto was paused, or clean-ups were turned off.");
@@ -294,12 +295,14 @@ async function checkGcRun(){
   let r;
   try { r=await (await fetchT("/api/memory/gc/run")).json(); } catch(e){ return false; }
   if(ask!==GC_ASK) return;      // a click or a newer check overtook this answer
-  // No answer: an old server, or Temporal could not say how the run we started went.
-  if(typeof r.running!=="boolean" || (GC_MINE && !r.running && !r.result)) return false;
+  if(typeof r.running!=="boolean"){     // an old server gets no button; Temporal silent changes nothing
+    if(r.unknown&&!GC_RUN) paintGcRun({running:false});      // a click then says why it can't start
+    return false;
+  }
   paintGcRun(r);
   if(r.running){ GC_POLL=GC_POLL||poll(checkGcRun,5000); return; }
   if(GC_POLL){ GC_POLL(); GC_POLL=null; }
-  if(GC_MINE){ GC_MINE=false; sayGcRun(r.result); }
+  if(GC_MINE){ GC_MINE=false; sayGcRun(r.result||{gone:true}); }
 }
 async function startGcRun(){
   GC_ASK++; paintGcRun({running:true});         // instant feedback; a refusal is put right below
