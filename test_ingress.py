@@ -5627,6 +5627,19 @@ class MemoryGcHeaderTests(unittest.TestCase):
                                "web", "js", "memory.js"), encoding="utf-8") as f:
             self.assertNotIn("/api/memory/gc/run", f.read())
 
+    def test_a_run_now_shows_up_with_automatic_cleanups_off(self):
+        src = ui_src()
+        fn = src[src.index("function gcCtl("):src.index("function showGcModal(")]
+        js = ("const esc=s=>s, shortWhen=()=>'noon'; let GC;" + fn + """
+const say=g=>{ GC={mode:"evict",pending:[],...g}; return gcCtl().replace(/<[^>]*>/g,""); };
+const done={at:1,scanned:9,evicted:2}, dead={at:1,error:"no answer"};
+console.log(JSON.stringify([say({every_h:0}),say({every_h:0,last:done}),say({every_h:0,last:dead}),say({every_h:12,last:done})]));""")
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(json.loads(out.stdout), [
+            "auto clean-up off", "last clean-up noon · 2 evicted · auto off",
+            "clean-up failed · noon · auto off", "last clean-up noon · 2 evicted"])
+
     def test_memory_uses_the_shared_section_and_card(self):
         """A bespoke header or row here is how the tab drifted from every other one."""
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
