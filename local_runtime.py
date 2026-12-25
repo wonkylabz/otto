@@ -31,6 +31,7 @@ at a time. Caps that need a repo `.mcp.json` (`cap.mcp_config`) also stay on Cla
 """
 import fcntl
 import glob as globmod
+import html.parser
 import http.client
 import io
 import json
@@ -48,6 +49,7 @@ import termios
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -74,6 +76,7 @@ _TOOL_OUT_CHARS = 16_000
 _SKILL_CHARS = 24_000     # a skill is instructions, not output: bounded like an inlined cap
 _READ_MAX_LINES = 2_000
 _WEB_MAX_CHARS = 8_000
+_WEB_READ_BYTES = 1_000_000   # raw page: its text can start well past the first 200 KB of markup
 _MAX_CONTINUATIONS = 3   # stitch at most this many max_tokens-cut final answers
 
 
@@ -145,7 +148,9 @@ _TOOL_SCHEMAS = {
     "Glob": {"description": "List files matching a glob pattern (supports **).",
              "parameters": {"type": "object", "properties": {
                  "pattern": {"type": "string"}}, "required": ["pattern"]}},
-    "WebFetch": {"description": "HTTP GET a URL and return the (truncated) body text.",
+    "WebFetch": {"description": "HTTP GET a URL and return its readable text, truncated. A page's "
+                                "links are listed as [text](url): follow those rather than "
+                                "guessing addresses.",
                  "parameters": {"type": "object", "properties": {
                      "url": {"type": "string"}}, "required": ["url"]}},
     "Skill": {"description": "Load a skill's instructions by name (e.g. `k8s-health` or "
@@ -538,8 +543,112 @@ def _t_webfetch(args, cwd):
         raise ValueError("only http(s) URLs")
     req = urllib.request.Request(url, headers={"User-Agent": "otto-local-runtime"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        body = r.read(200_000).decode("utf-8", errors="replace")
-    return body[:_WEB_MAX_CHARS]
+        raw, kind = r.read(_WEB_READ_BYTES), r.headers.get_content_type()
+        charset, base = r.headers.get_content_charset() or "utf-8", r.geturl()
+    try:
+        body = raw.decode(charset, errors="replace")
+    except LookupError:                       # a charset Python has no codec for
+        body = raw.decode("utf-8", errors="replace")
+    if kind in ("text/html", "application/xhtml+xml"):
+        body = _page_text(body, base)
+        if not body:
+            return ToolError(
+                "Error: the page loaded but holds no readable text. It is probably drawn by "
+                "JavaScript, which this tool does not run, so other addresses on the same site "
+                "will likely read the same: use a different source.")
+    if len(body) > _WEB_MAX_CHARS:
+        body = body[:_WEB_MAX_CHARS] + f"\n… (truncated: the first {_WEB_MAX_CHARS} of {len(body)} characters)"
+    return body
+
+
+_HTML_SKIP = {"script", "style", "svg", "template"}
+_HTML_LAST = {"nav", "footer", "header"}
+_HTML_INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i",
+                "img", "kbd", "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub",
+                "sup", "time", "u", "var", "wbr"}
+
+
+class _PageText(html.parser.HTMLParser):
+    """The readable half of a page: its text, one block per line, links as `[text](absolute url)`.
+    The site's own `<nav>`, `<header>` and `<footer>` go LAST, so a long menu is what truncation
+    drops, not the content. Inside an `<article>` they are its byline, and stay in place."""
+
+    def __init__(self, base):
+        super().__init__()
+        self.base, self.main, self.menus = base, [], []
+        self.skipping = self.in_menu = self.in_article = 0
+        self.href, self.label, self.linked = None, [], set()
+
+    def _put(self, text):
+        (self.menus if self.in_menu else self.main).append(text)
+
+    def _end_link(self):
+        href, label = self.href, " ".join("".join(self.label).split())
+        self.href, self.label = None, []
+        if not href or not label:
+            return
+        try:
+            url = urllib.parse.urldefrag(urllib.parse.urljoin(self.base, href.strip())).url
+        except ValueError:
+            url = ""
+        # Once each: a header, a menu and a footer often repeat the same links.
+        if re.match(r"https?://", url) and url not in self.linked:
+            self.linked.add(url)
+            label = f"[{label}]({url})"
+        self._put(f" {label} ")
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _HTML_SKIP:
+            self.skipping += 1
+        elif self.skipping:
+            return
+        elif tag == "a":
+            self._end_link()
+            self.href = dict(attrs).get("href") or None
+        elif self.href:
+            self.label.append(" ")
+        else:
+            self.in_article += tag == "article"
+            self.in_menu += tag in _HTML_LAST and not self.in_article
+            if tag not in _HTML_INLINE:
+                self._put("\n")
+
+    def handle_endtag(self, tag):
+        if tag in _HTML_SKIP:
+            self.skipping = max(0, self.skipping - 1)
+        elif self.skipping:
+            return
+        elif tag == "a":
+            self._end_link()
+        elif self.href:
+            self.label.append(" ")
+        else:
+            if tag not in _HTML_INLINE:
+                self._put("\n")
+            if tag == "article":
+                self.in_article = max(0, self.in_article - 1)
+            elif tag in _HTML_LAST and not self.in_article:
+                self.in_menu = max(0, self.in_menu - 1)
+
+    def handle_data(self, data):
+        if self.skipping:
+            return
+        if self.href:
+            self.label.append(data)
+        else:
+            self._put(re.sub(r"\s+", " ", data))
+
+
+def _page_text(markup, base):
+    """`markup` as text a model can read, "" when it holds none. The head of a modern page is tens
+    of KB of script, so the raw first 8 KB carried no content at all and the model, seeing no
+    links either, guessed addresses until its budget ran out."""
+    page = _PageText(base)
+    page.feed(markup)
+    page.close()
+    page._end_link()
+    lines = (" ".join(ln.split()) for ln in "".join(page.main + ["\n"] + page.menus).split("\n"))
+    return "\n".join(ln for ln in lines if ln)
 
 
 def _deny_guard(path, cwd=None):
@@ -799,6 +908,40 @@ class _RepeatGuard:
         if not changes:
             self.calls.add(key)
         self.results.add((key, str(out)))
+
+
+class _GuessGuard:
+    """Refuses a GUESSED address once fetching is going nowhere. The streak counts WebFetch
+    failures in a row; at the limit only an address the model was SHOWN (the request, a page, any
+    tool output) or a site's front page is fetched, so a real link always works, and one page
+    that loads ends it. `_RepeatGuard` cannot see this loop: every guess is a new call."""
+
+    def __init__(self, limit):
+        self.limit, self.streak, self.refused = limit, 0, 0
+
+    def refusal(self, name, args, messages):
+        if name != "WebFetch" or self.limit <= 0 or self.streak < self.limit:
+            return None
+        url = args.get("url") if isinstance(args, dict) else None
+        if not isinstance(url, str) or _shown(url, messages):
+            return None
+        self.refused += 1
+        return config.GUESS_REFUSAL.format(streak=self.streak, refused=self.refused)
+
+    def record(self, name, out):
+        if name == "WebFetch":
+            self.streak = self.streak + 1 if isinstance(out, ToolError) else 0
+
+
+def _shown(url, messages):
+    """Is `url` a front page, or in anything the model was given rather than wrote? Compared
+    without its query, so paging or searching an address it was shown is not a guess."""
+    page = re.split(r"[?#]", url.strip(), maxsplit=1)[0].rstrip("/")
+    if re.fullmatch(r"https?://[^/]*", page):
+        return True
+    whole = re.compile(re.escape(page) + r"(?![\w%-])")      # not a longer name it is a prefix of
+    return any(whole.search(str(m.get("content") or "").replace("\\/", "/"))
+               for m in messages if m.get("role") != "assistant")
 
 
 _EDIT_TOOLS = ("Edit", "Write")
@@ -1552,6 +1695,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
     result, is_error = None, False
     call_ids = set()        # every tool-call id this run has used — see `_unique_call_ids`
     repeats = _RepeatGuard(config.LOCAL_REPEAT_LIMIT)
+    guesses = _GuessGuard(config.LOCAL_FETCH_FAIL_LIMIT)
     parts, continuations = [], 0   # stitched final answer across max_tokens cutoffs
     nudged = False                 # one shot at converting a reasoning-only turn into an answer
     started, wrap_msg = time.time(), None   # one budget wrap-up per run (config.WRAP_UP_MESSAGE)
@@ -1727,8 +1871,9 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                     args = json.loads(fn.get("arguments") or "{}")
                 except ValueError:
                     args = {}
-                repeat = None if last else repeats.refusal(fn.get("name"), args)
-                if fn.get("name") and not last and not repeat:   # a refused call never RETURNED
+                refused = None if last else (repeats.refusal(fn.get("name"), args)
+                                             or guesses.refusal(fn.get("name"), args, messages))
+                if fn.get("name") and not last and not refused:   # a refused call never RETURNED
                     tools_used.add(str(fn["name"]))   # ground truth for the judge's tool grant
                 if abort is not None and abort.is_set():
                     out = ToolError("Error: attempt aborted by the supervisor before this tool call")
@@ -1739,12 +1884,13 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                                     "now with your final report from what you already have.")
                 elif time.time() > deadline:
                     out = ToolError("Error: run timed out before this tool call")
-                elif repeat:
-                    out = ToolError(repeat)
+                elif refused:
+                    out = ToolError(refused)
                 else:
                     out = _run_tool(fn.get("name"), args, cwd, offered_names, mcp,
                                     bash_mode=bash_mode, bash_rules=bash_rules)
                     repeats.record(fn.get("name"), args, out)
+                    guesses.record(fn.get("name"), out)
                 messages.append({"role": "tool", "tool_call_id": tc.get("id"),
                                  "content": out})
                 block = {"type": "tool_result", "tool_use_id": tc.get("id"), "content": out}

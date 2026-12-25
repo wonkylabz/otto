@@ -33,6 +33,7 @@ import repos
 import runbooks
 import scheduler
 import test_support
+import ui
 import workspace
 import workstreams
 
@@ -1265,6 +1266,33 @@ class WorkspaceTests(unittest.TestCase):
         open(os.path.join(checkout, ".git", "FETCH_HEAD"), "a").close()   # fetched just now
         self.assertEqual(self.ws.refresh_repos(), [])
         self.assertEqual(self.ws.refresh_repos(max_age_s=0), [])          # 0 disables entirely
+
+    def test_refresh_repos_fetches_every_due_checkout_at_once(self):
+        """A new chat waits for this before its model starts, so ten repos one after the other
+        were 15s of nothing. The barrier breaks unless all of them are in flight together."""
+        tmp = tempfile.mkdtemp(prefix="otto-ws-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        names = ["c", "a", "raises", "b", "fails"]
+        for n in names:
+            os.makedirs(os.path.join(tmp, n, ".git"))
+        self.ws.registry.PROJECTS_FILE = os.path.join(tmp, "projects.json")
+        self.ws.registry.save_projects([os.path.join(tmp, n) for n in names])
+        together, runs, real = threading.Barrier(len(names)), [], self.ws._run
+
+        def run(args, cwd=None, timeout=600):
+            if "fetch" not in args:
+                return real(args, cwd=cwd, timeout=timeout)
+            runs.append(ui.current_run())
+            together.wait(timeout=30)
+            name = os.path.basename(args[2])
+            if name == "raises":
+                raise ValueError("boom")
+            return (1, "", "offline") if name == "fails" else (0, "", "")
+        token = ui._WID.set("web-refresh")
+        self.addCleanup(ui._WID.reset, token)
+        with mock.patch.object(self.ws, "_run", run):
+            self.assertEqual(self.ws.refresh_repos(), ["c", "a", "b"])   # registration order
+        self.assertEqual(runs, ["web-refresh"] * len(names), "a worker thread lost the run's id")
 
     def test_refresh_repos_is_never_fatal(self):
         """Offline / auth-prompting / black-holed remote must degrade to the old staleness, not

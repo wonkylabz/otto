@@ -10,6 +10,8 @@ repo is cloned from its LOCAL path (fast, offline), but its `origin` is repointe
 path's real `origin` remote so the push + PR land on the actual host (e.g. GitHub). Each run
 gets its own workspace keyed on the workflow id, so concurrent swarm sub-tasks never collide.
 """
+import concurrent.futures
+import contextvars
 import glob
 import json
 import os
@@ -38,6 +40,7 @@ _GC_FLOOR_H = 24 * 5 + 24                 # default gate wait x (3 re-plans + 2)
 # tree is untouched, so there is nothing to conflict.
 REPO_FETCH_AGE_S = float(os.environ.get("OTTO_REPO_FETCH_AGE_S", "900"))   # 0 = never refresh
 FETCH_TIMEOUT_S = float(os.environ.get("OTTO_REPO_FETCH_TIMEOUT_S", "120"))
+_FETCH_WORKERS = 8      # repos refreshed at once: nearly all of a fetch is waiting on the remote
 
 # The approved plan is otherwise ephemeral — it lives in workflow state and the audit trail, so
 # the reviewer of the draft PR sees the diff but never what was approved to produce it. It reaches
@@ -178,33 +181,43 @@ def refresh_repos(max_age_s=None):
     strictly better than failing a run over a fetch. Bounded by `FETCH_TIMEOUT_S` per repo so a
     black-holed remote can't stall the ladder.
 
-    Returns the names actually refreshed (for tracing/tests)."""
+    All due repos at once: a new chat waits for this before its model starts, and one after the
+    other that wait grew with every repo registered.
+
+    Returns the names actually refreshed, in registration order (for tracing/tests)."""
     window = REPO_FETCH_AGE_S if max_age_s is None else max_age_s
     if window <= 0:
         return []
-    done = []
-    for r in git_repos():
-        age = _last_fetch_age_s(r["path"])
-        if age is not None and age < window:
-            continue
+    due = [r for r in git_repos()
+           if (age := _last_fetch_age_s(r["path"])) is None or age >= window]
+    if not due:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(_FETCH_WORKERS, len(due))) as pool:
+        # A context per submit: `trace` names the run from a ContextVar, which no thread inherits.
+        futs = [pool.submit(contextvars.copy_context().run, _refresh_one, r) for r in due]
+        done = [r["name"] for r, f in zip(due, futs) if f.result()]
+    if done:
+        trace("WORKSPACE", f"refreshed remote refs: {', '.join(done)}")
+    return done
+
+
+def _refresh_one(r):
+    """Refresh one registered checkout. True when its refs are now current; never raises."""
+    try:
         if repos.is_managed(r["path"]):
             # Otto's OWN clone, so fetching refs is not enough: the reason it exists is that
             # `project_skills` and `conventions.digest` read files out of its WORKING TREE, and
             # a fetch leaves those at whatever the clone landed on. `repos.refresh` hard-resets
             # it — legal here and nowhere else, because nobody but Otto edits this copy.
-            if repos.refresh(r["path"]):
-                done.append(r["name"])
-            continue
+            return bool(repos.refresh(r["path"]))
         # --prune keeps deleted remote branches from lingering as phantom refs a later run reads.
         rc, _, err = _run(["git", "-C", r["path"], "fetch", "--quiet", "--prune", "origin"],
                           timeout=FETCH_TIMEOUT_S)
-        if rc == 0:
-            done.append(r["name"])
-        else:
-            trace("WORKSPACE", f"fetch of {r['name']} failed (using local refs): {err[:120]}")
-    if done:
-        trace("WORKSPACE", f"refreshed remote refs: {', '.join(done)}")
-    return done
+    except Exception as e:  # noqa: BLE001 - one repo's failure must not cost the others, or the run
+        rc, err = 1, str(e)
+    if rc != 0:
+        trace("WORKSPACE", f"fetch of {r['name']} failed (using local refs): {err[:120]}")
+    return rc == 0
 
 
 def _tracking_refspec(branch):
