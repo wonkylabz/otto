@@ -864,7 +864,7 @@ def _typed_args(args, schema):
             continue
         try:
             parsed = json.loads(value)
-        except ValueError:
+        except (ValueError, RecursionError):      # a model stuck on `[[[[…` costs a call, not the run
             continue
         if ("array" if isinstance(parsed, list) else "object") in _json_types(props.get(key)):
             out[key] = parsed

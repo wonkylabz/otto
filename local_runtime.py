@@ -29,6 +29,7 @@ served here — their OAuth lives inside Claude Code — so `engine.run_attempt`
 needs one on the Claude backend rather than letting it discover the gap one hallucinated call
 at a time. Caps that need a repo `.mcp.json` (`cap.mcp_config`) also stay on Claude.
 """
+import collections
 import fcntl
 import glob as globmod
 import html.parser
@@ -541,7 +542,7 @@ def _t_webfetch(args, cwd):
     url = args["url"]
     if not re.match(r"^https?://", url):
         raise ValueError("only http(s) URLs")
-    req = urllib.request.Request(url, headers={"User-Agent": "otto-local-runtime"})
+    req = urllib.request.Request(_ascii_url(url), headers={"User-Agent": "otto-local-runtime"})
     with urllib.request.urlopen(req, timeout=30) as r:
         raw, kind = r.read(_WEB_READ_BYTES), r.headers.get_content_type()
         charset, base = r.headers.get_content_charset() or "utf-8", r.geturl()
@@ -561,82 +562,155 @@ def _t_webfetch(args, cwd):
     return body
 
 
-_HTML_SKIP = {"script", "style", "svg", "template"}
-_HTML_LAST = {"nav", "footer", "header"}
+_HTML_SKIP = {"script", "style", "svg", "template", "noscript"}
+_HTML_REGIONS = {"nav", "header", "footer"}
 _HTML_INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i",
                 "img", "kbd", "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub",
                 "sup", "time", "u", "var", "wbr"}
+_MENU_CHARS = 1_000          # a <header> or <footer> longer than this is a menu, not a heading
+_PRE = {ord(" "): "\x00", ord("\t"): "\x01", ord("\r"): None}     # layout to keep, hidden from split()
+_UNPRE = {0: " ", 1: "\t"}
+
+
+def _ascii_url(url):
+    """`url` as a request can carry it: an address on a page may hold spaces or accents. Escapes
+    already in it are kept. ValueError when it is no address at all."""
+    parts = urllib.parse.urlsplit(url.strip())
+    host = parts.netloc if parts.netloc.isascii() else parts.netloc.encode("idna").decode()
+    path, query = (re.sub(r"[^\x21-\x7e]", lambda m: urllib.parse.quote(m[0]), p)
+                   for p in (parts.path, parts.query))
+    return urllib.parse.urlunsplit((parts.scheme, host, path, query, ""))
 
 
 class _PageText(html.parser.HTMLParser):
     """The readable half of a page: its text, one block per line, links as `[text](absolute url)`.
-    The site's own `<nav>`, `<header>` and `<footer>` go LAST, so a long menu is what truncation
-    drops, not the content. Inside an `<article>` they are its byline, and stay in place."""
+    Menus go LAST, so they are what truncation drops: every `<nav>`, and a `<header>` or `<footer>`
+    too long to be a heading or a byline."""
 
     def __init__(self, base):
         super().__init__()
-        self.base, self.main, self.menus = base, [], []
-        self.skipping = self.in_menu = self.in_article = 0
-        self.href, self.label, self.linked = None, [], set()
+        self.base, self.based = base, False
+        self.title, self.main, self.menus = [], [], []      # a part is text, or a (label, url) link
+        self.regions, self.open = [], collections.Counter()   # unclosed _HTML_REGIONS: (tag, parts)
+        self.skipping, self.templates = 0, []
+        self.in_title, self.pre = False, 0
+        self.link = None                     # the open <a>: (href, its name if it has no text, text)
 
-    def _put(self, text):
-        (self.menus if self.in_menu else self.main).append(text)
+    def _put(self, *parts):
+        (self.regions[-1][1] if self.regions else self.main).extend(parts)
 
-    def _end_link(self):
-        href, label = self.href, " ".join("".join(self.label).split())
-        self.href, self.label = None, []
-        if not href or not label:
-            return
+    def _put_link(self, href, label):
         try:
-            url = urllib.parse.urldefrag(urllib.parse.urljoin(self.base, href.strip())).url
+            url = _ascii_url(urllib.parse.urljoin(self.base, href.strip()))
         except ValueError:
             url = ""
-        # Once each: a header, a menu and a footer often repeat the same links.
-        if re.match(r"https?://", url) and url not in self.linked:
-            self.linked.add(url)
-            label = f"[{label}]({url})"
-        self._put(f" {label} ")
+        self._put((label, url) if re.match(r"https?://", url) else label)
+
+    def _end_link(self):
+        if self.link is None:
+            return
+        (href, name, text), self.link = self.link, None
+        text = "".join(text)
+        label = " ".join(text.split()) or " ".join(name.split())
+        if label:
+            self._put(" " if text[:1].isspace() else "")
+            self._put_link(href, label)
+            self._put(" " if text[-1:].isspace() else "")
+
+    def _end_region(self):
+        tag, parts = self.regions.pop()
+        self.open[tag] -= 1
+        size = sum(len(p) if isinstance(p, str) else len(p[0]) + len(p[1]) for p in parts)
+        if tag == "nav" or size > _MENU_CHARS:
+            self.menus += ["\n", *parts]
+        else:
+            self._put(*parts)
+        return tag
 
     def handle_starttag(self, tag, attrs):
+        attrs, self.in_title = {k: v or "" for k, v in attrs}, False
         if tag in _HTML_SKIP:
-            self.skipping += 1
+            # A declarative shadow root is the page's own text, shown without running any script.
+            hidden = tag != "template" or "shadowrootmode" not in attrs
+            if tag == "template":
+                self.templates.append(hidden)
+            self.skipping += hidden
         elif self.skipping:
             return
+        elif tag == "title":
+            self.in_title = True
+        elif tag == "base" and attrs.get("href") and not self.based:
+            self.base, self.based = urllib.parse.urljoin(self.base, attrs["href"].strip()), True
+        elif tag == "meta" and attrs.get("http-equiv", "").lower() == "refresh":
+            to = re.search(r"url\s*=\s*['\"]?([^'\"]+)", attrs.get("content", ""), re.I)
+            if to:
+                self._put_link(to[1], "This page redirects here")
+        elif tag in ("iframe", "frame") and attrs.get("src"):
+            self._put("\n")
+            self._put_link(attrs["src"], attrs.get("title") or "embedded page")
+            self._put("\n")
         elif tag == "a":
             self._end_link()
-            self.href = dict(attrs).get("href") or None
-        elif self.href:
-            self.label.append(" ")
-        else:
-            self.in_article += tag == "article"
-            self.in_menu += tag in _HTML_LAST and not self.in_article
-            if tag not in _HTML_INLINE:
-                self._put("\n")
+            if attrs.get("href"):
+                self.link = (attrs["href"], attrs.get("aria-label") or attrs.get("title") or "", [])
+        elif self.link:
+            self.link[2].append(f" {attrs.get('alt', '')} " if tag == "img" else
+                                "" if tag in _HTML_INLINE else " ")
+        elif tag not in _HTML_INLINE:
+            self._put("\n")
+            if tag in _HTML_REGIONS:
+                self.regions.append((tag, []))
+                self.open[tag] += 1
+            self.pre += tag == "pre"
 
     def handle_endtag(self, tag):
         if tag in _HTML_SKIP:
-            self.skipping = max(0, self.skipping - 1)
+            hidden = tag != "template" or bool(self.templates and self.templates.pop())
+            self.skipping = max(0, self.skipping - hidden)
         elif self.skipping:
             return
+        elif tag == "title":
+            self.in_title = False
         elif tag == "a":
             self._end_link()
-        elif self.href:
-            self.label.append(" ")
-        else:
-            if tag not in _HTML_INLINE:
-                self._put("\n")
-            if tag == "article":
-                self.in_article = max(0, self.in_article - 1)
-            elif tag in _HTML_LAST and not self.in_article:
-                self.in_menu = max(0, self.in_menu - 1)
+        elif self.open[tag] or (tag == "pre" and self.pre):      # opened outside any link, so an
+            self._end_link()                                     # open one was never closed
+            if tag == "pre":
+                self.pre -= 1
+            else:
+                while self._end_region() != tag:
+                    pass
+            self._put("\n")
+        elif self.link:
+            self.link[2].append("" if tag in _HTML_INLINE else " ")
+        elif tag not in _HTML_INLINE:
+            self._put("\n")
 
     def handle_data(self, data):
         if self.skipping:
             return
-        if self.href:
-            self.label.append(data)
+        if self.in_title:
+            self.title.append(data)
+        elif self.link:
+            self.link[2].append(data)
         else:
-            self._put(re.sub(r"\s+", " ", data))
+            self._put(data.translate(_PRE) if self.pre else re.sub(r"\s+", " ", data))
+
+    def text(self):
+        """Everything read so far, "" when that is nothing but a title."""
+        self._end_link()
+        for _tag, parts in self.regions:      # never closed, so the page itself may be inside
+            self.main += parts
+        self.regions, linked, out = [], set(), []
+        for part in [*self.main, "\n", *self.menus]:
+            if not isinstance(part, str):     # its address once, where it is read first
+                label, url = part
+                part = label if url in linked else f"[{label}]({url})"
+                linked.add(url)
+            out.append(part)
+        lines = [ln for raw in "".join(out).split("\n") if (ln := " ".join(raw.split()))]
+        title = " ".join("".join(self.title).split())
+        return "\n".join([title] * bool(title) + lines).translate(_UNPRE) if lines else ""
 
 
 def _page_text(markup, base):
@@ -646,9 +720,7 @@ def _page_text(markup, base):
     page = _PageText(base)
     page.feed(markup)
     page.close()
-    page._end_link()
-    lines = (" ".join(ln.split()) for ln in "".join(page.main + ["\n"] + page.menus).split("\n"))
-    return "\n".join(ln for ln in lines if ln)
+    return page.text()
 
 
 def _deny_guard(path, cwd=None):
@@ -913,34 +985,53 @@ class _RepeatGuard:
 class _GuessGuard:
     """Refuses a GUESSED address once fetching is going nowhere. The streak counts WebFetch
     failures in a row; at the limit only an address the model was SHOWN (the request, a page, any
-    tool output) or a site's front page is fetched, so a real link always works, and one page
-    that loads ends it. `_RepeatGuard` cannot see this loop: every guess is a new call."""
+    tool output), one that already loaded, or a site's front page is fetched, so a real link always
+    works, and one page that loads ends it. `_RepeatGuard` cannot see this loop: every guess is a
+    new call."""
 
     def __init__(self, limit):
-        self.limit, self.streak, self.refused = limit, 0, 0
+        self.limit, self.refused, self.loaded = limit, 0, set()
+        self.forget()
+
+    def forget(self):
+        self.streak = 0
 
     def refusal(self, name, args, messages):
         if name != "WebFetch" or self.limit <= 0 or self.streak < self.limit:
             return None
-        url = args.get("url") if isinstance(args, dict) else None
-        if not isinstance(url, str) or _shown(url, messages):
+        page = _address(args)
+        if page is None or "/" not in page or page in self.loaded or _shown(page, messages):
             return None
         self.refused += 1
         return config.GUESS_REFUSAL.format(streak=self.streak, refused=self.refused)
 
-    def record(self, name, out):
-        if name == "WebFetch":
-            self.streak = self.streak + 1 if isinstance(out, ToolError) else 0
+    def record(self, name, args, out):
+        if name != "WebFetch":
+            return
+        if isinstance(out, ToolError):
+            self.streak += 1
+        else:
+            self.streak = 0
+            self.loaded.add(_address(args))
 
 
-def _shown(url, messages):
-    """Is `url` a front page, or in anything the model was given rather than wrote? Compared
-    without its query, so paging or searching an address it was shown is not a guess."""
-    page = re.split(r"[?#]", url.strip(), maxsplit=1)[0].rstrip("/")
-    if re.fullmatch(r"https?://[^/]*", page):
-        return True
-    whole = re.compile(re.escape(page) + r"(?![\w%-])")      # not a longer name it is a prefix of
-    return any(whole.search(str(m.get("content") or "").replace("\\/", "/"))
+def _address(args):
+    """The page a WebFetch call names, spelled so two ways of writing it compare equal: no scheme,
+    `www.`, case, escapes or trailing slash. No query either, so paging or searching an address is
+    not a new one. None when the call names no address."""
+    url = args.get("url") if isinstance(args, dict) else None
+    if not isinstance(url, str):
+        return None
+    page = re.sub(r"^https?://(www\.)?", "", re.split(r"[?#]", url.strip().lower(), maxsplit=1)[0])
+    return urllib.parse.unquote(page).rstrip("/")
+
+
+def _shown(page, messages):
+    """Is `page` (an `_address`) in anything the model was given rather than wrote?"""
+    # Whole names only: not the tail of a longer host, nor the start of a longer path.
+    whole = re.compile(r"(?<![\w.-])(www\.)?" + re.escape(page) + r"(?![\w-])")
+    return any(whole.search(urllib.parse.unquote(
+                   str(m.get("content") or "").replace("\\/", "/")).lower())
                for m in messages if m.get("role") != "assistant")
 
 
@@ -1762,6 +1853,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 # every later resume of this session) must send.
                 messages = compacted
                 repeats.forget()       # old results were elided: re-reading one is not a loop
+                guesses.forget()       # ...and an address they showed is no longer there to find
             u = data.get("usage") or {}
             usage["input_tokens"] += u.get("prompt_tokens", 0) or 0
             usage["output_tokens"] += u.get("completion_tokens", 0) or 0
@@ -1890,7 +1982,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                     out = _run_tool(fn.get("name"), args, cwd, offered_names, mcp,
                                     bash_mode=bash_mode, bash_rules=bash_rules)
                     repeats.record(fn.get("name"), args, out)
-                    guesses.record(fn.get("name"), out)
+                    guesses.record(fn.get("name"), args, out)
                 messages.append({"role": "tool", "tool_call_id": tc.get("id"),
                                  "content": out})
                 block = {"type": "tool_result", "tool_use_id": tc.get("id"), "content": out}

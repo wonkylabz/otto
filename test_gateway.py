@@ -2218,7 +2218,7 @@ class LocalRuntimeTests(unittest.TestCase):
         self.assertEqual(out.split("\n"), [
             "What's on", "Events", "Two big ones & more", "By Sam",
             "[Jazz Friday](https://x.test/whats-on/jazz)", "Again Go Here",
-            "[Menu](https://x.test/menu)", "Contact"])
+            "Contact", "[Menu](https://x.test/menu)"])
 
     def test_a_cut_page_says_so_and_loses_its_menu_first(self):
         self._site({"https://x.test/a": "<nav>" + "<a href='/m'>MENU</a>" * 900 + "</nav><p>"
@@ -2234,14 +2234,69 @@ class LocalRuntimeTests(unittest.TestCase):
                          "<urlset><loc>https://x.test/p</loc></urlset>")
 
     def test_a_page_with_no_text_is_a_failed_fetch(self):
-        self._site({"https://x.test/app": "<body><div id=root></div><script>go()</script></body>"})
+        self._site({"https://x.test/app": "<title>My App</title><noscript>You need to enable "
+                    "JavaScript.</noscript><div id=root></div><script>go()</script>"})
         out = local_runtime._t_webfetch({"url": "https://x.test/app"}, None)
         self.assertIsInstance(out, local_runtime.ToolError)
         self.assertIn("JavaScript", out)
 
+    def _text(self, markup, base="https://x.test/"):
+        return local_runtime._page_text(markup, base).split("\n")
+
+    def test_a_link_keeps_its_address_where_it_is_read_first(self):
+        """Its first copy in the markup is the menu's, which is moved last and cut first."""
+        self.assertEqual(self._text("<nav><a href='/e'>Events</a></nav><p>See <a href='/e'>all "
+                                    "events</a>.</p>"),
+                         ["See [all events](https://x.test/e).", "Events"])
+
+    def test_code_keeps_its_lines_and_indentation(self):
+        self.assertEqual(self._text("<p>a\n  b</p><pre>def f(x):\r\n    if <a href='/x'>x</a>:\n"
+                                    "\treturn  1</pre><p>c\n  d</p>"),
+                         ["a b", "def f(x):", "    if [x](https://x.test/x):", "\treturn  1", "c d"])
+
+    def test_links_are_ones_the_tool_can_fetch(self):
+        asked = self._site({"https://x.test/caf%C3%A9%20b?q=%C3%A9": "<p>ok</p>",
+                            "https://xn--bcher-kva.test/": "<p>books</p>"})
+        self.assertEqual(self._text("<base href='https://y.test/app/'><base href='/no/'>"
+                                    "<a href='p'>P</a> <a href='https://x.test/café b?q=é'>C</a> "
+                                    "<a href='https://x.test/%41'>A</a> <a href='http://[bad'>B</a>"),
+                         ["[P](https://y.test/app/p) [C](https://x.test/caf%C3%A9%20b?q=%C3%A9) "
+                          "[A](https://x.test/%41) B"])
+        self.assertEqual(local_runtime._t_webfetch({"url": "https://x.test/café b?q=é"}, None), "ok")
+        self.assertEqual(local_runtime._t_webfetch({"url": "https://bücher.test/"}, None), "books")
+        self.assertEqual(len(asked), 2)
+
+    def test_a_link_made_of_a_picture_is_named_by_it(self):
+        self.assertEqual(self._text("<h2>Tonight</h2><a href='/e/1'><img alt='Jazz night'></a>"
+                                    "<p><a href='/e/2' aria-label='Folk'><svg></svg></a></p>"
+                                    "<a href='/e/3'><img></a>"),
+                         ["Tonight", "[Jazz night](https://x.test/e/1)", "[Folk](https://x.test/e/2)"])
+
+    def test_a_heading_stays_with_its_text_and_a_long_menu_does_not(self):
+        self.assertEqual(self._text("<header><div>" + "<a href='/l'>Language</a> " * 200 + "</div></header>"
+                                    "<main><header><h1>Jazz</h1><p>Fri 8pm</p></header><p>body</p>"
+                                    "<section><header>Install</header>run x</section></main>")[:5],
+                         ["Jazz", "Fri 8pm", "body", "Install", "run x"])
+        self.assertEqual(self._text("<nav>menu<p>the page, in a menu never closed</p>"),
+                         ["menu", "the page, in a menu never closed"])
+        self.assertEqual(self._text("<nav><a href='/m'>menu</nav><p>page</p>"),
+                         ["page", "[menu](https://x.test/m)"])
+
+    def test_a_page_that_only_points_elsewhere_says_where(self):
+        self.assertEqual(self._text("<meta http-equiv=Refresh content=\"0; URL='/en/'\">"),
+                         ["[This page redirects here](https://x.test/en/)"])
+        self.assertEqual(self._text("<noscript><iframe src='https://ads.test'></iframe></noscript>"
+                                    "<iframe src='https://t.test/list'></iframe>"),
+                         ["[embedded page](https://t.test/list)"])
+
+    def test_server_rendered_components_are_read(self):
+        self.assertEqual(self._text("<x-a><template shadowrootmode=open><h1>Text</h1><template>no"
+                                    "</template></template></x-a><template>no</template>"), ["Text"])
+
     def test_hostile_markup_is_parsed_in_linear_time(self):
         """The parse runs in the worker's own process, with no timeout around it."""
-        for piece in ("<", "<!--", "<a ", "</", "<![CDATA[", "<a href=\"", "<div>", "&"):
+        for piece in ("<", "<!--", "<a ", "</", "<![CDATA[", "<a href=\"", "<div>", "&", "<header>x",
+                      "<nav></header>", "<pre> ", "<a href=/x>y</a>"):
             with self.subTest(piece):
                 t0 = time.process_time()
                 local_runtime._page_text((piece * 1_000_000)[:local_runtime._WEB_READ_BYTES],
@@ -2268,14 +2323,36 @@ class LocalRuntimeTests(unittest.TestCase):
                          "identical refusals would loop too")
         self.assertEqual(len(asked), len(res) - 3, "a refused fetch never went out")
 
+    def test_a_compacted_history_does_not_make_a_real_link_a_guess(self):
+        """The page that showed the address is elided, and only the model's own words still hold it."""
+        self._site({})
+        real, n = local_runtime._chat_step, []
+
+        def step(m, body, *a, **kw):
+            data, compacted = real(m, body, *a, **kw)
+            n.append(1)
+            return data, (list(body["messages"]) if len(n) == 7 else compacted)
+        with mock.patch.object(local_runtime, "_chat_step", step):
+            res = self._loop([self._fetch(f"https://x.test/{i}") for i in range(9)],
+                             tools=config.READ_TOOLS)
+        self.assertEqual(["is a guess" in r for r in res], [False] * 5 + [True] + [False] * 3)
+
     def test_a_front_page_and_an_address_from_the_request_always_run(self):
         messages = [{"role": "system", "content": "docs: https://d.test/guide."},
+                    {"role": "user", "content": "summarise Example.com/Blog/post, www.w.test/p and "
+                                                "https://x.test/caf%C3%A9"},
                     {"role": "user", "content": [{"type": "text", "text": "read https://x.test/a/b/"}]},
                     {"role": "assistant", "content": "I will try https://x.test/mine"},
                     {"role": "tool", "content": '{"url": "https:\\/\\/j.test\\/p"}'}]
         guard = local_runtime._GuessGuard(1)
-        guard.record("WebFetch", local_runtime.ToolError("Error: 404"))
-        for url, runs in (("https://x.test/a/b", True), ("https://x.test/a", True),
+        guard.record("WebFetch", {"url": "https://api.test/search?q=a"}, "found")
+        guard.record("WebFetch", {"url": "https://api.test/dead"}, local_runtime.ToolError("Error: 404"))
+        for url, runs in (("https://example.com/blog/post", True), ("https://w.test/p", True),
+                          ("http://www.x.test/a/b", True), ("https://x.test/café", True),
+                          ("https://api.test/search?q=b", True), ("https://api.test/dead", False),
+                          ("https://ample.com/blog/post", False),
+                          ("https://e.example.com/blog/post", False),
+                          ("https://x.test/a/b", True), ("https://x.test/a", True),
                           ("https://d.test/guide", True), ("https://j.test/p#s", True),
                           ("https://new.test", True), ("https://new.test/?q=1", True),
                           ("https://x.test/mine", False), ("https://x.test/a/bc", False),
@@ -2285,10 +2362,10 @@ class LocalRuntimeTests(unittest.TestCase):
         for args in (None, "x", ["x"], {}, {"url": None}, {"url": 3}):
             self.assertIsNone(guard.refusal("WebFetch", args, messages))
         self.assertIsNone(guard.refusal("Bash", {"url": "https://x.test/mine"}, messages))
-        guard.record("Bash", "fine")
+        guard.record("Bash", {"command": "x"}, "fine")
         self.assertIsNotNone(guard.refusal("WebFetch", {"url": "https://x.test/mine"}, messages),
                              "only a fetch that works ends the streak")
-        guard.record("WebFetch", "text")
+        guard.record("WebFetch", {"url": "https://z.test/"}, "text")
         self.assertIsNone(guard.refusal("WebFetch", {"url": "https://x.test/mine"}, messages))
 
     def test_the_guess_limit_can_be_switched_off(self):
@@ -7315,6 +7392,8 @@ class LocalMcpPoolTests(unittest.TestCase):
         for same in ({"domain": "light"}, {"domain": "[not json"}, {"domain": '{"a": 1}'},
                      {"domain": ["light"]}, {"data": "[1]"}):
             self.assertEqual(mcp_client._typed_args(same, schema), same)
+        deep = {"domain": "[" * 100_000}
+        self.assertEqual(mcp_client._typed_args(deep, schema), deep)
         for args, bad in (({"domain": "[1]"}, None), ({"domain": "[1]"}, {"properties": None}),
                           (["x"], schema), (None, schema)):
             self.assertEqual(mcp_client._typed_args(args, bad), args)
