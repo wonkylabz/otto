@@ -548,7 +548,7 @@ def _t_webfetch(args, cwd):
         charset, base = r.headers.get_content_charset() or "utf-8", r.geturl()
     try:
         body = raw.decode(charset, errors="replace")
-    except LookupError:                       # a charset Python has no codec for
+    except (LookupError, ValueError):         # no such codec, or `undefined`, which only raises
         body = raw.decode("utf-8", errors="replace")
     if kind in ("text/html", "application/xhtml+xml"):
         body = _page_text(body, base)
@@ -575,8 +575,12 @@ _UNPRE = {0: " ", 1: "\t"}
 def _ascii_url(url):
     """`url` as a request can carry it: an address on a page may hold spaces or accents. Escapes
     already in it are kept. ValueError when it is no address at all."""
+    def label(m):
+        # Python's codec follows the 2003 rules, where these letters name ANOTHER site: ß -> ss.
+        kept = re.search("[ßς]", m[0])
+        return "xn--" + m[0].lower().encode("punycode").decode() if kept else m[0].encode("idna").decode()
     parts = urllib.parse.urlsplit(url.strip())
-    host = parts.netloc if parts.netloc.isascii() else parts.netloc.encode("idna").decode()
+    host = re.sub(r"[^.:@]*[^\x00-\x7f][^.:@]*", label, parts.netloc)
     path, query = (re.sub(r"[^\x21-\x7e]", lambda m: urllib.parse.quote(m[0]), p)
                    for p in (parts.path, parts.query))
     return urllib.parse.urlunsplit((parts.scheme, host, path, query, ""))
@@ -599,12 +603,19 @@ class _PageText(html.parser.HTMLParser):
     def _put(self, *parts):
         (self.regions[-1][1] if self.regions else self.main).extend(parts)
 
-    def _put_link(self, href, label):
+    def _url(self, href):
+        """`href` as an address the tool can fetch, "" when it is not one."""
         try:
             url = _ascii_url(urllib.parse.urljoin(self.base, href.strip()))
         except ValueError:
-            url = ""
-        self._put((label, url) if re.match(r"https?://", url) else label)
+            return ""
+        return url if re.match(r"https?://", url) else ""
+
+    def _put_pointer(self, label, href):
+        """A page this one only points at. Nothing without an address: a blank helper frame would
+        make an empty page look read."""
+        if url := self._url(href):
+            self._put("\n", (label, url), "\n")
 
     def _end_link(self):
         if self.link is None:
@@ -614,8 +625,8 @@ class _PageText(html.parser.HTMLParser):
         label = " ".join(text.split()) or " ".join(name.split())
         if label:
             self._put(" " if text[:1].isspace() else "")
-            self._put_link(href, label)
-            self._put(" " if text[-1:].isspace() else "")
+            url = self._url(href)
+            self._put((label, url) if url else label, " " if text[-1:].isspace() else "")
 
     def _end_region(self):
         tag, parts = self.regions.pop()
@@ -640,15 +651,13 @@ class _PageText(html.parser.HTMLParser):
         elif tag == "title":
             self.in_title = True
         elif tag == "base" and attrs.get("href") and not self.based:
-            self.base, self.based = urllib.parse.urljoin(self.base, attrs["href"].strip()), True
+            self.base, self.based = self._url(attrs["href"]) or self.base, True
         elif tag == "meta" and attrs.get("http-equiv", "").lower() == "refresh":
             to = re.search(r"url\s*=\s*['\"]?([^'\"]+)", attrs.get("content", ""), re.I)
             if to:
-                self._put_link(to[1], "This page redirects here")
+                self._put_pointer("This page redirects here", to[1])
         elif tag in ("iframe", "frame") and attrs.get("src"):
-            self._put("\n")
-            self._put_link(attrs["src"], attrs.get("title") or "embedded page")
-            self._put("\n")
+            self._put_pointer(attrs.get("title") or "embedded page", attrs["src"])
         elif tag == "a":
             self._end_link()
             if attrs.get("href"):
@@ -708,9 +717,10 @@ class _PageText(html.parser.HTMLParser):
                 part = label if url in linked else f"[{label}]({url})"
                 linked.add(url)
             out.append(part)
-        lines = [ln for raw in "".join(out).split("\n") if (ln := " ".join(raw.split()))]
+        lines = [" ".join(raw.split()).translate(_UNPRE) for raw in "".join(out).split("\n")]
+        lines = [ln for ln in lines if ln.strip()]
         title = " ".join("".join(self.title).split())
-        return "\n".join([title] * bool(title) + lines).translate(_UNPRE) if lines else ""
+        return "\n".join([title] * bool(title) + lines) if lines else ""
 
 
 def _page_text(markup, base):
@@ -1022,17 +1032,33 @@ def _address(args):
     url = args.get("url") if isinstance(args, dict) else None
     if not isinstance(url, str):
         return None
-    page = re.sub(r"^https?://(www\.)?", "", re.split(r"[?#]", url.strip().lower(), maxsplit=1)[0])
-    return urllib.parse.unquote(page).rstrip("/")
+    page = _folded(re.split(r"[?#]", url.strip(), maxsplit=1)[0])
+    return re.sub(r"^https?://(www\.)?", "", page).rstrip("/")
+
+
+def _folded(text):
+    """Unescaped, THEN lowercased: `%C3%89` holds a capital the other order leaves in."""
+    return urllib.parse.unquote(text).lower()
 
 
 def _shown(page, messages):
-    """Is `page` (an `_address`) in anything the model was given rather than wrote?"""
+    """Is `page` (an `_address`) in anything the model was given rather than wrote? Its path alone
+    counts where a tool's output holds it as a value: an API and raw HTML both write a link so."""
+    host, _, path = page.partition("/")
     # Whole names only: not the tail of a longer host, nor the start of a longer path.
-    whole = re.compile(r"(?<![\w.-])(www\.)?" + re.escape(page) + r"(?![\w-])")
-    return any(whole.search(urllib.parse.unquote(
-                   str(m.get("content") or "").replace("\\/", "/")).lower())
-               for m in messages if m.get("role") != "assistant")
+    whole = re.compile(rf"""(?:(?<![\w.-])(?:www\.)?{re.escape(host)}|(?<=["'(=])){re.escape("/" + path)}"""
+                       r"(?![\w-])")
+    for m in messages:
+        if m.get("role") == "assistant":
+            continue
+        content = m.get("content") or ""
+        if isinstance(content, list):         # a request with a picture attached
+            content = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
+        # A tool's JSON is searched as text, so its escapes are still in it.
+        plain = re.sub(r"\\[nrt]", " ", str(content).replace("\\/", "/"))
+        if whole.search(_folded(plain)):
+            return True
+    return False
 
 
 _EDIT_TOOLS = ("Edit", "Write")

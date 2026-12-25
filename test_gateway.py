@@ -2228,10 +2228,12 @@ class LocalRuntimeTests(unittest.TestCase):
         self.assertRegex(out, r"\(truncated: the first 8000 of \d+ characters\)$")
 
     def test_a_non_html_body_is_returned_as_it_is(self):
-        self._site({"https://x.test/s.xml": "<urlset><loc>https://x.test/p</loc></urlset>"},
-                   kind="application/xml; charset=no-such-codec")
-        self.assertEqual(local_runtime._t_webfetch({"url": "https://x.test/s.xml"}, None),
-                         "<urlset><loc>https://x.test/p</loc></urlset>")
+        for charset in ("no-such-codec", "undefined", "idna"):       # the last two only ever raise
+            with self.subTest(charset):
+                self._site({"https://x.test/s.xml": "<urlset><loc>https://x.test/p</loc></urlset>"},
+                           kind=f"application/xml; charset={charset}")
+                self.assertEqual(local_runtime._t_webfetch({"url": "https://x.test/s.xml"}, None),
+                                 "<urlset><loc>https://x.test/p</loc></urlset>")
 
     def test_a_page_with_no_text_is_a_failed_fetch(self):
         self._site({"https://x.test/app": "<title>My App</title><noscript>You need to enable "
@@ -2265,6 +2267,25 @@ class LocalRuntimeTests(unittest.TestCase):
         self.assertEqual(local_runtime._t_webfetch({"url": "https://x.test/café b?q=é"}, None), "ok")
         self.assertEqual(local_runtime._t_webfetch({"url": "https://bücher.test/"}, None), "books")
         self.assertEqual(len(asked), 2)
+        self.assertEqual(self._text("<base href='https://[[host]]/'><a href='p'>P</a>"),
+                         ["[P](https://x.test/p)"], "a broken base is no base")
+        for url, sent in (("https://straße.test/a", "https://xn--strae-oqa.test/a"),  # not strasse
+                          ("https://пример.рф:8080/", "https://xn--e1afmkfd.xn--p1ai:8080/")):
+            self.assertEqual(local_runtime._ascii_url(url), sent)
+
+    def test_a_link_the_tool_printed_is_never_a_guess(self):
+        """The guard searches text the tool itself wrote, so the two must spell an address alike."""
+        for href in ("/École", "/%C3%89cole", "/Ünï/Çok?q=É#É", "/a b", "/Foo_(bar)", "/100%", "/a%2Fb",
+                     "//www.Y.test/P/", "HTTP://X.TEST/Q", "/a'b", "/x.html", "https://straße.test/ß",
+                     "/Москва", "/a+b", "/%E9", "/a&amp;b", "/~me/", "/a//b"):
+            with self.subTest(href):
+                page = local_runtime._page_text(f'<a href="{href}">L</a>', "https://x.test/")
+                url = re.search(r"\[L\]\((.*)\)$", page)[1]
+                guard = local_runtime._GuessGuard(1)
+                guard.record("WebFetch", {}, local_runtime.ToolError("Error: 404"))
+                shown = [{"role": "tool", "content": page}]
+                self.assertIsNone(guard.refusal("WebFetch", {"url": url}, shown))
+                self.assertIsNotNone(guard.refusal("WebFetch", {"url": url + "x"}, []))
 
     def test_a_link_made_of_a_picture_is_named_by_it(self):
         self.assertEqual(self._text("<h2>Tonight</h2><a href='/e/1'><img alt='Jazz night'></a>"
@@ -2288,6 +2309,9 @@ class LocalRuntimeTests(unittest.TestCase):
         self.assertEqual(self._text("<noscript><iframe src='https://ads.test'></iframe></noscript>"
                                     "<iframe src='https://t.test/list'></iframe>"),
                          ["[embedded page](https://t.test/list)"])
+        # ...and one that points nowhere is as unreadable as it was.
+        self.assertEqual(self._text("<title>App</title><iframe src='about:blank'></iframe><iframe "
+                                    "src='javascript:0'></iframe><pre> \t </pre>"), [""])
 
     def test_server_rendered_components_are_read(self):
         self.assertEqual(self._text("<x-a><template shadowrootmode=open><h1>Text</h1><template>no"
@@ -2342,6 +2366,9 @@ class LocalRuntimeTests(unittest.TestCase):
                     {"role": "user", "content": "summarise Example.com/Blog/post, www.w.test/p and "
                                                 "https://x.test/caf%C3%A9"},
                     {"role": "user", "content": [{"type": "text", "text": "read https://x.test/a/b/"}]},
+                    {"role": "user", "content": [{"type": "text", "text": "read\nl.test/line"}]},
+                    {"role": "tool", "content": json.dumps({"t": "see\nk.test/line", "u": "/ev/jazz-42"})},
+                    {"role": "tool", "content": "<a href='/raw/page?x=1'>x</a> or /loose/path"},
                     {"role": "assistant", "content": "I will try https://x.test/mine"},
                     {"role": "tool", "content": '{"url": "https:\\/\\/j.test\\/p"}'}]
         guard = local_runtime._GuessGuard(1)
@@ -2350,6 +2377,9 @@ class LocalRuntimeTests(unittest.TestCase):
         for url, runs in (("https://example.com/blog/post", True), ("https://w.test/p", True),
                           ("http://www.x.test/a/b", True), ("https://x.test/café", True),
                           ("https://api.test/search?q=b", True), ("https://api.test/dead", False),
+                          ("https://l.test/line", True), ("https://k.test/line", True),
+                          ("https://x.test/ev/jazz-42", True), ("https://x.test/raw/page", True),
+                          ("https://x.test/ev/jazz-4", False), ("https://x.test/loose/path", False),
                           ("https://ample.com/blog/post", False),
                           ("https://e.example.com/blog/post", False),
                           ("https://x.test/a/b", True), ("https://x.test/a", True),
