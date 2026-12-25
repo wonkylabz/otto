@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.19.3] - 2026-12-25
+
 ### Added
 
 - **Run the memory clean-up whenever you want.** Admin → Runtime settings → Memory & knowledge has a **run now** button under the hours between clean-ups. It checks the whole memory straight away, even with automatic clean-ups turned off, and says what it did when it ends. The next automatic one is counted from it. It uses as many model calls as an automatic one. Only one runs at a time, and none starts while Otto is paused. Restart the server and the worker, and reload the page, to pick it up.
@@ -976,7 +978,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.2...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.3...HEAD
+[0.19.3]: https://github.com/wonkylabz/otto/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/wonkylabz/otto/compare/v0.19.1...v0.19.2
 [0.19.1]: https://github.com/wonkylabz/otto/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/wonkylabz/otto/compare/v0.18.4...v0.19.0
