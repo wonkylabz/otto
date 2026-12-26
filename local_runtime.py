@@ -568,6 +568,7 @@ _HTML_REGIONS = {"nav", "header", "footer"}
 _HTML_INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i",
                 "img", "kbd", "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub",
                 "sup", "time", "u", "var", "wbr"}
+_PAGE_PARSE_S = 5            # real pages take well under one
 _MENU_CHARS = 1_000          # a <header> or <footer> longer than this is a menu, not a heading
 _PRE = {ord(" "): "\x00", ord("\t"): "\x01", ord("\r"): None}     # layout to keep, hidden from split()
 _UNPRE = {0: " ", 1: "\t"}
@@ -600,6 +601,7 @@ class _PageText(html.parser.HTMLParser):
         self.skipping, self.templates = 0, []
         self.in_title, self.pre = False, 0
         self.link = None                     # the open <a>: (href, its name if it has no text, text)
+        self.deadline = time.monotonic() + _PAGE_PARSE_S
 
     def _put(self, *parts):
         (self.regions[-1][1] if self.regions else self.main).extend(parts)
@@ -697,6 +699,10 @@ class _PageText(html.parser.HTMLParser):
             self._put("\n")
 
     def handle_data(self, data):
+        # Every tag the parser gives up on lands here, and before 3.12.12 each one rescans the rest
+        # of the page: 1 MB of unclosed tags held the worker for over an hour.
+        if time.monotonic() > self.deadline:
+            raise TimeoutError
         if self.skipping:
             return
         if self.in_title:
@@ -728,10 +734,14 @@ def _page_text(markup, base):
     """`markup` as text a model can read, "" when it holds none. The head of a modern page is tens
     of KB of script, so the raw first 8 KB carried no content at all and the model, seeing no
     links either, guessed addresses until its budget ran out."""
-    page = _PageText(base)
-    page.feed(markup)
-    page.close()
-    return page.text()
+    page, cut = _PageText(base), ""
+    try:
+        page.feed(markup)
+        page.close()
+    except (TimeoutError, AssertionError):       # out of time, or markup an older parser refuses
+        cut = "\n… (cut short: the rest of this page's markup could not be read)"
+    text = page.text()
+    return text and text + cut
 
 
 def _deny_guard(path, cwd=None):

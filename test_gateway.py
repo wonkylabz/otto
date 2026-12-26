@@ -2321,7 +2321,8 @@ class LocalRuntimeTests(unittest.TestCase):
                                     "</template></template></x-a><template>no</template>"), ["Text"])
 
     def test_hostile_markup_is_parsed_in_linear_time(self):
-        """The parse runs in the worker's own process, with no timeout around it."""
+        """The parse runs in the worker's own process, with no timeout around it but its own."""
+        self.enterContext(mock.patch.object(local_runtime, "_PAGE_PARSE_S", 1))
         for piece in ("<", "<!--", "<a ", "</", "<![CDATA[", "<a href=\"", "<div>", "&", "<header>x",
                       "<nav></header>", "<pre> ", "<a href=/x>y</a>"):
             with self.subTest(piece):
@@ -2329,6 +2330,15 @@ class LocalRuntimeTests(unittest.TestCase):
                 local_runtime._page_text((piece * 1_000_000)[:local_runtime._WEB_READ_BYTES],
                                          "https://x.test/")
                 self.assertLess(time.process_time() - t0, 15)
+
+    def test_a_parse_that_runs_out_of_time_keeps_what_it_read(self):
+        """Which markup is slow depends on the Python version, so the clock is what is faked."""
+        clock = itertools.count()
+        with mock.patch.object(local_runtime.time, "monotonic", lambda: next(clock)):
+            lines = self._text("".join(f"<p>line {i}</p>" for i in range(50)))
+        self.assertEqual(lines[0], "line 0")
+        self.assertLess(len(lines), 10)
+        self.assertIn("cut short", lines[-1])
 
     def test_guessed_addresses_are_refused_after_a_run_of_failures(self):
         """A run guessed 35 dead addresses in a row, each its own turn: the repeat guard never
