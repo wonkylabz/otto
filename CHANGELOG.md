@@ -11,6 +11,16 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A new chat starts answering sooner.** Before the model starts, Otto brings your registered repos up to date, at most every 15 minutes. It did this one repo at a time, so with ten repos each new chat could wait about 15 seconds, even for a question that had nothing to do with code. It now updates up to eight at once. Restart the worker to pick it up.
+
+### Fixed
+
+- **A local model can now read the web pages it opens.** It was given the first 8,000 characters of a page's raw code, which on most modern sites is scripts and no content. It now gets the page's text, with the links it can follow, and is told when a page was cut short or needs JavaScript to show anything. Restart the worker to pick it up.
+- **A local model no longer keeps guessing web addresses.** With nothing readable to go on, one run tried 35 dead addresses in a row. After five failed pages in a row, it can only open addresses it has actually been shown, or a site's front page, until one loads. To change the limit, set `OTTO_LOCAL_FETCH_FAIL_LIMIT` (`0` = off). Restart the worker to pick it up.
+- **A local model's lists now reach MCP tools as lists.** It often sends a list as text, such as `"[\"light\"]"`. The tool then searched for that exact text, found nothing, and the model wasted a turn. Home Assistant lookups by several domains were the common case. Restart the worker to pick it up.
+
 ## [0.19.3] - 2026-12-25
 
 ### Added

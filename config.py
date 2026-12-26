@@ -1109,6 +1109,15 @@ REPEAT_REFUSAL = (
     "and you have already made this exact call: its result is above and has not changed. Use it. "
     "Move on to something you have not checked yet, or write your final report. If you are waiting "
     "for something to change, put a `sleep` in the command.")
+# WebFetch failures in a row before a local run may only fetch addresses it was shown; 0 disables.
+# One run guessed 35 dead addresses in a row, each its own model turn, until the supervisor's
+# first look at 120s.
+LOCAL_FETCH_FAIL_LIMIT = int(os.environ.get("OTTO_LOCAL_FETCH_FAIL_LIMIT", "5"))
+GUESS_REFUSAL = (
+    "Error: not fetched (guess {refused}). Your last {streak} page fetches failed, and this address "
+    "is in nothing you have been shown, so it is a guess. Fetch a link from a page you have read, or "
+    "a site's front page, or use another tool. Otherwise write your final report from what you have, "
+    "and say what you could not reach.")
 LOCAL_TOOL_TIMEOUT_S = float(os.environ.get("OTTO_LOCAL_TOOL_TIMEOUT_S", "120"))
 # TRANSIENT-availability backoff for the local runtime: a 502/503/504 or a connection-level
 # error means the server is momentarily loading/restarting/overloaded ("try again later"),

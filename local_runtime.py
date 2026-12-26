@@ -29,8 +29,10 @@ served here — their OAuth lives inside Claude Code — so `engine.run_attempt`
 needs one on the Claude backend rather than letting it discover the gap one hallucinated call
 at a time. Caps that need a repo `.mcp.json` (`cap.mcp_config`) also stay on Claude.
 """
+import collections
 import fcntl
 import glob as globmod
+import html.parser
 import http.client
 import io
 import json
@@ -48,6 +50,7 @@ import termios
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
@@ -74,6 +77,7 @@ _TOOL_OUT_CHARS = 16_000
 _SKILL_CHARS = 24_000     # a skill is instructions, not output: bounded like an inlined cap
 _READ_MAX_LINES = 2_000
 _WEB_MAX_CHARS = 8_000
+_WEB_READ_BYTES = 1_000_000   # raw page: its text can start well past the first 200 KB of markup
 _MAX_CONTINUATIONS = 3   # stitch at most this many max_tokens-cut final answers
 
 
@@ -145,7 +149,9 @@ _TOOL_SCHEMAS = {
     "Glob": {"description": "List files matching a glob pattern (supports **).",
              "parameters": {"type": "object", "properties": {
                  "pattern": {"type": "string"}}, "required": ["pattern"]}},
-    "WebFetch": {"description": "HTTP GET a URL and return the (truncated) body text.",
+    "WebFetch": {"description": "HTTP GET a URL and return its readable text, truncated. A page's "
+                                "links are listed as [text](url): follow those rather than "
+                                "guessing addresses.",
                  "parameters": {"type": "object", "properties": {
                      "url": {"type": "string"}}, "required": ["url"]}},
     "Skill": {"description": "Load a skill's instructions by name (e.g. `k8s-health` or "
@@ -536,10 +542,206 @@ def _t_webfetch(args, cwd):
     url = args["url"]
     if not re.match(r"^https?://", url):
         raise ValueError("only http(s) URLs")
-    req = urllib.request.Request(url, headers={"User-Agent": "otto-local-runtime"})
+    req = urllib.request.Request(_ascii_url(url), headers={"User-Agent": "otto-local-runtime"})
     with urllib.request.urlopen(req, timeout=30) as r:
-        body = r.read(200_000).decode("utf-8", errors="replace")
-    return body[:_WEB_MAX_CHARS]
+        raw, kind = r.read(_WEB_READ_BYTES), r.headers.get_content_type()
+        charset, base = r.headers.get_content_charset() or "utf-8", r.geturl()
+    try:
+        body = raw.decode(charset, errors="replace")
+    except (LookupError, ValueError):         # no such codec, or `undefined`, which only raises
+        body = raw.decode("utf-8", errors="replace")
+    body = body.removeprefix("\ufeff")        # a byte order mark is not text to read
+    if kind in ("text/html", "application/xhtml+xml"):
+        body = _page_text(body, base)
+        if not body:
+            return ToolError(
+                "Error: the page loaded but holds no readable text. It is probably drawn by "
+                "JavaScript, which this tool does not run, so other addresses on the same site "
+                "will likely read the same: use a different source.")
+    if len(body) > _WEB_MAX_CHARS:
+        body = body[:_WEB_MAX_CHARS] + f"\n… (truncated: the first {_WEB_MAX_CHARS} of {len(body)} characters)"
+    return body
+
+
+_HTML_SKIP = {"script", "style", "svg", "template", "noscript"}
+_HTML_REGIONS = {"nav", "header", "footer"}
+_HTML_INLINE = {"a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "font", "i",
+                "img", "kbd", "label", "mark", "q", "s", "samp", "small", "span", "strong", "sub",
+                "sup", "time", "u", "var", "wbr"}
+_PAGE_PARSE_S = 5            # real pages take well under one
+_MENU_CHARS = 1_000          # a <header> or <footer> longer than this is a menu, not a heading
+_PRE = {ord(" "): "\x00", ord("\t"): "\x01", ord("\r"): None}     # layout to keep, hidden from split()
+_UNPRE = {0: " ", 1: "\t"}
+
+
+def _ascii_url(url):
+    """`url` as a request can carry it: an address on a page may hold spaces or accents. Escapes
+    already in it are kept. ValueError when it is no address at all."""
+    def label(m):
+        # Python's codec follows the 2003 rules, where these letters name ANOTHER site: ß -> ss.
+        kept = re.search("[ßς]", m[0])
+        return "xn--" + m[0].lower().encode("punycode").decode() if kept else m[0].encode("idna").decode()
+    parts = urllib.parse.urlsplit(url.strip())
+    host = re.sub(r"[^.:@]*[^\x00-\x7f][^.:@]*", label, parts.netloc)
+    path, query = (re.sub(r"[^\x21-\x7e]", lambda m: urllib.parse.quote(m[0]), p)
+                   for p in (parts.path, parts.query))
+    return urllib.parse.urlunsplit((parts.scheme, host, path, query, ""))
+
+
+class _PageText(html.parser.HTMLParser):
+    """The readable half of a page: its text, one block per line, links as `[text](absolute url)`.
+    Menus go LAST, so they are what truncation drops: every `<nav>`, and a `<header>` or `<footer>`
+    too long to be a heading or a byline."""
+
+    def __init__(self, base):
+        super().__init__()
+        self.base, self.based = base, False
+        self.title, self.main, self.menus = [], [], []      # a part is text, or a (label, url) link
+        self.regions, self.open = [], collections.Counter()   # unclosed _HTML_REGIONS: (tag, parts)
+        self.skipping, self.templates = 0, []
+        self.in_title, self.pre = False, 0
+        self.link = None                     # the open <a>: (href, its name if it has no text, text)
+        self.deadline = time.monotonic() + _PAGE_PARSE_S
+
+    def _put(self, *parts):
+        (self.regions[-1][1] if self.regions else self.main).extend(parts)
+
+    def _url(self, href):
+        """`href` as an address the tool can fetch, "" when it is not one."""
+        try:
+            url = _ascii_url(urllib.parse.urljoin(self.base, href.strip()))
+        except ValueError:
+            return ""
+        return url if re.match(r"https?://", url) else ""
+
+    def _put_pointer(self, label, href):
+        """A page this one only points at. Nothing without an address: a blank helper frame would
+        make an empty page look read."""
+        if url := self._url(href):
+            self._put("\n", (label, url), "\n")
+
+    def _end_link(self):
+        if self.link is None:
+            return
+        (href, name, text), self.link = self.link, None
+        text = "".join(text)
+        label = " ".join(text.split()) or " ".join(name.split())
+        if label:
+            self._put(" " if text[:1].isspace() else "")
+            url = self._url(href)
+            self._put((label, url) if url else label, " " if text[-1:].isspace() else "")
+
+    def _end_region(self):
+        tag, parts = self.regions.pop()
+        self.open[tag] -= 1
+        size = sum(len(p) if isinstance(p, str) else len(p[0]) + len(p[1]) for p in parts)
+        if tag == "nav" or size > _MENU_CHARS:
+            self.menus += ["\n", *parts]
+        else:
+            self._put(*parts)
+        return tag
+
+    def handle_starttag(self, tag, attrs):
+        attrs, self.in_title = {k: v or "" for k, v in attrs}, False
+        if tag in _HTML_SKIP:
+            # A declarative shadow root is the page's own text, shown without running any script.
+            hidden = tag != "template" or "shadowrootmode" not in attrs
+            if tag == "template":
+                self.templates.append(hidden)
+            self.skipping += hidden
+        elif self.skipping:
+            return
+        elif tag == "title":
+            self.in_title = True
+        elif tag == "base" and attrs.get("href") and not self.based:
+            self.base, self.based = self._url(attrs["href"]) or self.base, True
+        elif tag == "meta" and attrs.get("http-equiv", "").lower() == "refresh":
+            to = re.search(r"url\s*=\s*['\"]?([^'\"]+)", attrs.get("content", ""), re.I)
+            if to:
+                self._put_pointer("This page redirects here", to[1])
+        elif tag in ("iframe", "frame") and attrs.get("src"):
+            self._put_pointer(attrs.get("title") or "embedded page", attrs["src"])
+        elif tag == "a":
+            self._end_link()
+            if attrs.get("href"):
+                self.link = (attrs["href"], attrs.get("aria-label") or attrs.get("title") or "", [])
+        elif self.link:
+            self.link[2].append(f" {attrs.get('alt', '')} " if tag == "img" else
+                                "" if tag in _HTML_INLINE else " ")
+        elif tag not in _HTML_INLINE:
+            self._put("\n")
+            if tag in _HTML_REGIONS:
+                self.regions.append((tag, []))
+                self.open[tag] += 1
+            self.pre += tag == "pre"
+
+    def handle_endtag(self, tag):
+        if tag in _HTML_SKIP:
+            hidden = tag != "template" or bool(self.templates and self.templates.pop())
+            self.skipping = max(0, self.skipping - hidden)
+        elif self.skipping:
+            return
+        elif tag == "title":
+            self.in_title = False
+        elif tag == "a":
+            self._end_link()
+        elif self.open[tag] or (tag == "pre" and self.pre):      # opened outside any link, so an
+            self._end_link()                                     # open one was never closed
+            if tag == "pre":
+                self.pre -= 1
+            else:
+                while self._end_region() != tag:
+                    pass
+            self._put("\n")
+        elif self.link:
+            self.link[2].append("" if tag in _HTML_INLINE else " ")
+        elif tag not in _HTML_INLINE:
+            self._put("\n")
+
+    def handle_data(self, data):
+        # Every tag the parser gives up on lands here, and before 3.12.12 each one rescans the rest
+        # of the page: 1 MB of unclosed tags held the worker for over an hour.
+        if time.monotonic() > self.deadline:
+            raise TimeoutError
+        if self.skipping:
+            return
+        if self.in_title:
+            self.title.append(data)
+        elif self.link:
+            self.link[2].append(data)
+        else:
+            self._put(data.translate(_PRE) if self.pre else re.sub(r"\s+", " ", data))
+
+    def text(self):
+        """Everything read so far, "" when that is nothing but a title."""
+        self._end_link()
+        for _tag, parts in self.regions:      # never closed, so the page itself may be inside
+            self.main += parts
+        self.regions, linked, out = [], set(), []
+        for part in [*self.main, "\n", *self.menus]:
+            if not isinstance(part, str):     # its address once, where it is read first
+                label, url = part
+                part = label if url in linked else f"[{label}]({url})"
+                linked.add(url)
+            out.append(part)
+        lines = [" ".join(raw.split()).translate(_UNPRE) for raw in "".join(out).split("\n")]
+        lines = [ln for ln in lines if ln.strip()]
+        title = " ".join("".join(self.title).split())
+        return "\n".join([title] * bool(title) + lines) if lines else ""
+
+
+def _page_text(markup, base):
+    """`markup` as text a model can read, "" when it holds none. The head of a modern page is tens
+    of KB of script, so the raw first 8 KB carried no content at all and the model, seeing no
+    links either, guessed addresses until its budget ran out."""
+    page, cut = _PageText(base), ""
+    try:
+        page.feed(markup)
+        page.close()
+    except (TimeoutError, AssertionError):       # out of time, or markup an older parser refuses
+        cut = "\n… (cut short: the rest of this page's markup could not be read)"
+    text = page.text()
+    return text and text + cut
 
 
 def _deny_guard(path, cwd=None):
@@ -799,6 +1001,75 @@ class _RepeatGuard:
         if not changes:
             self.calls.add(key)
         self.results.add((key, str(out)))
+
+
+class _GuessGuard:
+    """Refuses a GUESSED address once fetching is going nowhere. The streak counts WebFetch
+    failures in a row; at the limit only an address the model was SHOWN (the request, a page, any
+    tool output), one that already loaded, or a site's front page is fetched, so a real link always
+    works, and one page that loads ends it. `_RepeatGuard` cannot see this loop: every guess is a
+    new call."""
+
+    def __init__(self, limit):
+        self.limit, self.refused, self.loaded = limit, 0, set()
+        self.forget()
+
+    def forget(self):
+        self.streak = 0
+
+    def refusal(self, name, args, messages):
+        if name != "WebFetch" or self.limit <= 0 or self.streak < self.limit:
+            return None
+        page = _address(args)
+        if page is None or "/" not in page or page in self.loaded or _shown(page, messages):
+            return None
+        self.refused += 1
+        return config.GUESS_REFUSAL.format(streak=self.streak, refused=self.refused)
+
+    def record(self, name, args, out):
+        if name != "WebFetch":
+            return
+        if isinstance(out, ToolError):
+            self.streak += 1
+        else:
+            self.streak = 0
+            self.loaded.add(_address(args))
+
+
+def _address(args):
+    """The page a WebFetch call names, spelled so two ways of writing it compare equal: no scheme,
+    `www.`, case, escapes or trailing slash. No query either, so paging or searching an address is
+    not a new one. None when the call names no address."""
+    url = args.get("url") if isinstance(args, dict) else None
+    if not isinstance(url, str):
+        return None
+    page = _folded(re.split(r"[?#]", url.strip(), maxsplit=1)[0])
+    return re.sub(r"^https?://(www\.)?", "", page).rstrip("/")
+
+
+def _folded(text):
+    """Unescaped, THEN lowercased: `%C3%89` holds a capital the other order leaves in."""
+    return urllib.parse.unquote(text).lower()
+
+
+def _shown(page, messages):
+    """Is `page` (an `_address`) in anything the model was given rather than wrote? Its path alone
+    counts where a tool's output holds it as a value: an API and raw HTML both write a link so."""
+    host, _, path = page.partition("/")
+    # Whole names only: not the tail of a longer host, nor the start of a longer path.
+    whole = re.compile(rf"""(?:(?<![\w.-])(?:www\.)?{re.escape(host)}|(?<=["'(=])){re.escape("/" + path)}"""
+                       r"(?![\w-])")
+    for m in messages:
+        if m.get("role") == "assistant":
+            continue
+        content = m.get("content") or ""
+        if isinstance(content, list):         # a request with a picture attached
+            content = "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict))
+        # A tool's JSON is searched as text, so its escapes are still in it.
+        plain = re.sub(r"\\[nrt]", " ", str(content).replace("\\/", "/"))
+        if whole.search(_folded(plain)):
+            return True
+    return False
 
 
 _EDIT_TOOLS = ("Edit", "Write")
@@ -1552,6 +1823,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
     result, is_error = None, False
     call_ids = set()        # every tool-call id this run has used — see `_unique_call_ids`
     repeats = _RepeatGuard(config.LOCAL_REPEAT_LIMIT)
+    guesses = _GuessGuard(config.LOCAL_FETCH_FAIL_LIMIT)
     parts, continuations = [], 0   # stitched final answer across max_tokens cutoffs
     nudged = False                 # one shot at converting a reasoning-only turn into an answer
     started, wrap_msg = time.time(), None   # one budget wrap-up per run (config.WRAP_UP_MESSAGE)
@@ -1618,6 +1890,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 # every later resume of this session) must send.
                 messages = compacted
                 repeats.forget()       # old results were elided: re-reading one is not a loop
+                guesses.forget()       # ...and an address they showed is no longer there to find
             u = data.get("usage") or {}
             usage["input_tokens"] += u.get("prompt_tokens", 0) or 0
             usage["output_tokens"] += u.get("completion_tokens", 0) or 0
@@ -1727,8 +2000,9 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                     args = json.loads(fn.get("arguments") or "{}")
                 except ValueError:
                     args = {}
-                repeat = None if last else repeats.refusal(fn.get("name"), args)
-                if fn.get("name") and not last and not repeat:   # a refused call never RETURNED
+                refused = None if last else (repeats.refusal(fn.get("name"), args)
+                                             or guesses.refusal(fn.get("name"), args, messages))
+                if fn.get("name") and not last and not refused:   # a refused call never RETURNED
                     tools_used.add(str(fn["name"]))   # ground truth for the judge's tool grant
                 if abort is not None and abort.is_set():
                     out = ToolError("Error: attempt aborted by the supervisor before this tool call")
@@ -1739,12 +2013,13 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                                     "now with your final report from what you already have.")
                 elif time.time() > deadline:
                     out = ToolError("Error: run timed out before this tool call")
-                elif repeat:
-                    out = ToolError(repeat)
+                elif refused:
+                    out = ToolError(refused)
                 else:
                     out = _run_tool(fn.get("name"), args, cwd, offered_names, mcp,
                                     bash_mode=bash_mode, bash_rules=bash_rules)
                     repeats.record(fn.get("name"), args, out)
+                    guesses.record(fn.get("name"), args, out)
                 messages.append({"role": "tool", "tool_call_id": tc.get("id"),
                                  "content": out})
                 block = {"type": "tool_result", "tool_use_id": tc.get("id"), "content": out}

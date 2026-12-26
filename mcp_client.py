@@ -839,6 +839,38 @@ def _content_text(content):
     return "\n".join(p for p in parts if p).strip()
 
 
+def _json_types(spec):
+    """The JSON types a parameter's schema accepts, its `anyOf`/`oneOf` branches included."""
+    if not isinstance(spec, dict):
+        return set()
+    kind = spec.get("type")
+    out = set(kind) if isinstance(kind, list) else {kind} if isinstance(kind, str) else set()
+    for branch in (spec.get("anyOf") or []) + (spec.get("oneOf") or []):
+        out |= _json_types(branch)
+    return out
+
+
+def _typed_args(args, schema):
+    """`args` with every list or object sent as its JSON TEXT (`"[\\"light\\"]"`) turned back into
+    one, where the schema takes one. Local models do this routinely for a parameter that also takes
+    a string, so the call passes validation and the server looks up the literal text and finds
+    nothing. A parameter that takes only a string keeps its text: there it is content."""
+    props = schema.get("properties") if isinstance(schema, dict) else None
+    if not isinstance(args, dict) or not isinstance(props, dict):
+        return args
+    out = dict(args)
+    for key, value in args.items():
+        if not isinstance(value, str) or value.strip()[:1] not in ("[", "{"):
+            continue
+        try:
+            parsed = json.loads(value)
+        except (ValueError, RecursionError):      # a model stuck on `[[[[…` costs a call, not the run
+            continue
+        if ("array" if isinstance(parsed, list) else "object") in _json_types(props.get(key)):
+            out[key] = parsed
+    return out
+
+
 # --- the pool the runtime holds -------------------------------------------
 
 def _spec_name(server, tool):
@@ -967,6 +999,7 @@ class Pool:
         self.errors = {}         # server -> why it isn't available
         self.trimmed = 0         # tools dropped by the budget (never silently)
         self._route = {}         # offered name -> (Session, real tool name)
+        self._schemas = {}       # offered name -> its parameters schema
         self._sessions = []
         try:
             self._build(servers, allowed_tools, pol, request, max_tools, require_score)
@@ -1020,6 +1053,7 @@ class Pool:
         self.trimmed = len(found) - len(kept)
         for offered, sess, real, spec_dict in kept:
             self._route[offered] = (sess, real)
+            self._schemas[offered] = spec_dict["function"]["parameters"]
             self.specs.append(spec_dict)
 
     def __contains__(self, name):
@@ -1032,7 +1066,7 @@ class Pool:
     def call(self, name, args):
         sess, tool = self._route[name]
         try:
-            return sess.call(tool, args)
+            return sess.call(tool, _typed_args(args, self._schemas.get(name)))
         except McpError as e:
             return ToolError(f"Error: {e}")
 
