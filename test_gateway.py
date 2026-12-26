@@ -2236,11 +2236,14 @@ class LocalRuntimeTests(unittest.TestCase):
                                  "<urlset><loc>https://x.test/p</loc></urlset>")
 
     def test_a_page_with_no_text_is_a_failed_fetch(self):
-        self._site({"https://x.test/app": "<title>My App</title><noscript>You need to enable "
-                    "JavaScript.</noscript><div id=root></div><script>go()</script>"})
-        out = local_runtime._t_webfetch({"url": "https://x.test/app"}, None)
-        self.assertIsInstance(out, local_runtime.ToolError)
-        self.assertIn("JavaScript", out)
+        page = ("<title>My App</title><noscript>You need to enable JavaScript.</noscript>"
+                "<div id=root></div><script>go()</script>")
+        for start in ("", "\ufeff"):          # some editors save a file with a byte order mark
+            with self.subTest(start):
+                self._site({"https://x.test/app": start + page})
+                out = local_runtime._t_webfetch({"url": "https://x.test/app"}, None)
+                self.assertIsInstance(out, local_runtime.ToolError)
+                self.assertIn("JavaScript", out)
 
     def _text(self, markup, base="https://x.test/"):
         return local_runtime._page_text(markup, base).split("\n")

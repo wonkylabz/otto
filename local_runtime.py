@@ -550,6 +550,7 @@ def _t_webfetch(args, cwd):
         body = raw.decode(charset, errors="replace")
     except (LookupError, ValueError):         # no such codec, or `undefined`, which only raises
         body = raw.decode("utf-8", errors="replace")
+    body = body.removeprefix("\ufeff")        # a byte order mark is not text to read
     if kind in ("text/html", "application/xhtml+xml"):
         body = _page_text(body, base)
         if not body:
