@@ -36,7 +36,6 @@ import html.parser
 import http.client
 import io
 import json
-import math
 import os
 import re
 import select
@@ -1042,8 +1041,8 @@ class _GuessGuard:
 
 
 class _WaitGuard:
-    """Refuses to wait on a web page again once its answers, first to latest, have been the same for
-    `limit` seconds. A new answer, a different command, or any other call that learned something
+    """Refuses to wait on a web page again once every answer for `limit` seconds, first to latest,
+    has been the same. A new answer, a different command, or any other call that learned something
     starts the clock again. `_RepeatGuard` cannot see this loop: it never refuses a wait, because a
     wait is how a poll is written."""
 
@@ -1052,7 +1051,7 @@ class _WaitGuard:
         self.forget()
 
     def forget(self):
-        self.poll, self.since, self.latest, self.answers = None, 0.0, 0.0, set()
+        self.poll, self.since, self.latest, self.answer = None, 0.0, 0.0, None
 
     def refusal(self, name, args):
         waited = self.latest - self.since
@@ -1071,40 +1070,67 @@ class _WaitGuard:
             return
         self.poll, self.latest = poll, time.time()
         answer = _page_answer(str(args["command"]), str(out))
-        if answer not in self.answers:
-            self.since = self.latest
-            self.answers.add(answer)
+        if self.answer is None or not _same_answer(answer, self.answer):
+            self.since, self.answer = self.latest, answer
+
+
+# One curl or wget and its arguments. An `&` inside an address does not end it.
+_FETCH = re.compile(r"\b(curl|wget)\b(?:[^;|&\n]|&(?![&\s]))*")
+# The option that names the copy. curl's `-O` takes no name, and wget's `-o` names a log.
+_SAVES = {"curl": re.compile(r"""(\s(?:-\w*o\s+|--output[\s=]+)["']?)([^\s"'`;|&<>]+)"""),
+          "wget": re.compile(r"""(\s(?:-\w*O\s+|--output-document[\s=]+)["']?)([^\s"'`;|&<>]+)""")}
 
 
 def _page_poll(name, args):
     """A `sleep 60; curl …` command, less what a model changes each time it repeats one: how long it
-    waits and what it calls its copy. None when the command is not one. All else stays in, so paging
-    through an API, or sending it one item after another, is not waiting on a page."""
+    waits and what it calls its copy. None when the command is not one. What is requested stays whole,
+    even where the copy is named after it, so fetching one page after another is not waiting on one."""
     if name != "Bash" or not _waits(args):
         return None
     command = str(args["command"])
-    if not (re.search(r"\b(?:curl|wget)\b", command) and re.search(r"https?://", command)):
+    if not (_FETCH.search(command) and re.search(r"https?://", command)):
         return None
-    return re.sub(r"\bsleep\s+[\d.]+", "sleep", _unnamed(command, command))
+    copies, kept, end = _copies(command), [], 0
+    for fetch in _FETCH.finditer(command):
+        kept += [_unnamed(command[end:fetch.start()], copies), _SAVES[fetch[1]].sub(r"\1<copy>", fetch[0])]
+        end = fetch.end()
+    kept.append(_unnamed(command[end:], copies))
+    return re.sub(r"\bsleep\s+[\d.]+", "sleep", "".join(kept))
 
 
 def _page_answer(command, out):
-    """What a poll printed, less its copy's name. Where it measures the page, numbers are compared to
-    about 2%: a page that blocks a request differs by a few bytes each time."""
-    out = _unnamed(command, out)
+    """What a poll printed, less its copy's name, and the sizes in it if it measures the page. A number
+    under 600 stays in the text: it may be the status code."""
+    out, sizes = _unnamed(out, _copies(command)), []
+
+    def size(n):
+        if int(n[0]) < 600:
+            return n[0]
+        sizes.append(int(n[0]))
+        return "<size>"
     if re.search(r"\bwc\s+-c\b|\bsize_download\b", command):
-        out = re.sub(r"(?<![\w.])\d{3,15}(?![\w.])",
-                     lambda n: f"~{round(math.log(int(n[0]) or 1, 1.02))}", out)
-    return out
+        out = re.sub(r"(?<![\w.])\d{3,15}(?![\w.])", size, out)
+    return out, sizes
 
 
-def _unnamed(command, text):
-    """`text` without the names of the files `command` saves to."""
-    for saved in set(re.findall(
-            r"""(?:\s-\w*[oO]|\s--output(?:-document)?|>)[\s=]*["']?([^\s"'`;|&<>]+)""", command)):
-        if saved != "-" and "://" not in saved:      # `wget -O -` and `curl -O <address>` name none
-            text = re.sub(rf"(?<![\w.-]){re.escape(saved)}(?![\w-])", "<saved>", text)
-    return text
+def _same_answer(one, other):
+    """Sizes within 2% are the same: a page that blocks a request differs by a few bytes each time."""
+    return one[0] == other[0] and all(abs(a - b) <= 0.02 * max(a, b) for a, b in zip(one[1], other[1]))
+
+
+def _copies(command):
+    """A pattern for the names `command` saves its pages under, except where one is part of a path,
+    address or value. None when it names none."""
+    names = {saved[2] for fetch in _FETCH.finditer(command)
+             for saved in _SAVES[fetch[1]].finditer(fetch[0])} - {"-"}
+    if not names:
+        return None
+    longest_first = "|".join(map(re.escape, sorted(names, key=lambda name: (-len(name), name))))
+    return re.compile(rf"(?<![\w./=-])(?:{longest_first})(?![\w-])")
+
+
+def _unnamed(text, copies):
+    return copies.sub("<copy>", text) if copies else text
 
 
 def _address(args):

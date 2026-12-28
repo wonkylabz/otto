@@ -2180,12 +2180,47 @@ class LocalRuntimeTests(unittest.TestCase):
                 self.assertFalse(any(self._wait_on(turns, step)))
 
     def test_different_requests_to_one_address_are_not_one_wait(self):
-        for name, command in (("a body", "curl -s https://x.test/graphql -d '{\"after\": \"c%d\"}' -o p%d.json"),
-                              ("a file sent", "curl -s https://x.test/labels -d @item%d.json -o out%d.json"),
-                              ("a variable host", "H=https://x.test; curl -s $H/api/%d -o p%d.json")):
-            with self.subTest(name):
+        for command in ("curl -s https://x.test/graphql -d '{\"after\": \"cN\"}' -o pN.json",
+                        "curl -s https://x.test/labels -d @itemN.json -o outN.json",
+                        "H=https://x.test; curl -s $H/api/N -o pN.json",
+                        # The copy is named after the page: a set of downloads, each made once.
+                        "curl -sL https://x.test/pdf/aN.pdf -o aN.pdf",
+                        "curl -o aN -H 'Accept: a;q=1' https://x.test/aN",
+                        "curl -s https://x.test/i -d '{\"id\":\"itN\"}' -o itN",
+                        "curl -sI https://N.test/ -o N", "curl -s https://x.test/items/N > N",
+                        "wget -q https://x.test/aN.tgz -O aN.tgz", "curl -O https://x.test/aN.tgz",
+                        "B=https://x.test/files; curl -sO $B/aN.tgz",
+                        # Neither a `>` in quotes nor `grep -o` names a copy.
+                        "curl -s 'https://x.test/search?q=created:>N' | jq .total",
+                        "curl -s https://x.test/log | grep -o 'stage-N: passed'"):
+            with self.subTest(command):
                 self.assertFalse(any(self._wait_on(
-                    [("sleep 60; " + command % (n, n), "ok") for n in range(9)])))
+                    [("sleep 60; " + command.replace("N", str(n)), "ok") for n in range(9)])))
+
+    def test_a_repeated_wait_is_known_by_what_it_asks_for(self):
+        for command in ("curl -s 'https://x.test/a?b=1&c=2' -o aN.html; wc -c aN.html",
+                        "wget -qO /tmp/aN.html https://x.test/a; head -3 /tmp/aN.html",
+                        "curl --output aN.html https://x.test/a && cat aN.html"):
+            with self.subTest(command):
+                turns = [(f"cd /tmp; sleep {60 + n}; " + command.replace("N", str(n)), "blocked")
+                         for n in range(9)]
+                self.assertTrue(self._wait_on(turns)[-1])
+        self.assertFalse(any(self._wait_on([("sleep 99; ./curl-status.sh", "pending")] * 9)))
+
+    def test_a_page_that_keeps_changing_is_never_refused(self):
+        code = "sleep 60; curl -s https://x.test/a -o /dev/null -w '%{http_code} %{size_download}'"
+        for name, answers in (("flapping", ["502", "200"] * 8), ("a queue", ["queued", "building", "testing"] * 5),
+                              ("a new status", ["503 0"] * 3 + ["502 0"] * 3),
+                              ("slow growth", [f"200 {90000 + 1000 * n}" for n in range(12)])):
+            with self.subTest(name):
+                self.assertFalse(any(self._wait_on([(code, a) for a in answers])))
+
+    def test_a_successful_edit_is_always_news(self):
+        edit = {"file_path": "a", "old_string": "x", "new_string": "y"}
+        guard = local_runtime._RepeatGuard(4)
+        self.assertEqual([guard.record("Edit", edit, "ok") for _ in range(3)], [True] * 3)
+        failed = local_runtime.ToolError("Error: not found")
+        self.assertEqual([guard.record("Edit", edit, failed) for _ in range(3)], [True, False, False])
 
     def test_the_size_of_a_blocked_page_is_compared_roughly(self):
         fetch = "sleep 115; curl -s https://x.test/a -o a%d.html"
