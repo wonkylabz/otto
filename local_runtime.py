@@ -996,8 +996,7 @@ class _RepeatGuard:
         key = self._key(name, args)
         edited = name in _EDIT_TOOLS and not isinstance(out, ToolError)
         new = edited or (key, str(out)) not in self.results
-        changes = (edited or _waits(args)
-                   or (isinstance(out, ToolError) and " timed out after " in out))
+        changes = edited or _waits(args) or _timed_out(out)
         self.streak = 0 if changes or new else self.streak + 1
         if not self.streak:
             self.calls.clear()
@@ -1064,9 +1063,10 @@ class _WaitGuard:
     def record(self, name, args, out, learned):
         """`learned`: did this call return anything the run had not seen?"""
         poll = _page_poll(name, args)
-        if poll != self.poll and (poll or learned):
+        killed = poll and _timed_out(out)     # before the page answered, or while it still was
+        if killed or (poll != self.poll and (poll or learned)):
             self.forget()
-        if poll is None:
+        if killed or poll is None:
             return
         self.poll, self.latest = poll, time.time()
         answer = _page_answer(str(args["command"]), str(out))
@@ -1074,8 +1074,9 @@ class _WaitGuard:
             self.since, self.answer = self.latest, answer
 
 
-# One curl or wget and its arguments. An `&` inside an address does not end it.
-_FETCH = re.compile(r"\b(curl|wget)\b(?:[^;|&\n]|&(?![&\s]))*")
+# One curl or wget and its arguments. An `&` inside an address does not end it, nor does a `\` at the
+# end of a line.
+_FETCH = re.compile(r"\b(curl|wget)\b(?:\\\n|[^;|&\n]|&(?![&\s]))*")
 # The option that names the copy. curl's `-O` takes no name, and wget's `-o` names a log.
 _SAVES = {"curl": re.compile(r"""(\s(?:-\w*o\s+|--output[\s=]+)["']?)([^\s"'`;|&<>]+)"""),
           "wget": re.compile(r"""(\s(?:-\w*O\s+|--output-document[\s=]+)["']?)([^\s"'`;|&<>]+)""")}
@@ -1119,14 +1120,14 @@ def _same_answer(one, other):
 
 
 def _copies(command):
-    """A pattern for the names `command` saves its pages under, except where one is part of a path,
-    address or value. None when it names none."""
+    """A pattern for the names `command` saves its pages under, except where one is quoted or part
+    of a path, address or value: there it may be what is asked for. None when it names none."""
     names = {saved[2] for fetch in _FETCH.finditer(command)
              for saved in _SAVES[fetch[1]].finditer(fetch[0])} - {"-"}
     if not names:
         return None
     longest_first = "|".join(map(re.escape, sorted(names, key=lambda name: (-len(name), name))))
-    return re.compile(rf"(?<![\w./=-])(?:{longest_first})(?![\w-])")
+    return re.compile(rf"""(?<![\w./="'-])(?:{longest_first})(?![\w-])""")
 
 
 def _unnamed(text, copies):
@@ -1170,6 +1171,10 @@ def _shown(page, messages):
 
 
 _EDIT_TOOLS = ("Edit", "Write")
+
+
+def _timed_out(out):
+    return isinstance(out, ToolError) and " timed out after " in out
 
 
 def _waits(args):

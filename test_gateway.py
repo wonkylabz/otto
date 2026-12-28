@@ -2190,6 +2190,11 @@ class LocalRuntimeTests(unittest.TestCase):
                         "curl -sI https://N.test/ -o N", "curl -s https://x.test/items/N > N",
                         "wget -q https://x.test/aN.tgz -O aN.tgz", "curl -O https://x.test/aN.tgz",
                         "B=https://x.test/files; curl -sO $B/aN.tgz",
+                        # ...or the body names it, outside what reads as the curl command itself.
+                        """echo '{"file": "aN.csv"}' | curl -s -d @- https://x.test/export -o aN.csv""",
+                        """curl -s https://x.test/e -o aN.csv -d '{\n "file": "aN.csv"\n}'""",
+                        "FILE='aN.csv'; curl -s https://x.test/$FILE -o aN.csv",
+                        "curl -s -o aN.csv \\\n -H 'X-File: aN.csv' https://x.test/e",
                         # Neither a `>` in quotes nor `grep -o` names a copy.
                         "curl -s 'https://x.test/search?q=created:>N' | jq .total",
                         "curl -s https://x.test/log | grep -o 'stage-N: passed'"):
@@ -2200,20 +2205,37 @@ class LocalRuntimeTests(unittest.TestCase):
     def test_a_repeated_wait_is_known_by_what_it_asks_for(self):
         for command in ("curl -s 'https://x.test/a?b=1&c=2' -o aN.html; wc -c aN.html",
                         "wget -qO /tmp/aN.html https://x.test/a; head -3 /tmp/aN.html",
-                        "curl --output aN.html https://x.test/a && cat aN.html"):
+                        "curl --output aN.html https://x.test/a && cat aN.html",
+                        "curl -s \\\n  -o aN.html \\\n  https://x.test/a; wc -c aN.html"):
             with self.subTest(command):
                 turns = [(f"cd /tmp; sleep {60 + n}; " + command.replace("N", str(n)), "blocked")
                          for n in range(9)]
                 self.assertTrue(self._wait_on(turns)[-1])
-        self.assertFalse(any(self._wait_on([("sleep 99; ./curl-status.sh", "pending")] * 9)))
+        for not_one in ("sleep 99; ./curl-status.sh", "curl -s https://x.test/a"):
+            self.assertFalse(any(self._wait_on([(not_one, "pending")] * 9)))
+
+    def test_a_wait_killed_by_the_tool_timeout_is_not_an_answer(self):
+        """A resumable download gets further each time, and an over-long sleep never asked at all."""
+        killed = local_runtime.ToolError("Error: Bash timed out after 120s")
+        resume = "until curl -sf -C - -O https://x.test/big; do sleep 5; done"
+        self.assertFalse(any(self._wait_on([(resume, killed)] * 12)))
+        page = "sleep 90; curl -s https://x.test/a"
+        self.assertEqual(self._wait_on([(page, "no")] * 3 + [(page, killed)] + [(page, "no")] * 5),
+                         [False] * 8 + [True])
+
+    def test_another_wait_seen_before_still_restarts_the_clock(self):
+        a, b = [(f"sleep 99; curl -s https://x.test/{page}", "no") for page in "ab"]
+        self.assertFalse(any(self._wait_on([b] + [a] * 3 + [b] + [a] * 4)))
 
     def test_a_page_that_keeps_changing_is_never_refused(self):
         code = "sleep 60; curl -s https://x.test/a -o /dev/null -w '%{http_code} %{size_download}'"
         for name, answers in (("flapping", ["502", "200"] * 8), ("a queue", ["queued", "building", "testing"] * 5),
                               ("a new status", ["503 0"] * 3 + ["502 0"] * 3),
+                              ("a count", [f"{90000 + 100 * n} rows" for n in range(9)]),
                               ("slow growth", [f"200 {90000 + 1000 * n}" for n in range(12)])):
             with self.subTest(name):
-                self.assertFalse(any(self._wait_on([(code, a) for a in answers])))
+                command = "sleep 60; curl -s https://x.test/a" if name == "a count" else code
+                self.assertFalse(any(self._wait_on([(command, a) for a in answers])))
 
     def test_a_successful_edit_is_always_news(self):
         edit = {"file_path": "a", "old_string": "x", "new_string": "y"}
