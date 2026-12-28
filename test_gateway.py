@@ -2150,8 +2150,7 @@ class LocalRuntimeTests(unittest.TestCase):
                 refused.append(waits.refusal("Bash", args) is not None)
                 clock[0] += step
                 if not refused[-1]:
-                    repeats.record("Bash", args, out)
-                    waits.record("Bash", args, out, learned=not repeats.streak)
+                    waits.record("Bash", args, out, learned=repeats.record("Bash", args, out))
         return refused
 
     def test_waiting_on_a_page_that_never_changes_is_refused(self):
@@ -2179,32 +2178,77 @@ class LocalRuntimeTests(unittest.TestCase):
                 ("paging", [(f"sleep 60; curl -s 'https://x.test/i?p={n}'", "[]") for n in range(9)], 117)):
             with self.subTest(name):
                 self.assertFalse(any(self._wait_on(turns, step)))
-        real_page = [(poll, "843")] * 3 + [(poll, "90210")] * 3
-        self.assertFalse(any(self._wait_on(real_page)), "a new answer starts the clock again")
+
+    def test_different_requests_to_one_address_are_not_one_wait(self):
+        for name, command in (("a body", "curl -s https://x.test/graphql -d '{\"after\": \"c%d\"}' -o p%d.json"),
+                              ("a file sent", "curl -s https://x.test/labels -d @item%d.json -o out%d.json"),
+                              ("a variable host", "H=https://x.test; curl -s $H/api/%d -o p%d.json")):
+            with self.subTest(name):
+                self.assertFalse(any(self._wait_on(
+                    [("sleep 60; " + command % (n, n), "ok") for n in range(9)])))
+
+    def test_the_size_of_a_blocked_page_is_compared_roughly(self):
+        fetch = "sleep 115; curl -s https://x.test/a -o a%d.html"
+        for name, command, answer in (
+                ("wc FILE", fetch + "; wc -c a%d.html", "     {} a{}.html"),
+                ("wc < FILE", fetch + "; wc -c < a%d.html", "     {}"),
+                ("curl's own", fetch + " -w '%%{http_code} %%{size_download}' # %d", "403 {}")):
+            def turn(n, size):
+                return (command % (n, n)).replace(f"# {n}", ""), answer.format(size, n)
+            with self.subTest(name):
+                self.assertTrue(self._wait_on([turn(n, 837 + n % 8) for n in range(9)])[-1])
+                self.assertFalse(any(self._wait_on([turn(n, 12000 + 9000 * n) for n in range(9)])))
+        poll = "sleep 99; curl -s https://x.test/a -o a.html -w '%{http_code} '; ls a.html"
+        self.assertFalse(any(self._wait_on([(poll, "403 a.html")] * 3 + [(poll, "200 a.html")] * 3)))
+        self.assertFalse(any(self._wait_on(
+            [("sleep 99; wget -qO- https://x.test/a", f"Step {n} - running") for n in range(9)])))
+
+    def test_one_answer_is_never_refused_however_slow_the_model(self):
+        self.assertEqual(self._wait_on([("sleep 5; curl https://x.test/a", "starting")] * 3, step=900),
+                         [False, False, True])
+
+    def _wait(self, said="blocked", log=os.devnull):
+        """A real wait on a page, with `curl` a shell function so nothing touches the network."""
+        return self._bash(f"curl() {{ echo x >> {log}; echo {said}; }}; sleep 0.01; curl https://x.test/a")
 
     def test_a_refused_wait_never_runs_and_can_be_switched_off(self):
         log = os.path.join(self.tmp, "log")
-        # `curl` is a function here: the loop must see a real wait without touching the network.
-        wait = self._bash(f"curl() {{ echo x >> {log}; echo blocked; }}; sleep 0.01; curl https://x.test/a")
-        for limit, runs in ((1e-9, 1), (0, 6)):
+        for limit, runs in ((1e-9, 2), (0, 6)):
             with self.subTest(limit), mock.patch.object(config, "LOCAL_PAGE_WAIT_S", limit):
                 open(log, "w").close()
-                res = self._loop([wait] * 6)
+                res = self._loop([self._wait(log=log)] * 6)
                 with open(log) as f:
                     self.assertEqual(len(f.readlines()), runs)
                 self.assertEqual(sum("not run (wait" in r for r in res), 6 - runs)
                 self.assertEqual(len({r for r in res if "not run" in r}), 6 - runs)
 
+    def test_only_a_call_that_learns_something_lifts_a_refused_wait(self):
+        """Every pause used to count as news, so a bare `sleep` between two fetches hid the loop."""
+        wait = self._wait()
+        for between in ("echo same", "sleep 0.01", "sleep 0.01; echo same"):
+            with self.subTest(between), mock.patch.object(config, "LOCAL_PAGE_WAIT_S", 1e-9):
+                res = self._loop([wait, self._bash(between)] * 4 + [self._bash("echo news"), wait])
+                self.assertEqual(["not run (wait" in r for r in res[::2]], [False] * 3 + [True, False])
+                self.assertNotIn("not run", res[-1])
+
+    def test_a_compaction_lifts_a_refused_wait(self):
+        real = local_runtime._chat_step
+
+        def step(m, body, *a, **kw):
+            return real(m, body, *a, **kw)[0], list(body["messages"])
+        with mock.patch.object(local_runtime, "_chat_step", step), \
+                mock.patch.object(config, "LOCAL_PAGE_WAIT_S", 1e-9):
+            self.assertFalse([r for r in self._loop([self._wait()] * 6) if "not run (wait" in r])
+
     def test_a_steer_lifts_a_refused_wait(self):
         steer = mock.Mock()
-        steer.take.side_effect = [[]] * 3 + [["Try it once more"]] + [[]] * 9
-        wait = self._bash("curl() { echo blocked; }; sleep 0.01; curl https://x.test/a")
-        self._script([wait] * 4 + [{"role": "assistant", "content": "**TLDR** — ok"}])
+        steer.take.side_effect = [[]] * 4 + [["Try it once more"]] + [[]] * 9
+        self._script([self._wait()] * 5 + [{"role": "assistant", "content": "**TLDR** — ok"}])
         with mock.patch.object(config, "LOCAL_PAGE_WAIT_S", 1e-9):
             local_runtime.run_json("x", allowed_tools=config.WRITE_TOOLS, cwd=self.tmp, steer=steer,
                                    model_entry=dict(self.MODEL, max_turns=100))
         res = [str(mm["content"]) for mm in self.requests[-1]["messages"] if mm.get("role") == "tool"]
-        self.assertEqual(["not run (wait" in r for r in res], [False, True, True, False])
+        self.assertEqual(["not run (wait" in r for r in res], [False, False, True, True, False])
 
     def test_rereading_an_elided_result_is_not_a_loop(self):
         real, n = local_runtime._chat_step, []

@@ -36,6 +36,7 @@ import html.parser
 import http.client
 import io
 import json
+import math
 import os
 import re
 import select
@@ -992,15 +993,19 @@ class _RepeatGuard:
         return config.REPEAT_REFUSAL.format(streak=self.streak, refused=self.refused)
 
     def record(self, name, args, out):
+        """Returns whether the call did or said anything new: an edit, or a result not seen before."""
         key = self._key(name, args)
-        changes = ((name in _EDIT_TOOLS and not isinstance(out, ToolError)) or _waits(args)
+        edited = name in _EDIT_TOOLS and not isinstance(out, ToolError)
+        new = edited or (key, str(out)) not in self.results
+        changes = (edited or _waits(args)
                    or (isinstance(out, ToolError) and " timed out after " in out))
-        self.streak = 0 if changes or (key, str(out)) not in self.results else self.streak + 1
+        self.streak = 0 if changes or new else self.streak + 1
         if not self.streak:
             self.calls.clear()
         if not changes:
             self.calls.add(key)
         self.results.add((key, str(out)))
+        return new
 
 
 class _GuessGuard:
@@ -1037,58 +1042,69 @@ class _GuessGuard:
 
 
 class _WaitGuard:
-    """Refuses to wait on a web page again once it has answered the same for `limit` seconds. A new
-    answer, another page, or any other call that learned something starts the clock again, so a
-    deploy can be polled after each push. `_RepeatGuard` cannot see this loop: it never refuses a
-    wait, because a wait is how a poll is written."""
+    """Refuses to wait on a web page again once its answers, first to latest, have been the same for
+    `limit` seconds. A new answer, a different command, or any other call that learned something
+    starts the clock again. `_RepeatGuard` cannot see this loop: it never refuses a wait, because a
+    wait is how a poll is written."""
 
     def __init__(self, limit):
         self.limit, self.refused = limit, 0
         self.forget()
 
     def forget(self):
-        self.page, self.since, self.answers = None, 0.0, set()
+        self.poll, self.since, self.latest, self.answers = None, 0.0, 0.0, set()
 
     def refusal(self, name, args):
-        page = _awaited_page(name, args)
-        waited = time.time() - self.since
-        if self.limit <= 0 or page is None or page != self.page or waited < self.limit:
+        waited = self.latest - self.since
+        if (self.limit <= 0 or self.poll is None or waited < self.limit
+                or _page_poll(name, args) != self.poll):
             return None
         self.refused += 1
         return config.PAGE_WAIT_REFUSAL.format(refused=self.refused, minutes=round(waited / 60))
 
     def record(self, name, args, out, learned):
         """`learned`: did this call return anything the run had not seen?"""
-        page = _awaited_page(name, args)
-        if page is None:
-            if learned:
-                self.forget()
-            return
-        if page != self.page:
+        poll = _page_poll(name, args)
+        if poll != self.poll and (poll or learned):
             self.forget()
-        answer = _page_answer(args["command"], out)
+        if poll is None:
+            return
+        self.poll, self.latest = poll, time.time()
+        answer = _page_answer(str(args["command"]), str(out))
         if answer not in self.answers:
-            self.page, self.since = page, time.time()
+            self.since = self.latest
             self.answers.add(answer)
 
 
-def _awaited_page(name, args):
-    """The addresses a `sleep 60; curl …` asks for, or None when the command is not one. Queries stay
-    in: paging through an API with a pause between pages is not waiting on one."""
-    if name != "Bash" or not _waits(args) or not re.search(r"\b(?:curl|wget)\b", str(args["command"])):
+def _page_poll(name, args):
+    """A `sleep 60; curl …` command, less what a model changes each time it repeats one: how long it
+    waits and what it calls its copy. None when the command is not one. All else stays in, so paging
+    through an API, or sending it one item after another, is not waiting on a page."""
+    if name != "Bash" or not _waits(args):
         return None
-    return tuple(re.findall(r"""https?://[^\s"'`;|<>)]+""", str(args["command"]))) or None
+    command = str(args["command"])
+    if not (re.search(r"\b(?:curl|wget)\b", command) and re.search(r"https?://", command)):
+        return None
+    return re.sub(r"\bsleep\s+[\d.]+", "sleep", _unnamed(command, command))
 
 
 def _page_answer(command, out):
-    """What a fetch printed, less the name of the file it saved to and that file's exact size: the
-    model numbers its copies, and a blocked page differs by a few bytes each time."""
-    out = str(out)
-    for saved in re.findall(r"""(?:\s-\w*[oO]|\s--output(?:-document)?|>)[\s=]*["']?([^\s"'`;|&<>]+)""",
-                            str(command)):
-        if "://" not in saved:                # `curl -O <address>` names no file
-            out = re.sub(rf"(?<![\w.-]){re.escape(saved)}(?![\w-])", "<saved>", out)
-    return re.sub(r"\d+(?=\s+<saved>)", lambda size: "0" * len(size[0]), out)
+    """What a poll printed, less its copy's name. Where it measures the page, numbers are compared to
+    about 2%: a page that blocks a request differs by a few bytes each time."""
+    out = _unnamed(command, out)
+    if re.search(r"\bwc\s+-c\b|\bsize_download\b", command):
+        out = re.sub(r"(?<![\w.])\d{3,15}(?![\w.])",
+                     lambda n: f"~{round(math.log(int(n[0]) or 1, 1.02))}", out)
+    return out
+
+
+def _unnamed(command, text):
+    """`text` without the names of the files `command` saves to."""
+    for saved in set(re.findall(
+            r"""(?:\s-\w*[oO]|\s--output(?:-document)?|>)[\s=]*["']?([^\s"'`;|&<>]+)""", command)):
+        if saved != "-" and "://" not in saved:      # `wget -O -` and `curl -O <address>` name none
+            text = re.sub(rf"(?<![\w.-]){re.escape(saved)}(?![\w-])", "<saved>", text)
+    return text
 
 
 def _address(args):
@@ -2077,9 +2093,9 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 else:
                     out = _run_tool(fn.get("name"), args, cwd, offered_names, mcp,
                                     bash_mode=bash_mode, bash_rules=bash_rules)
-                    repeats.record(fn.get("name"), args, out)
+                    news = repeats.record(fn.get("name"), args, out)
                     guesses.record(fn.get("name"), args, out)
-                    waits.record(fn.get("name"), args, out, learned=not repeats.streak)
+                    waits.record(fn.get("name"), args, out, learned=news)
                 messages.append({"role": "tool", "tool_call_id": tc.get("id"),
                                  "content": out})
                 block = {"type": "tool_result", "tool_use_id": tc.get("id"), "content": out}
