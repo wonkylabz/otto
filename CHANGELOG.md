@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A local model no longer spends its run waiting for a web page that is blocking it.** One run fetched the same blocked page every two minutes until its time ran out. When a page has answered the same for five minutes of waiting, Otto now refuses to wait on it again and tells the model to use another source, or to answer and say what it could not open. A new answer from the page, or anything new the model finds out, starts the five minutes again. Waiting for CI with `gh` is not affected. To change the limit, set `OTTO_LOCAL_PAGE_WAIT_S`, in seconds (`0` = off). Restart the worker to pick it up.
+
 ## [0.19.4] - 2026-12-26
 
 ### Changed

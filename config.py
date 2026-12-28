@@ -1118,6 +1118,15 @@ GUESS_REFUSAL = (
     "is in nothing you have been shown, so it is a guess. Fetch a link from a page you have read, or "
     "a site's front page, or use another tool. Otherwise write your final report from what you have, "
     "and say what you could not reach.")
+# Seconds a local run may keep waiting on one web page that answers the same each time; 0 disables.
+# A clock, not a count: a service it restarted can be polled every few seconds and still be starting.
+# One run spent most of its budget on `sleep 115; curl` of a page that was blocking it.
+LOCAL_PAGE_WAIT_S = float(os.environ.get("OTTO_LOCAL_PAGE_WAIT_S", "300"))
+PAGE_WAIT_REFUSAL = (
+    "Error: not run (wait {refused}). You have been waiting on this page for {minutes} minutes and it "
+    "has answered the same every time, so waiting longer is unlikely to help: the site may be blocking "
+    "automated requests. Use another source, or write your final report from what you have and say you "
+    "could not open this page. If you are waiting for something you started, check on that first.")
 LOCAL_TOOL_TIMEOUT_S = float(os.environ.get("OTTO_LOCAL_TOOL_TIMEOUT_S", "120"))
 # TRANSIENT-availability backoff for the local runtime: a 502/503/504 or a connection-level
 # error means the server is momentarily loading/restarting/overloaded ("try again later"),

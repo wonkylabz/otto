@@ -1036,6 +1036,61 @@ class _GuessGuard:
             self.loaded.add(_address(args))
 
 
+class _WaitGuard:
+    """Refuses to wait on a web page again once it has answered the same for `limit` seconds. A new
+    answer, another page, or any other call that learned something starts the clock again, so a
+    deploy can be polled after each push. `_RepeatGuard` cannot see this loop: it never refuses a
+    wait, because a wait is how a poll is written."""
+
+    def __init__(self, limit):
+        self.limit, self.refused = limit, 0
+        self.forget()
+
+    def forget(self):
+        self.page, self.since, self.answers = None, 0.0, set()
+
+    def refusal(self, name, args):
+        page = _awaited_page(name, args)
+        waited = time.time() - self.since
+        if self.limit <= 0 or page is None or page != self.page or waited < self.limit:
+            return None
+        self.refused += 1
+        return config.PAGE_WAIT_REFUSAL.format(refused=self.refused, minutes=round(waited / 60))
+
+    def record(self, name, args, out, learned):
+        """`learned`: did this call return anything the run had not seen?"""
+        page = _awaited_page(name, args)
+        if page is None:
+            if learned:
+                self.forget()
+            return
+        if page != self.page:
+            self.forget()
+        answer = _page_answer(args["command"], out)
+        if answer not in self.answers:
+            self.page, self.since = page, time.time()
+            self.answers.add(answer)
+
+
+def _awaited_page(name, args):
+    """The addresses a `sleep 60; curl …` asks for, or None when the command is not one. Queries stay
+    in: paging through an API with a pause between pages is not waiting on one."""
+    if name != "Bash" or not _waits(args) or not re.search(r"\b(?:curl|wget)\b", str(args["command"])):
+        return None
+    return tuple(re.findall(r"""https?://[^\s"'`;|<>)]+""", str(args["command"]))) or None
+
+
+def _page_answer(command, out):
+    """What a fetch printed, less the name of the file it saved to and that file's exact size: the
+    model numbers its copies, and a blocked page differs by a few bytes each time."""
+    out = str(out)
+    for saved in re.findall(r"""(?:\s-\w*[oO]|\s--output(?:-document)?|>)[\s=]*["']?([^\s"'`;|&<>]+)""",
+                            str(command)):
+        if "://" not in saved:                # `curl -O <address>` names no file
+            out = re.sub(rf"(?<![\w.-]){re.escape(saved)}(?![\w-])", "<saved>", out)
+    return re.sub(r"\d+(?=\s+<saved>)", lambda size: "0" * len(size[0]), out)
+
+
 def _address(args):
     """The page a WebFetch call names, spelled so two ways of writing it compare equal: no scheme,
     `www.`, case, escapes or trailing slash. No query either, so paging or searching an address is
@@ -1824,6 +1879,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
     call_ids = set()        # every tool-call id this run has used — see `_unique_call_ids`
     repeats = _RepeatGuard(config.LOCAL_REPEAT_LIMIT)
     guesses = _GuessGuard(config.LOCAL_FETCH_FAIL_LIMIT)
+    waits = _WaitGuard(config.LOCAL_PAGE_WAIT_S)
     parts, continuations = [], 0   # stitched final answer across max_tokens cutoffs
     nudged = False                 # one shot at converting a reasoning-only turn into an answer
     started, wrap_msg = time.time(), None   # one budget wrap-up per run (config.WRAP_UP_MESSAGE)
@@ -1865,6 +1921,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                     _emit(sink, on_event, {"type": "otto-steer", "text": instruction,
                                            "delivered": True})
                     repeats.forget()       # the correction may ask for a re-run
+                    waits.forget()
             used = _budget_used(_turn, max_turns, started, deadline)
             if wrap_msg is None and used:
                 wrap_msg = {"role": "user", "content": config.WRAP_UP_MESSAGE.format(used=used)}
@@ -1891,6 +1948,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 messages = compacted
                 repeats.forget()       # old results were elided: re-reading one is not a loop
                 guesses.forget()       # ...and an address they showed is no longer there to find
+                waits.forget()
             u = data.get("usage") or {}
             usage["input_tokens"] += u.get("prompt_tokens", 0) or 0
             usage["output_tokens"] += u.get("completion_tokens", 0) or 0
@@ -2001,7 +2059,8 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 except ValueError:
                     args = {}
                 refused = None if last else (repeats.refusal(fn.get("name"), args)
-                                             or guesses.refusal(fn.get("name"), args, messages))
+                                             or guesses.refusal(fn.get("name"), args, messages)
+                                             or waits.refusal(fn.get("name"), args))
                 if fn.get("name") and not last and not refused:   # a refused call never RETURNED
                     tools_used.add(str(fn["name"]))   # ground truth for the judge's tool grant
                 if abort is not None and abort.is_set():
@@ -2020,6 +2079,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                                     bash_mode=bash_mode, bash_rules=bash_rules)
                     repeats.record(fn.get("name"), args, out)
                     guesses.record(fn.get("name"), args, out)
+                    waits.record(fn.get("name"), args, out, learned=not repeats.streak)
                 messages.append({"role": "tool", "tool_call_id": tc.get("id"),
                                  "content": out})
                 block = {"type": "tool_result", "tool_use_id": tc.get("id"), "content": out}

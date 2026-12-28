@@ -2140,6 +2140,72 @@ class LocalRuntimeTests(unittest.TestCase):
             guard.record("Bash", {"command": "tail -f x"},
                          local_runtime.ToolError("Error: Bash timed out after 120s"))
 
+    def _wait_on(self, turns, step=117):
+        """Drive a `_WaitGuard` through (command, output) turns, `step` seconds each. True = refused."""
+        repeats, waits = local_runtime._RepeatGuard(4), local_runtime._WaitGuard(300)
+        clock, refused = [1000.0], []
+        with mock.patch.object(local_runtime.time, "time", lambda: clock[0]):
+            for command, out in turns:
+                args = {"command": command}
+                refused.append(waits.refusal("Bash", args) is not None)
+                clock[0] += step
+                if not refused[-1]:
+                    repeats.record("Bash", args, out)
+                    waits.record("Bash", args, out, learned=not repeats.streak)
+        return refused
+
+    def test_waiting_on_a_page_that_never_changes_is_refused(self):
+        """A run spent 20 minutes on `sleep 115; curl` of a page that was blocking it. Each copy had a
+        new name and a size a few bytes off, and the repeat guard never refuses a `sleep`."""
+        def fetch(i, size, url="https://x.test/health"):
+            return (f'cd /tmp && sleep 115; curl -sL "{url}" -o why{i}.html; wc -c why{i}.html',
+                    f"     {size} why{i}.html")
+        sizes = (843, 837, 837, 842, 837, 844, 841)
+        blocked = [fetch(i, size) for i, size in enumerate(sizes)]
+        self.assertEqual(self._wait_on(blocked), [False] * 4 + [True] * 3)
+        # Looking at the copy again teaches nothing; something new does, and starts the clock again.
+        look = ("cat /tmp/note", "blocked")
+        self.assertTrue(self._wait_on([look] + [t for b in blocked for t in (b, look)])[-2])
+        self.assertFalse(any(self._wait_on(blocked[:4] + [("git push", "ok")] + blocked[4:])))
+        self.assertFalse(any(self._wait_on(blocked[:4] + [fetch(9, 837, "https://x.test/other")])))
+
+    def test_a_wait_that_may_still_pay_off_is_never_refused(self):
+        poll = "sleep 5; curl -s https://x.test/health"
+        for name, turns, step in (
+                ("a service still starting", [(poll, "502")] * 50, 6),
+                ("progress", [(poll, f"{n}%") for n in range(20)], 117),
+                ("CI", [("sleep 115; gh run view https://github.com/o/r/runs/1", "pending")] * 15, 117),
+                ("a log", [("sleep 115; tail -1 build.log", "building")] * 15, 117),
+                ("paging", [(f"sleep 60; curl -s 'https://x.test/i?p={n}'", "[]") for n in range(9)], 117)):
+            with self.subTest(name):
+                self.assertFalse(any(self._wait_on(turns, step)))
+        real_page = [(poll, "843")] * 3 + [(poll, "90210")] * 3
+        self.assertFalse(any(self._wait_on(real_page)), "a new answer starts the clock again")
+
+    def test_a_refused_wait_never_runs_and_can_be_switched_off(self):
+        log = os.path.join(self.tmp, "log")
+        # `curl` is a function here: the loop must see a real wait without touching the network.
+        wait = self._bash(f"curl() {{ echo x >> {log}; echo blocked; }}; sleep 0.01; curl https://x.test/a")
+        for limit, runs in ((1e-9, 1), (0, 6)):
+            with self.subTest(limit), mock.patch.object(config, "LOCAL_PAGE_WAIT_S", limit):
+                open(log, "w").close()
+                res = self._loop([wait] * 6)
+                with open(log) as f:
+                    self.assertEqual(len(f.readlines()), runs)
+                self.assertEqual(sum("not run (wait" in r for r in res), 6 - runs)
+                self.assertEqual(len({r for r in res if "not run" in r}), 6 - runs)
+
+    def test_a_steer_lifts_a_refused_wait(self):
+        steer = mock.Mock()
+        steer.take.side_effect = [[]] * 3 + [["Try it once more"]] + [[]] * 9
+        wait = self._bash("curl() { echo blocked; }; sleep 0.01; curl https://x.test/a")
+        self._script([wait] * 4 + [{"role": "assistant", "content": "**TLDR** — ok"}])
+        with mock.patch.object(config, "LOCAL_PAGE_WAIT_S", 1e-9):
+            local_runtime.run_json("x", allowed_tools=config.WRITE_TOOLS, cwd=self.tmp, steer=steer,
+                                   model_entry=dict(self.MODEL, max_turns=100))
+        res = [str(mm["content"]) for mm in self.requests[-1]["messages"] if mm.get("role") == "tool"]
+        self.assertEqual(["not run (wait" in r for r in res], [False, True, True, False])
+
     def test_rereading_an_elided_result_is_not_a_loop(self):
         real, n = local_runtime._chat_step, []
 
