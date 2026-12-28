@@ -472,9 +472,10 @@ def _t_bash(args, cwd, mode=None):
         sinks = [_drain(proc.stdout), _drain(proc.stderr)]
         try:
             proc.wait(timeout=config.LOCAL_TOOL_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             claude_cli.kill_tree(proc)
             proc.wait()
+            e.output = "\n".join(filter(None, (_drained(s).strip() for s in sinks)))
             raise                       # the caller turns this into the tool's error text
         if _JOBS.get() is not None and _group_alive(proc.pid):
             _JOBS.get().append(proc.pid)        # start_new_session: its pid IS its pgid
@@ -881,19 +882,25 @@ def _run_tool(name, args, cwd, offered_names, mcp=None, bash_mode=None, bash_rul
                 return ToolError(refusal)
         try:
             return _clip(_t_bash(args or {}, cwd, mode=bash_mode))
-        except subprocess.TimeoutExpired:
-            return ToolError(f"Error: Bash timed out after {config.LOCAL_TOOL_TIMEOUT_S:.0f}s")
+        except subprocess.TimeoutExpired as e:
+            return _clip(_timeout_error(name, e))
         except Exception as e:  # noqa: BLE001 - tool failures are data for the model
             return _clip(ToolError(f"Error: {e}"))
     if mcp is not None and name in mcp:
         return _clip(mcp.call(name, args or {}))
     try:
         out = _TOOL_IMPL[name](args or {}, cwd)
-    except subprocess.TimeoutExpired:
-        out = ToolError(f"Error: {name} timed out after {config.LOCAL_TOOL_TIMEOUT_S:.0f}s")
+    except subprocess.TimeoutExpired as e:
+        out = _timeout_error(name, e)
     except Exception as e:  # noqa: BLE001 - tool failures are data for the model, not crashes
         out = ToolError(f"Error: {e}")
     return out if name == "Skill" else _clip(out)
+
+
+def _timeout_error(name, e):
+    # Bash alone says what it had printed: Grep's output is not yet filtered for protected files.
+    said = f". Before that it printed:\n{e.output}" if name == "Bash" and e.output else ""
+    return ToolError(f"Error: {name} timed out after {config.LOCAL_TOOL_TIMEOUT_S:.0f}s{said}")
 
 
 def _budget_used(turn, max_turns, started, deadline):
@@ -996,7 +1003,8 @@ class _RepeatGuard:
         key = self._key(name, args)
         edited = name in _EDIT_TOOLS and not isinstance(out, ToolError)
         new = edited or (key, str(out)) not in self.results
-        changes = edited or _waits(args) or _timed_out(out)
+        changes = (edited or _waits(args)
+                   or (isinstance(out, ToolError) and " timed out after " in out))
         self.streak = 0 if changes or new else self.streak + 1
         if not self.streak:
             self.calls.clear()
@@ -1040,55 +1048,62 @@ class _GuessGuard:
 
 
 class _WaitGuard:
-    """Refuses to wait on a web page again once every answer for `limit` seconds, first to latest,
-    has been the same. A new answer, a different command, or any other call that learned something
-    starts the clock again. `_RepeatGuard` cannot see this loop: it never refuses a wait, because a
-    wait is how a poll is written."""
+    """Refuses to ask for a web page again once every answer for `limit` seconds, first to latest, has
+    been the same. Each page has its own clock. A new answer from any of them, or any other call that
+    learned something, starts them all again. `_RepeatGuard` cannot see this loop: it never refuses a
+    wait, because a wait is how a poll is written."""
 
     def __init__(self, limit):
         self.limit, self.refused = limit, 0
         self.forget()
 
     def forget(self):
-        self.poll, self.since, self.latest, self.answer = None, 0.0, 0.0, None
+        self.answers, self.clocks = {}, {}
 
     def refusal(self, name, args):
-        waited = self.latest - self.since
-        if (self.limit <= 0 or self.poll is None or waited < self.limit
-                or _page_poll(name, args) != self.poll):
+        since, latest = self.clocks.get(_page_poll(name, args), (0.0, 0.0))
+        if self.limit <= 0 or latest - since < self.limit:
             return None
         self.refused += 1
-        return config.PAGE_WAIT_REFUSAL.format(refused=self.refused, minutes=round(waited / 60))
+        return config.PAGE_WAIT_REFUSAL.format(refused=self.refused, minutes=round((latest - since) / 60))
 
     def record(self, name, args, out, learned):
         """`learned`: did this call return anything the run had not seen?"""
         poll = _page_poll(name, args)
-        killed = poll and _timed_out(out)     # before the page answered, or while it still was
-        if killed or (poll != self.poll and (poll or learned)):
-            self.forget()
-        if killed or poll is None:
-            return
-        self.poll, self.latest = poll, time.time()
-        answer = _page_answer(str(args["command"]), str(out))
-        if self.answer is None or not _same_answer(answer, self.answer):
-            self.since, self.answer = self.latest, answer
+        # The tool's time limit ended it before the page answered, or while it still was.
+        killed = poll and isinstance(out, ToolError) and re.match(r"Error: Bash timed out after \d+s", out)
+        # A pause is compared as a poll is, or `sleep 100`, then `sleep 110`, would each be news.
+        asked = poll or (_SLEEP.sub("sleep", str(args["command"])) if name == "Bash" and _waits(args) else None)
+        if asked and not killed:
+            answer = _page_answer(str(args["command"]), str(out))
+            learned = asked not in self.answers or not _same_answer(answer, self.answers[asked])
+            if learned:
+                self.answers[asked] = answer
+        if killed or learned:
+            self.clocks.clear()
+        if poll and not killed:
+            now = time.time()
+            self.clocks[poll] = (self.clocks.get(poll, (now, now))[0], now)
 
 
+_SLEEP = re.compile(r"\bsleep\s+[\d.]+")
 # One curl or wget and its arguments. An `&` inside an address does not end it, nor does a `\` at the
 # end of a line.
 _FETCH = re.compile(r"\b(curl|wget)\b(?:\\\n|[^;|&\n]|&(?![&\s]))*")
-# The option that names the copy. curl's `-O` takes no name, and wget's `-o` names a log.
-_SAVES = {"curl": re.compile(r"""(\s(?:-\w*o\s+|--output[\s=]+)["']?)([^\s"'`;|&<>]+)"""),
-          "wget": re.compile(r"""(\s(?:-\w*O\s+|--output-document[\s=]+)["']?)([^\s"'`;|&<>]+)""")}
+# What names the copy: an option, or a `>` that ends the command (one in quotes does not). curl's `-O`
+# takes no name, and wget's `-o` names a log.
+_SAVES = {tool: re.compile(rf"""(\s(?:{option}[\s=]+)["']?|\s>\s*(?=[^\s"'`;|&<>]+\s*$))([^\s"'`;|&<>]+)""")
+          for tool, option in (("curl", r"(?:-\w*o(?=\s)|--output)"),
+                               ("wget", r"(?:-\w*O(?=\s)|--output-document)"))}
 
 
 def _page_poll(name, args):
-    """A `sleep 60; curl …` command, less what a model changes each time it repeats one: how long it
-    waits and what it calls its copy. None when the command is not one. What is requested stays whole,
-    even where the copy is named after it, so fetching one page after another is not waiting on one."""
-    if name != "Bash" or not _waits(args):
+    """A command that fetches a page, less what a model changes each time it repeats one: how long it
+    waits and what it calls its copy. None when it fetches none. What is requested stays whole, even
+    where the copy is named after it, so fetching one page after another is not waiting on one."""
+    if name != "Bash" or not isinstance(args, dict):
         return None
-    command = str(args["command"])
+    command = str(args.get("command") or "")
     if not (_FETCH.search(command) and re.search(r"https?://", command)):
         return None
     copies, kept, end = _copies(command), [], 0
@@ -1096,13 +1111,14 @@ def _page_poll(name, args):
         kept += [_unnamed(command[end:fetch.start()], copies), _SAVES[fetch[1]].sub(r"\1<copy>", fetch[0])]
         end = fetch.end()
     kept.append(_unnamed(command[end:], copies))
-    return re.sub(r"\bsleep\s+[\d.]+", "sleep", "".join(kept))
+    return _SLEEP.sub("sleep", "".join(kept))
 
 
 def _page_answer(command, out):
-    """What a poll printed, less its copy's name, and the sizes in it if it measures the page. A number
-    under 600 stays in the text: it may be the status code."""
+    """What a poll printed, less its copy's name and curl's own count of how long it hung, and the
+    sizes in it if it measures the page. A number under 600 stays in the text: it may be the status."""
     out, sizes = _unnamed(out, _copies(command)), []
+    out = re.sub(r"(?<= timed out after )\d+(?= milliseconds)", "", out)
 
     def size(n):
         if int(n[0]) < 600:
@@ -1173,14 +1189,10 @@ def _shown(page, messages):
 _EDIT_TOOLS = ("Edit", "Write")
 
 
-def _timed_out(out):
-    return isinstance(out, ToolError) and " timed out after " in out
-
-
 def _waits(args):
     """Does this command pause (`sleep 5`, `sleep "$N"`, `time.sleep(1)`)? Then it is a poll."""
     command = args.get("command") if isinstance(args, dict) else None
-    return bool(re.search(r"""\bsleep\s*[\s(]\s*["']?[\d$.]""", str(command or "")))
+    return bool(re.search(r"""\bsleep(?:\s+|\s*\(\s*)["']?[\d$.]""", str(command or "")))
 
 
 def _unique_call_ids(calls, seen):

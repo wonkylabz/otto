@@ -2206,13 +2206,13 @@ class LocalRuntimeTests(unittest.TestCase):
         for command in ("curl -s 'https://x.test/a?b=1&c=2' -o aN.html; wc -c aN.html",
                         "wget -qO /tmp/aN.html https://x.test/a; head -3 /tmp/aN.html",
                         "curl --output aN.html https://x.test/a && cat aN.html",
+                        "curl -s https://x.test/a > aN.html; wc -c aN.html",
                         "curl -s \\\n  -o aN.html \\\n  https://x.test/a; wc -c aN.html"):
             with self.subTest(command):
                 turns = [(f"cd /tmp; sleep {60 + n}; " + command.replace("N", str(n)), "blocked")
                          for n in range(9)]
                 self.assertTrue(self._wait_on(turns)[-1])
-        for not_one in ("sleep 99; ./curl-status.sh", "curl -s https://x.test/a"):
-            self.assertFalse(any(self._wait_on([(not_one, "pending")] * 9)))
+        self.assertFalse(any(self._wait_on([("sleep 99; ./curl-status.sh", "pending")] * 9)))
 
     def test_a_wait_killed_by_the_tool_timeout_is_not_an_answer(self):
         """A resumable download gets further each time, and an over-long sleep never asked at all."""
@@ -2220,12 +2220,49 @@ class LocalRuntimeTests(unittest.TestCase):
         resume = "until curl -sf -C - -O https://x.test/big; do sleep 5; done"
         self.assertFalse(any(self._wait_on([(resume, killed)] * 12)))
         page = "sleep 90; curl -s https://x.test/a"
-        self.assertEqual(self._wait_on([(page, "no")] * 3 + [(page, killed)] + [(page, "no")] * 5),
-                         [False] * 8 + [True])
+        self.assertEqual(self._wait_on([(page, killed)] + [(page, "no")] * 3 + [(page, killed)]
+                                       + [(page, "no")] * 5), [False] * 9 + [True])
 
-    def test_another_wait_seen_before_still_restarts_the_clock(self):
+    def test_a_killed_command_still_says_what_it_printed(self):
+        """A poll that loops by itself printed its progress, and the model was shown only the timeout."""
+        def run(name, args, mode=None):
+            return local_runtime._run_tool(name, args, self.tmp, {name}, None, bash_mode=mode)
+        with mock.patch.object(config, "LOCAL_TOOL_TIMEOUT_S", 1):
+            for mode in (None, "a shell"):
+                for command, said in (("echo half; echo why >&2; sleep 9", ". Before that it printed:\nhalf\nwhy"),
+                                      ("sleep 9", "")):
+                    with self.subTest((mode, command)):
+                        out = run("Bash", {"command": command}, mode)
+                        self.assertIsInstance(out, local_runtime.ToolError)
+                        self.assertEqual(str(out), "Error: Bash timed out after 1s" + said)
+            # Grep's raw output may hold a protected file's lines, so it is never shown.
+            late = subprocess.TimeoutExpired("grep", 1, output="data/models.json: key")
+            with mock.patch.object(subprocess, "run", side_effect=late):
+                self.assertEqual(str(run("Grep", {"pattern": "key"})), "Error: Grep timed out after 1s")
+
+    def test_pages_waited_on_in_turn_each_have_a_clock(self):
         a, b = [(f"sleep 99; curl -s https://x.test/{page}", "no") for page in "ab"]
-        self.assertFalse(any(self._wait_on([b] + [a] * 3 + [b] + [a] * 4)))
+        self.assertEqual(self._wait_on([a, b] * 5), [False] * 7 + [True] * 3)
+        # A new answer from one is news for both.
+        self.assertFalse(any(self._wait_on([a, b] * 2 + [(b[0], "yes")] + [a, b] * 2)))
+
+    def test_a_wait_and_a_fetch_in_two_calls_are_one_wait(self):
+        for pause, said in (("sleep {}", "(no output)"), ("sleep {} && echo done", "done"),
+                            ("sleep {}", local_runtime.ToolError("Error: Bash timed out after 120s"))):
+            turns = [t for n in range(6) for t in (
+                (pause.format(100 + n), said), (f"curl -s https://x.test/a -o a{n}.html; wc -c a{n}.html",
+                                                f" {837 + n} a{n}.html"))]
+            with self.subTest((pause, said)):
+                self.assertTrue(self._wait_on(turns)[-1])
+        log = [t for n in range(9) for t in ((f"sleep {100 + n}; tail -1 build.log", f"step {n}"),
+                                             ("curl -s https://x.test/a", "starting"))]
+        self.assertFalse(any(self._wait_on(log)), "the build is moving, so the page may yet change")
+
+    def test_a_page_that_hangs_is_an_answer(self):
+        hung = "curl: (28) Operation timed out after {} milliseconds with 0 bytes received\n(exit code 28)"
+        turns = [("sleep 90; curl -sS -m 15 https://x.test/a", local_runtime.ToolError(hung.format(15001 + n)))
+                 for n in range(6)]
+        self.assertTrue(self._wait_on(turns)[-1])
 
     def test_a_page_that_keeps_changing_is_never_refused(self):
         code = "sleep 60; curl -s https://x.test/a -o /dev/null -w '%{http_code} %{size_download}'"

@@ -1118,7 +1118,7 @@ GUESS_REFUSAL = (
     "is in nothing you have been shown, so it is a guess. Fetch a link from a page you have read, or "
     "a site's front page, or use another tool. Otherwise write your final report from what you have, "
     "and say what you could not reach.")
-# Seconds a local run may keep waiting on one web page that answers the same each time; 0 disables.
+# Seconds a local run may keep fetching one web page that answers the same each time; 0 disables.
 # A clock, not a count: a service it restarted can be polled every few seconds and still be starting.
 # One run spent most of its budget on `sleep 115; curl` of a page that was blocking it.
 LOCAL_PAGE_WAIT_S = float(os.environ.get("OTTO_LOCAL_PAGE_WAIT_S", "300"))
