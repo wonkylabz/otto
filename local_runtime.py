@@ -472,9 +472,12 @@ def _t_bash(args, cwd, mode=None):
         sinks = [_drain(proc.stdout), _drain(proc.stderr)]
         try:
             proc.wait(timeout=config.LOCAL_TOOL_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as e:
             claude_cli.kill_tree(proc)
             proc.wait()
+            for s in sinks:
+                s["thread"].join(0.5)   # at EOF, or `_drained` takes it for a background job's
+            e.output = "\n".join(filter(None, (_drained(s).strip() for s in sinks)))
             raise                       # the caller turns this into the tool's error text
         if _JOBS.get() is not None and _group_alive(proc.pid):
             _JOBS.get().append(proc.pid)        # start_new_session: its pid IS its pgid
@@ -881,19 +884,25 @@ def _run_tool(name, args, cwd, offered_names, mcp=None, bash_mode=None, bash_rul
                 return ToolError(refusal)
         try:
             return _clip(_t_bash(args or {}, cwd, mode=bash_mode))
-        except subprocess.TimeoutExpired:
-            return ToolError(f"Error: Bash timed out after {config.LOCAL_TOOL_TIMEOUT_S:.0f}s")
+        except subprocess.TimeoutExpired as e:
+            return _clip(_timeout_error(name, e))
         except Exception as e:  # noqa: BLE001 - tool failures are data for the model
             return _clip(ToolError(f"Error: {e}"))
     if mcp is not None and name in mcp:
         return _clip(mcp.call(name, args or {}))
     try:
         out = _TOOL_IMPL[name](args or {}, cwd)
-    except subprocess.TimeoutExpired:
-        out = ToolError(f"Error: {name} timed out after {config.LOCAL_TOOL_TIMEOUT_S:.0f}s")
+    except subprocess.TimeoutExpired as e:
+        out = _timeout_error(name, e)
     except Exception as e:  # noqa: BLE001 - tool failures are data for the model, not crashes
         out = ToolError(f"Error: {e}")
     return out if name == "Skill" else _clip(out)
+
+
+def _timeout_error(name, e):
+    # Bash alone says what it had printed: Grep's output is not yet filtered for protected files.
+    said = f". Before that it printed:\n{e.output}" if name == "Bash" and e.output else ""
+    return ToolError(f"Error: {name} timed out after {config.LOCAL_TOOL_TIMEOUT_S:.0f}s{said}")
 
 
 def _budget_used(turn, max_turns, started, deadline):
@@ -992,15 +1001,19 @@ class _RepeatGuard:
         return config.REPEAT_REFUSAL.format(streak=self.streak, refused=self.refused)
 
     def record(self, name, args, out):
+        """Returns whether the call did or said anything new: an edit, or a result not seen before."""
         key = self._key(name, args)
-        changes = ((name in _EDIT_TOOLS and not isinstance(out, ToolError)) or _waits(args)
+        edited = name in _EDIT_TOOLS and not isinstance(out, ToolError)
+        new = edited or (key, str(out)) not in self.results
+        changes = (edited or _waits(args)
                    or (isinstance(out, ToolError) and " timed out after " in out))
-        self.streak = 0 if changes or (key, str(out)) not in self.results else self.streak + 1
+        self.streak = 0 if changes or new else self.streak + 1
         if not self.streak:
             self.calls.clear()
         if not changes:
             self.calls.add(key)
         self.results.add((key, str(out)))
+        return new
 
 
 class _GuessGuard:
@@ -1034,6 +1047,113 @@ class _GuessGuard:
         else:
             self.streak = 0
             self.loaded.add(_address(args))
+
+
+class _WaitGuard:
+    """Refuses to ask for a web page again once every answer for `limit` seconds, first to latest, has
+    been the same. Each page has its own clock. A new answer from any of them, or any other call that
+    learned something, starts them all again. `_RepeatGuard` cannot see this loop: it never refuses a
+    wait, because a wait is how a poll is written."""
+
+    def __init__(self, limit):
+        self.limit, self.refused = limit, 0
+        self.forget()
+
+    def forget(self):
+        self.answers, self.clocks = {}, {}
+
+    def refusal(self, name, args):
+        since, latest = self.clocks.get(_page_poll(name, args), (0.0, 0.0))
+        if self.limit <= 0 or latest - since < self.limit:
+            return None
+        self.refused += 1
+        return config.PAGE_WAIT_REFUSAL.format(refused=self.refused, minutes=round((latest - since) / 60))
+
+    def record(self, name, args, out, learned):
+        """`learned`: did this call return anything the run had not seen?"""
+        poll = _page_poll(name, args)
+        # Ended by the tool's time limit, or saved to a file without a word on what came back.
+        unseen = poll and ((isinstance(out, ToolError) and re.match(r"Error: Bash timed out after \d+s", out))
+                           or (_copies(str(args["command"]))
+                               and re.fullmatch(r"\(no output\)|2\d\d", str(out).strip())))
+        # A pause is compared as a poll is, or `sleep 100`, then `sleep 110`, would each be news.
+        asked = poll or (_SLEEP.sub("sleep", str(args["command"])) if name == "Bash" and _waits(args) else None)
+        if asked and not unseen:
+            answer = _page_answer(str(args["command"]), str(out)) if poll else (str(out), [])
+            learned = asked not in self.answers or not _same_answer(answer, self.answers[asked])
+            if learned:
+                self.answers[asked] = answer
+        if unseen or learned:
+            self.clocks.clear()
+        if poll and not unseen:
+            now = time.time()
+            self.clocks[poll] = (self.clocks.get(poll, (now, now))[0], now)
+
+
+_SLEEP = re.compile(r"\bsleep\s+[\d.]+")
+_QUOTED = r"""'[^']*'|"(?:\\[\s\S]|[^"\\])*\""""
+# One curl or wget and its arguments. A `;`, `|`, `&` or line end that is quoted or escaped does not
+# end it, nor does an `&` inside an address.
+_FETCH = re.compile(rf"\b(curl|wget)\b(?:\\[\s\S]|{_QUOTED}|[^;|&\n]|&(?![&\s]))*")
+# What names the copy: an option, or a `>` that ends the command. Quoted text is stepped over: it is
+# asked for. curl's `-O` takes no name, and wget's `-o` names a log.
+_SAVES = {tool: re.compile(rf"""(\s{option}[\s=]+["']?|\s>\s*(?=[^\s"'`;|&<>]+\s*$))([^\s"'`;|&<>]+)["']?|\\[\s\S]|{_QUOTED}""")
+          for tool, option in (("curl", r"(?:-\w*o(?=\s)|--output)"),
+                               ("wget", r"(?:-\w*O(?=\s)|--output-document)"))}
+
+
+def _page_poll(name, args):
+    """A command that fetches a page, less what a model changes each time it repeats one: how long it
+    waits and what it calls its copy. None when it fetches none. What is requested stays whole, even
+    where the copy is named after it, so fetching one page after another is not waiting on one."""
+    if name != "Bash" or not isinstance(args, dict):
+        return None
+    command = str(args.get("command") or "")
+    if not (_FETCH.search(command) and re.search(r"https?://", command)):
+        return None
+    copies, kept, end = _copies(command), [], 0
+    for fetch in _FETCH.finditer(command):
+        kept += [_SLEEP.sub("sleep", _unnamed(command[end:fetch.start()], copies)),
+                 _SAVES[fetch[1]].sub(lambda m: m[1] + "<copy>" if m[1] else m[0], fetch[0])]
+        end = fetch.end()
+    kept.append(_SLEEP.sub("sleep", _unnamed(command[end:], copies)))
+    return "".join(kept)
+
+
+def _page_answer(command, out):
+    """What a poll printed, less its copy's name and curl's own count of how long it hung, and the
+    sizes in it if it measures the page. A number under 600 stays in the text: it may be the status."""
+    out, sizes = _unnamed(out, _copies(command)), []
+    out = re.sub(r"(?<= timed out after )\d+(?= milliseconds)", "", out)
+
+    def size(n):
+        if int(n[0]) < 600:
+            return n[0]
+        sizes.append(int(n[0]))
+        return "<size>"
+    if re.search(r"\bwc\s+-c\b|\bsize_download\b", command):
+        out = re.sub(r"(?<![\w.])\d{3,15}(?![\w.])", size, out)
+    return out, sizes
+
+
+def _same_answer(one, other):
+    """Sizes within 2% are the same: a page that blocks a request differs by a few bytes each time."""
+    return one[0] == other[0] and all(abs(a - b) <= 0.02 * max(a, b) for a, b in zip(one[1], other[1]))
+
+
+def _copies(command):
+    """A pattern for the names `command` saves its pages under, except where one is quoted or part
+    of a path, address or value: there it may be what is asked for. None when it names none."""
+    names = {saved[2] for fetch in _FETCH.finditer(command)
+             for saved in _SAVES[fetch[1]].finditer(fetch[0]) if saved[2]} - {"-"}
+    if not names:
+        return None
+    longest_first = "|".join(map(re.escape, sorted(names, key=lambda name: (-len(name), name))))
+    return re.compile(rf"""(?<![\w./="'-])(?:{longest_first})(?![\w-])""")
+
+
+def _unnamed(text, copies):
+    return copies.sub("<copy>", text) if copies else text
 
 
 def _address(args):
@@ -1078,7 +1198,7 @@ _EDIT_TOOLS = ("Edit", "Write")
 def _waits(args):
     """Does this command pause (`sleep 5`, `sleep "$N"`, `time.sleep(1)`)? Then it is a poll."""
     command = args.get("command") if isinstance(args, dict) else None
-    return bool(re.search(r"""\bsleep\s*[\s(]\s*["']?[\d$.]""", str(command or "")))
+    return bool(re.search(r"""\bsleep(?:\s+|\s*\(\s*)["']?[\d$.]""", str(command or "")))
 
 
 def _unique_call_ids(calls, seen):
@@ -1824,6 +1944,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
     call_ids = set()        # every tool-call id this run has used — see `_unique_call_ids`
     repeats = _RepeatGuard(config.LOCAL_REPEAT_LIMIT)
     guesses = _GuessGuard(config.LOCAL_FETCH_FAIL_LIMIT)
+    waits = _WaitGuard(config.LOCAL_PAGE_WAIT_S)
     parts, continuations = [], 0   # stitched final answer across max_tokens cutoffs
     nudged = False                 # one shot at converting a reasoning-only turn into an answer
     started, wrap_msg = time.time(), None   # one budget wrap-up per run (config.WRAP_UP_MESSAGE)
@@ -1865,6 +1986,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                     _emit(sink, on_event, {"type": "otto-steer", "text": instruction,
                                            "delivered": True})
                     repeats.forget()       # the correction may ask for a re-run
+                    waits.forget()
             used = _budget_used(_turn, max_turns, started, deadline)
             if wrap_msg is None and used:
                 wrap_msg = {"role": "user", "content": config.WRAP_UP_MESSAGE.format(used=used)}
@@ -1891,6 +2013,7 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 messages = compacted
                 repeats.forget()       # old results were elided: re-reading one is not a loop
                 guesses.forget()       # ...and an address they showed is no longer there to find
+                waits.forget()
             u = data.get("usage") or {}
             usage["input_tokens"] += u.get("prompt_tokens", 0) or 0
             usage["output_tokens"] += u.get("completion_tokens", 0) or 0
@@ -2001,7 +2124,8 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 except ValueError:
                     args = {}
                 refused = None if last else (repeats.refusal(fn.get("name"), args)
-                                             or guesses.refusal(fn.get("name"), args, messages))
+                                             or guesses.refusal(fn.get("name"), args, messages)
+                                             or waits.refusal(fn.get("name"), args))
                 if fn.get("name") and not last and not refused:   # a refused call never RETURNED
                     tools_used.add(str(fn["name"]))   # ground truth for the judge's tool grant
                 if abort is not None and abort.is_set():
@@ -2018,8 +2142,9 @@ def run_json(prompt, allowed_tools=None, model_entry=None, timeout=None,
                 else:
                     out = _run_tool(fn.get("name"), args, cwd, offered_names, mcp,
                                     bash_mode=bash_mode, bash_rules=bash_rules)
-                    repeats.record(fn.get("name"), args, out)
+                    news = repeats.record(fn.get("name"), args, out)
                     guesses.record(fn.get("name"), args, out)
+                    waits.record(fn.get("name"), args, out, learned=news)
                 messages.append({"role": "tool", "tool_call_id": tc.get("id"),
                                  "content": out})
                 block = {"type": "tool_result", "tool_use_id": tc.get("id"), "content": out}
