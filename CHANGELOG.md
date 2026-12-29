@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.19.5] - 2026-12-29
+
 ### Fixed
 
 - **A local model no longer spends its run waiting for a web page that is blocking it.** One run fetched the same blocked page every two minutes until its time ran out. When a page has given the same answer for five minutes, Otto now refuses to fetch it again and tells the model to use another source, or to answer and say what it could not open. A new answer from the page, or anything new the model finds out, starts the five minutes again. Waiting for CI with `gh` is not affected. To change the limit, set `OTTO_LOCAL_PAGE_WAIT_S`, in seconds (`0` = off). Restart the worker to pick it up.
@@ -995,7 +997,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.4...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.5...HEAD
+[0.19.5]: https://github.com/wonkylabz/otto/compare/v0.19.4...v0.19.5
 [0.19.4]: https://github.com/wonkylabz/otto/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/wonkylabz/otto/compare/v0.19.2...v0.19.3
 [0.19.2]: https://github.com/wonkylabz/otto/compare/v0.19.1...v0.19.2
