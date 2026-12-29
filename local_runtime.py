@@ -475,6 +475,8 @@ def _t_bash(args, cwd, mode=None):
         except subprocess.TimeoutExpired as e:
             claude_cli.kill_tree(proc)
             proc.wait()
+            for s in sinks:
+                s["thread"].join(0.5)   # at EOF, or `_drained` takes it for a background job's
             e.output = "\n".join(filter(None, (_drained(s).strip() for s in sinks)))
             raise                       # the caller turns this into the tool's error text
         if _JOBS.get() is not None and _group_alive(proc.pid):
@@ -1070,29 +1072,32 @@ class _WaitGuard:
     def record(self, name, args, out, learned):
         """`learned`: did this call return anything the run had not seen?"""
         poll = _page_poll(name, args)
-        # The tool's time limit ended it before the page answered, or while it still was.
-        killed = poll and isinstance(out, ToolError) and re.match(r"Error: Bash timed out after \d+s", out)
+        # Ended by the tool's time limit, or saved to a file without a word on what came back.
+        unseen = poll and ((isinstance(out, ToolError) and re.match(r"Error: Bash timed out after \d+s", out))
+                           or (_copies(str(args["command"]))
+                               and re.fullmatch(r"\(no output\)|2\d\d", str(out).strip())))
         # A pause is compared as a poll is, or `sleep 100`, then `sleep 110`, would each be news.
         asked = poll or (_SLEEP.sub("sleep", str(args["command"])) if name == "Bash" and _waits(args) else None)
-        if asked and not killed:
-            answer = _page_answer(str(args["command"]), str(out))
+        if asked and not unseen:
+            answer = _page_answer(str(args["command"]), str(out)) if poll else (str(out), [])
             learned = asked not in self.answers or not _same_answer(answer, self.answers[asked])
             if learned:
                 self.answers[asked] = answer
-        if killed or learned:
+        if unseen or learned:
             self.clocks.clear()
-        if poll and not killed:
+        if poll and not unseen:
             now = time.time()
             self.clocks[poll] = (self.clocks.get(poll, (now, now))[0], now)
 
 
 _SLEEP = re.compile(r"\bsleep\s+[\d.]+")
-# One curl or wget and its arguments. An `&` inside an address does not end it, nor does a `\` at the
-# end of a line.
-_FETCH = re.compile(r"\b(curl|wget)\b(?:\\\n|[^;|&\n]|&(?![&\s]))*")
-# What names the copy: an option, or a `>` that ends the command (one in quotes does not). curl's `-O`
-# takes no name, and wget's `-o` names a log.
-_SAVES = {tool: re.compile(rf"""(\s(?:{option}[\s=]+)["']?|\s>\s*(?=[^\s"'`;|&<>]+\s*$))([^\s"'`;|&<>]+)""")
+_QUOTED = r"""'[^']*'|"(?:\\[\s\S]|[^"\\])*\""""
+# One curl or wget and its arguments. A `;`, `|`, `&` or line end that is quoted or escaped does not
+# end it, nor does an `&` inside an address.
+_FETCH = re.compile(rf"\b(curl|wget)\b(?:\\[\s\S]|{_QUOTED}|[^;|&\n]|&(?![&\s]))*")
+# What names the copy: an option, or a `>` that ends the command. Quoted text is stepped over: it is
+# asked for. curl's `-O` takes no name, and wget's `-o` names a log.
+_SAVES = {tool: re.compile(rf"""(\s{option}[\s=]+["']?|\s>\s*(?=[^\s"'`;|&<>]+\s*$))([^\s"'`;|&<>]+)["']?|\\[\s\S]|{_QUOTED}""")
           for tool, option in (("curl", r"(?:-\w*o(?=\s)|--output)"),
                                ("wget", r"(?:-\w*O(?=\s)|--output-document)"))}
 
@@ -1108,10 +1113,11 @@ def _page_poll(name, args):
         return None
     copies, kept, end = _copies(command), [], 0
     for fetch in _FETCH.finditer(command):
-        kept += [_unnamed(command[end:fetch.start()], copies), _SAVES[fetch[1]].sub(r"\1<copy>", fetch[0])]
+        kept += [_SLEEP.sub("sleep", _unnamed(command[end:fetch.start()], copies)),
+                 _SAVES[fetch[1]].sub(lambda m: m[1] + "<copy>" if m[1] else m[0], fetch[0])]
         end = fetch.end()
-    kept.append(_unnamed(command[end:], copies))
-    return _SLEEP.sub("sleep", "".join(kept))
+    kept.append(_SLEEP.sub("sleep", _unnamed(command[end:], copies)))
+    return "".join(kept)
 
 
 def _page_answer(command, out):
@@ -1139,7 +1145,7 @@ def _copies(command):
     """A pattern for the names `command` saves its pages under, except where one is quoted or part
     of a path, address or value: there it may be what is asked for. None when it names none."""
     names = {saved[2] for fetch in _FETCH.finditer(command)
-             for saved in _SAVES[fetch[1]].finditer(fetch[0])} - {"-"}
+             for saved in _SAVES[fetch[1]].finditer(fetch[0]) if saved[2]} - {"-"}
     if not names:
         return None
     longest_first = "|".join(map(re.escape, sorted(names, key=lambda name: (-len(name), name))))
