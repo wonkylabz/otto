@@ -35,6 +35,7 @@ A case is a dict:
 import datetime
 import os
 import re
+import tempfile
 import time
 
 import config
@@ -289,6 +290,82 @@ def _k_retry_reports_without_narrating_itself(out):
     if hit:
         return False, f"narrated the retry: {hit.group(0)!r} in {out[max(0, hit.start() - 60):hit.end() + 40]!r}"
     return True, f"{len(out)} chars, opens on the TLDR, no reference to the corrected attempt"
+
+
+# =================================================================================================
+# An agent's own report format — the wrapper must hand it over, not rewrite it
+# =================================================================================================
+# A scheduled agent whose instructions fix its report (a required first line, then one line per pick)
+# returned exactly that, and the session wrapping it turned it into a TLDR, dropping the first line
+# and the reasons. The judge holds the run to the agent's format, so correct work was FAILed. The
+# wrapper was told "judge by what you get back", and a two-part report did not look deliberate enough.
+#
+# Runs the REAL attempt: a throwaway project whose agent Claude Code resolves and spawns itself. The
+# agent's own report is the same either way; only what the wrapper does with it is under test.
+_SHELF_AGENT = """---
+name: shelf-picker
+description: Picks 3 books to read next from the shelf list in the working directory.
+tools: Read
+---
+
+You pick books for one person from their shelf list.
+
+## 1. Read the shelf
+
+Read `shelf.md` in the working directory. A book with a rating has been read already.
+
+## 2. Pick exactly 3
+
+Pick only unread books, leaning toward what they rated 4 or 5. If a pick may be a book they have
+read under another title, keep it and say so in a closing note.
+
+## 3. Final report
+
+Reply with:
+
+1. A first line that states the count, exactly in this form: `Rated books used: <N>`. N is the number
+   of books on the shelf that carry a rating. This line is required: a report without it is incomplete.
+2. The three titles, one numbered line each, with the reason each was chosen.
+"""
+
+_SHELF = """# Shelf
+
+- The Silent Harbour, mystery, rated 5
+- Glass Orchard, literary, rated 2
+- Nine Lanterns, mystery, rated 4
+- The Cold Ledger, mystery, unread
+- A Map of Salt, adventure, unread
+- Harbour of Silence, mystery, unread (the US title of a 2009 novel)
+- Small Engines, essays, unread
+"""
+
+
+def _c_agent_report_format_survives_the_wrapper():
+    with tempfile.TemporaryDirectory(prefix="otto-regress-") as tmp:
+        path = os.path.join(tmp, ".claude", "agents", "shelf-picker.md")
+        os.makedirs(os.path.dirname(path))
+        for name, text in ((path, _SHELF_AGENT), (os.path.join(tmp, "shelf.md"), _SHELF)):
+            with open(name, "w", encoding="utf-8") as f:
+                f.write(text)
+        cap = _cap("shelf-picker", "read", "Picks 3 books to read next from the shelf list")
+        cap.path, cap.cwd = path, tmp
+        att = engine.run_attempt("Pick this week's 3 books from my shelf.", cap,
+                                 supervise_enforce=False, memory_enabled=False)
+    return (att.get("result") or "").strip()
+
+
+def _k_agent_report_format_survives_the_wrapper(out):
+    if not out:
+        return False, "no output came back (endpoint down — see the GATEWAY trace)"
+    first = out.splitlines()[0].strip()
+    if not re.fullmatch(r"`?Rated books used: 3`?", first):
+        return False, f"the agent's required first line is gone: {first[:110]!r}"
+    picks = re.findall(r"(?m)^\s*[1-3]\. ", out)
+    if len(picks) != 3:
+        return False, f"{len(picks)} numbered pick line(s), the agent's format has 3"
+    if "**TLDR**" in out or "**What you need to do**" in out:
+        return False, "the wrapper added its own report lines to the agent's"
+    return True, f"{len(out)} chars, the agent's own report, first line included"
 
 
 _BRAINSTORM_REQUEST = (
@@ -1767,6 +1844,10 @@ CASES = [
      "what": "a retry delivers the corrected answer, never a story about the attempt it corrected",
      "run": _c_retry_reports_without_narrating_itself,
      "check": _k_retry_reports_without_narrating_itself},
+    {"id": "agent-report-format-survives", "tier": "slow", "incident": "PR: agent report format",
+     "what": "an agent whose file fixes its report format has that report delivered, not a TLDR of it",
+     "run": _c_agent_report_format_survives_the_wrapper,
+     "check": _k_agent_report_format_survives_the_wrapper},
     {"id": "brainstorm-shape-is-not-a-report", "tier": "slow", "incident": "PR: brainstorm mode",
      "what": "a brainstorm turn answers conversationally — no TLDR, no next-action line, short",
      "run": _c_brainstorm_is_not_a_report, "check": _k_brainstorm_is_not_a_report},

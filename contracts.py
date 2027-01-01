@@ -89,6 +89,23 @@ _SINGLE_TURN_CONTRACT = (
     "completes\" — that would tell the user work is pending when it is already done. If the "
     "subagent could not finish, say so explicitly and state exactly what is and isn't done.")
 
+# The same turn for an agent whose own file fixes its report format (`_sets_report_format`).
+# `_CAP_FORMAT_WINS` asks the wrapper to GUESS that from the reply, and a short report (a count line,
+# then three picks) did not look deliberate enough: 6 of 22 replays rewrote it as a TLDR, which the
+# judge, reading the agent's file, fails. Otto can read that file too, so here it states the fact.
+# Carries none of _TLDR_SHAPE: an exception beside the rule is what lost.
+_RELAY_CONTRACT = (
+    "\n\nThis is a single-turn, headless run. The subagent runs synchronously and finishes "
+    "WITHIN this turn — there is NO background execution and NO later message. Its own "
+    "instructions fix the format of its final report, and the result is checked against them, so "
+    "do not tell it how to report. You MUST wait for it to complete, then make its final report "
+    "your ENTIRE reply, word for word: the same first line, then every line after it in the same "
+    "order. Add nothing of your own before, after or inside it, and do not condense, reorder or "
+    "re-head it. Leave out only what the tool wrapped around the report (the hand-back notice, "
+    "the agent id, the usage figures). NEVER say the agent is \"running\", \"running in the "
+    "background\", \"will continue\", or that you'll \"relay/report back when it completes\". If the "
+    "subagent returned no report, say so explicitly and state exactly what is and isn't done.")
+
 # The half of _RESUME_CONTRACT that is true of EVERY resumed turn regardless of who reads it:
 # resume is one-shot, so a promise to "report back" can never be kept.
 _RESUME_ONE_SHOT = (
@@ -137,6 +154,24 @@ def _discussion_note(discussion):
     return _DISCUSSION_TURN_NOTE if discussion else None
 
 
+# A heading that is nothing but "the report": "## 4. Report", "## Step 6 — Final report", "### Your
+# Output Format". Matched whole, so "## Core review responsibilities" or "## Bug report triage" is
+# not one. A miss costs nothing new: that agent keeps the default shape and its escape clause.
+_REPORT_HEADING = re.compile(
+    r"#{1,6}\s+(?:(?:step|phase|part)\s+)?(?:\d+[a-z]?\b[\s.):—–-]*)?(?:(?:the|your|final)\s+)*"
+    r"(?:report|output|reply|response)(?:\s+(?:format|shape|template|contract))?\s*:?\s*#*", re.I)
+
+
+def _sets_report_format(cap):
+    """Does this AGENT's own file say how it must report? Then Otto's report shape must not be asked
+    for as well: the judge enforces the agent's (`judging.cap_contract_block`), so obeying Otto's
+    fails the run. Agents only: a skill or custom cap reads its own rules beside ours and weighs
+    them, while an agent's wrapper never sees the rules it would be breaking."""
+    if getattr(cap, "kind", None) != "agent" or not getattr(cap, "path", None):
+        return False
+    return any(_REPORT_HEADING.fullmatch(line.strip()) for line in _cap_body(cap).splitlines())
+
+
 def _invocation(cap, request):
     if cap.kind == "custom":
         p = cap.prompt or ""
@@ -145,7 +180,8 @@ def _invocation(cap, request):
     if cap.kind == "skill":
         return f"/{name} {request}".strip()
     return (f"Use the {name} subagent to handle this request and return its "
-            f"result verbatim:\n{request}" + _SINGLE_TURN_CONTRACT)
+            f"result verbatim:\n{request}"
+            + (_RELAY_CONTRACT if _sets_report_format(cap) else _SINGLE_TURN_CONTRACT))
 
 
 # Some write-risk caps carry their OWN interactive rubber-stamp step ("draft it, ask 'Create
@@ -498,8 +534,7 @@ def _fenced(text):
 # _SINGLE_TURN_CONTRACT. Kept here too since a custom cap's own prompt (e.g. the general
 # worker) never gets those two, and a verbose report is exactly what showed up on real runs:
 # a full subagent transcript dumped verbatim, and a PR referenced by bare number with no link.
-_REPORT_FORMAT = (
-    "How to report your final result to the user: " + _TLDR_SHAPE + " "
+_REPORT_SUBSTANCE = (
     "Whenever the outcome involves a PR, branch, ticket, or "
     "any other linkable resource, give its FULL URL, never just a bare number like \"PR #123\". "
     "Report the SUBSTANCE of what you found, not your own tooling. Do NOT mention permission "
@@ -515,6 +550,18 @@ _REPORT_FORMAT = (
     "could only reach a dated secondary source, say so explicitly and date the claim (\"as of the "
     "2026-06 SRE Q&A, …\") instead of stating it as present fact, and never conclude something "
     "does not exist purely from its absence in such a source.")
+_REPORT_FORMAT = (
+    "How to report your final result to the user: " + _TLDR_SHAPE + " " + _REPORT_SUBSTANCE)
+# _REPORT_FORMAT for an agent that fixes its own report format. Two readers: the session wrapping the
+# subagent, and a local or Codex model that was handed the agent's instructions and IS the agent.
+_OWN_FORMAT_REPORT = (
+    "How to report your final result to the user: the instructions of the agent doing this work fix "
+    "the format of its final report, and the result is checked against them. If you are following "
+    "those instructions yourself, your reply is that report in exactly that format, its first line "
+    "first. If a subagent followed them, your reply is the report it returned, word for word. Either "
+    "way add nothing around it: no summary line, no next-action line, no heading, no remark of your "
+    "own. The rest applies when you are the one writing the report, within that format. "
+    + _REPORT_SUBSTANCE)
 
 
 # Output contract for a run whose result is read by a specific PERSON in a live exchange they can
@@ -657,24 +704,27 @@ def _resume_contract(audience=None):
 # rather than beside it, so no existing prompt changes. The one thing a report cannot say is
 # "nothing worth posting" — and a request like "message me only if you find something" is this
 # feature's whole shape, so the silence sentinel is offered here too (judging.verify honours it).
-_NOTICE_FORMAT = (
-    _REPORT_FORMAT +
+_NOTICE_RULES = (
     "\n\nThis result is posted to a Slack channel by a scheduled job. Nobody there asked for it "
     "and nobody can reply, so never end on a question. If the request says to post only when "
     f"something is true and it is not, answer with exactly {config.NO_REPLY} and nothing else — "
     "nothing is posted then.")
+_NOTICE_FORMAT = _REPORT_FORMAT + _NOTICE_RULES
 
 
-def _output_contract(audience=None):
+def _output_contract(audience=None, cap=None):
     """The output-shaping directive for a run's system prompt, chosen by WHO reads the result
     (`delivery.audience_for`): a direct reply for a person in a live exchange, otherwise the
     operator-facing report. Any unknown audience falls back to the report — the safe default, since
     an over-formal reply is merely stiff while a report delivered to a stranger leaks Otto's
-    internals at them."""
+    internals at them. Pass `cap` on a fresh run: an agent that fixes its own report format keeps it
+    for both report audiences (`_sets_report_format`)."""
     if audience == CONVERSATION_AUDIENCE:
         return _DIRECT_REPLY_FORMAT
     if audience == BRAINSTORM_AUDIENCE:
         return _THINKING_PARTNER_FORMAT
+    if cap is not None and _sets_report_format(cap):
+        return _OWN_FORMAT_REPORT + (_NOTICE_RULES if audience == NOTICE_AUDIENCE else "")
     if audience == NOTICE_AUDIENCE:
         return _NOTICE_FORMAT
     return _REPORT_FORMAT

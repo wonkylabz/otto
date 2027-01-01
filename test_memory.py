@@ -19,6 +19,7 @@ from unittest import mock
 import unittest.mock
 import claude_cli
 import config
+import contracts
 import delivery
 import audit
 import engine
@@ -339,6 +340,82 @@ class TldrReportShapeTests(unittest.TestCase):
         self.assertIs(engine._output_contract("report"), engine._REPORT_FORMAT)
         self.assertIs(engine._output_contract(engine.CONVERSATION_AUDIENCE),
                       engine._DIRECT_REPLY_FORMAT)
+
+
+class AgentReportFormatTests(unittest.TestCase):
+    """An agent whose own file fixes its report format is judged against that file, so neither text
+    that shapes its report may ask for Otto's shape. They used to carry both the TLDR rule and an
+    exception to it, and the session wrapping the agent guessed wrong: a correct report was
+    rewritten as a TLDR and failed. `regress.py` (agent-report-format-survives) covers obedience."""
+
+    def _cap(self, body, kind="agent"):
+        tmp = tempfile.mkdtemp(prefix="otto-arf-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        cap = registry.Capability(kind, "picker", "picks things")
+        cap.path = os.path.join(tmp, "picker.md")
+        with open(cap.path, "w", encoding="utf-8") as f:
+            f.write(f"---\nname: picker\ndescription: d\n---\nYou pick.\n\n{body}\n")
+        return cap
+
+    FIXED = "## 6. Final report\n\nA first line, exactly: `Rated items used: <N>`."
+
+    def test_neither_text_asks_for_ottos_shape_when_the_agent_has_its_own(self):
+        cap = self._cap(self.FIXED)
+        for where, text in (("wrapper", engine._invocation(cap, "pick 3")),
+                            ("system prompt", engine._output_contract(None, cap)),
+                            ("runbook notice", engine._output_contract("notice", cap))):
+            self.assertNotIn("TLDR", text, f"{where} still asks for Otto's shape")
+            self.assertNotIn("**What you need to do**", text, where)
+            self.assertIn("word for word", text, where)
+
+    def test_what_is_not_about_shape_survives(self):
+        cap = self._cap(self.FIXED)
+        inv = engine._invocation(cap, "pick 3")
+        self.assertIn("pick 3", inv)
+        self.assertIn("NO background execution", inv)
+        self.assertIn("PRIMARY SOURCE", engine._output_contract(None, cap))
+        self.assertIn(config.NO_REPLY, engine._output_contract("notice", cap))
+
+    def test_an_agent_without_a_report_section_keeps_ottos_shape(self):
+        cap = self._cap("## 1. Look\n\nFind the problem and fix it.")
+        self.assertIn(engine._TLDR_SHAPE, engine._invocation(cap, "go"))
+        self.assertIs(engine._output_contract(None, cap), engine._REPORT_FORMAT)
+        cap.path = "/nope/agent.md"
+        self.assertIs(engine._output_contract(None, cap), engine._REPORT_FORMAT)
+
+    def test_only_agents_and_only_report_audiences_change(self):
+        for kind in ("skill", "custom"):
+            self.assertIs(engine._output_contract(None, self._cap(self.FIXED, kind)),
+                          engine._REPORT_FORMAT, kind)
+        cap = self._cap(self.FIXED)
+        for audience in ("conversation", "brainstorm"):
+            self.assertIs(engine._output_contract(audience, cap), engine._output_contract(audience))
+
+    def test_which_headings_count(self):
+        for h in ("## Report", "## 4. Report", "## 6. Final report", "### 5. Output Format",
+                  "## Your Output Format", "## Step 4 — report", "## Phase 6 — Report", "# Output:",
+                  "## 4b. Report shape", "## Response format ##"):
+            self.assertTrue(contracts._sets_report_format(self._cap(h)), h)
+        for h in ("## Core review responsibilities", "## Bug report triage", "## Report a bug",
+                  "## 5. Post: one message per title", "Report", "## Read the output of the build",
+                  "## Reply to the customer"):
+            self.assertFalse(contracts._sets_report_format(self._cap(h)), h)
+
+    def test_a_fresh_run_gives_the_model_neither_copy(self):
+        """Through `run_attempt`, so a contract that is picked and then not passed still fails."""
+        sent = {}
+
+        def fake(prompt, **kw):
+            sent.update(prompt=prompt, system=kw.get("system_context") or "")
+            return {"result": "Rated items used: 3", "total_cost_usd": 0, "usage": {}}
+        cap = self._cap(self.FIXED)
+        cap.risk = "read"
+        with mock.patch.object(engine, "_claude", fake), \
+                mock.patch.object(engine.workspace, "refresh_repos"):
+            engine.run_attempt("pick 3", cap, supervise_enforce=False, memory_enabled=False)
+        self.assertIn("word for word", sent["prompt"])
+        self.assertIn("word for word", sent["system"])
+        self.assertNotIn("TLDR", sent["prompt"] + sent["system"])
 
 
 class MemoryTests(unittest.TestCase):

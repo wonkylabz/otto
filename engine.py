@@ -338,7 +338,8 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
         if not (repo and cwd):
             workspace.refresh_repos()
         sysctx = "\n\n".join(
-            filter(None, [_output_contract(audience), contracts.frontman_note(audience) if frontman else None,
+            filter(None, [_output_contract(audience, cap),
+                          contracts.frontman_note(audience) if frontman else None,
                           _approved_plan_note(approved_plan),
                           _grounding_note(grounding),
                           # "A human approved this" is false on the fast lane, and invites the

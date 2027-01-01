@@ -4115,9 +4115,8 @@ class RuleEnforcementTests(unittest.TestCase):
         "ingress.md:First sight of a channel isn't its first message",
         "ingress.md:Per-step caps resolve up front or the plan never starts",
         "ingress.md:The store keeps a cap NAME, never its risk",
-        # --- memory-privacy.md (16) ---
+        # --- memory-privacy.md (15) ---
         "memory-privacy.md:A READ run has no cwd anchor and can pick the wrong sibling clone",
-        "memory-privacy.md:A cap that prescribes its own output format outranks _TLDR_SHAPE",
         "memory-privacy.md:A conversational run can choose to say nothing",
         "memory-privacy.md:A fact from a verify-failed run is still stored, but labelled unverifi",
         "memory-privacy.md:A retry must never narrate itself",
