@@ -11,6 +11,10 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An agent that sets its own report format now gets to keep it.** If an agent's file says how its final report must look, for example a required first line, Otto sometimes rewrote that report as a TLDR. It then failed the run for not following the agent's format, even though the work was right. Otto now checks the agent's file for a section titled `Report`, `Final report`, `Output format` or similar, and passes that report on unchanged. Agents without such a section still get the TLDR, and replies in a live conversation are written as before. Restart the worker to pick it up.
+
 ## [0.19.5] - 2026-12-29
 
 ### Fixed
