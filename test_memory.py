@@ -390,6 +390,8 @@ class AgentReportFormatTests(unittest.TestCase):
         cap = self._cap(self.FIXED)
         for audience in ("conversation", "brainstorm"):
             self.assertIs(engine._output_contract(audience, cap), engine._output_contract(audience))
+            self.assertTrue(engine._invocation(cap, "go", audience).endswith(
+                engine._SINGLE_TURN_CONTRACT), f"{audience}: the wrapper pastes the report")
 
     def test_which_headings_count(self):
         for h in ("## Report", "## 4. Report", "## 6. Final report", "### 5. Output Format",
@@ -403,6 +405,28 @@ class AgentReportFormatTests(unittest.TestCase):
 
     def test_a_fresh_run_gives_the_model_neither_copy(self):
         """Through `run_attempt`, so a contract that is picked and then not passed still fails."""
+        sent = self._sent(None)
+        self.assertIn(contracts._RELAY_CONTRACT, sent["prompt"])
+        self.assertIn(contracts._OWN_FORMAT_REPORT, sent["system"])
+        self.assertNotIn("TLDR", sent["prompt"] + sent["system"])
+
+    def test_a_fresh_conversation_turn_is_not_told_to_paste_the_report(self):
+        sent = self._sent("conversation")
+        self.assertNotIn(contracts._RELAY_CONTRACT, sent["prompt"])
+        self.assertNotIn(contracts._OWN_FORMAT_REPORT, sent["system"])
+
+    def test_a_local_run_moved_to_claude_keeps_the_same_split(self):
+        """The re-dispatch builds its own wrapper text, so it can lose the audience by itself."""
+        entry = {"name": "local", "provider": "openai", "base_url": "http://x/v1", "model": "m"}
+        down = {"result": "(down)", "is_error": True, "unavailable": True, "tools_unsupported": False,
+                "total_cost_usd": 0, "session_id": None, "usage": {}}
+        with mock.patch.object(gateway, "exec_model_entry", lambda *a, **k: entry), \
+                mock.patch.object(gateway, "exec_model_id", lambda *a, **k: "claude-haiku"), \
+                mock.patch.object(engine.local_runtime, "run_json", lambda *a, **k: down):
+            self.assertIn(contracts._RELAY_CONTRACT, self._sent(None)["prompt"])
+            self.assertNotIn(contracts._RELAY_CONTRACT, self._sent("conversation")["prompt"])
+
+    def _sent(self, audience):
         sent = {}
 
         def fake(prompt, **kw):
@@ -412,10 +436,9 @@ class AgentReportFormatTests(unittest.TestCase):
         cap.risk = "read"
         with mock.patch.object(engine, "_claude", fake), \
                 mock.patch.object(engine.workspace, "refresh_repos"):
-            engine.run_attempt("pick 3", cap, supervise_enforce=False, memory_enabled=False)
-        self.assertIn("word for word", sent["prompt"])
-        self.assertIn("word for word", sent["system"])
-        self.assertNotIn("TLDR", sent["prompt"] + sent["system"])
+            engine.run_attempt("pick 3", cap, audience=audience, supervise_enforce=False,
+                               memory_enabled=False)
+        return sent
 
 
 class MemoryTests(unittest.TestCase):

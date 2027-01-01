@@ -317,7 +317,7 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
         # subagent, so a skill/agent cap's own markdown is inlined into the invocation instead.
         # `codex exec` has AGENTS.md and no skills at all, so it needs exactly the same thing.
         invocation = (_local_invocation(cap, request) if (use_local or use_codex)
-                      else _invocation(cap, request))
+                      else _invocation(cap, request, audience))
         if critique:
             invocation += _CRITIQUE_FOLD + critique
         # `recall` (a fresh top-level run) adds past solved-task approaches to the context;
@@ -475,7 +475,7 @@ def run_attempt(request, cap, *, attempt=1, critique=None, escalate=False, downs
         # pass that is the only record of what actually failed. The canonical `-a<n>.jsonl`
         # stays the pass that produced the result, which is what the board's model chip reads.
         claude_cli.keep_walled_transcript(transcript_path, wall_name)
-        again = _invocation(cap, request)
+        again = _invocation(cap, request, audience)
         if critique:
             again += _CRITIQUE_FOLD + critique
         # The re-dispatch shares the ACTIVITY's ceiling with the pass that just died, so a fresh

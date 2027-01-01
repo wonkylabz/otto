@@ -172,7 +172,14 @@ def _sets_report_format(cap):
     return any(_REPORT_HEADING.fullmatch(line.strip()) for line in _cap_body(cap).splitlines())
 
 
-def _invocation(cap, request):
+def _relays_report(cap, audience=None):
+    """Whether this run hands the agent's report over as it is. Never in a conversation or a
+    brainstorm: that reply is written for the person, so both keep the contracts they had."""
+    return (audience not in (CONVERSATION_AUDIENCE, BRAINSTORM_AUDIENCE)
+            and _sets_report_format(cap))
+
+
+def _invocation(cap, request, audience=None):
     if cap.kind == "custom":
         p = cap.prompt or ""
         return p.replace("{request}", request) if "{request}" in p else f"{p}\n\n{request}".strip()
@@ -181,7 +188,7 @@ def _invocation(cap, request):
         return f"/{name} {request}".strip()
     return (f"Use the {name} subagent to handle this request and return its "
             f"result verbatim:\n{request}"
-            + (_RELAY_CONTRACT if _sets_report_format(cap) else _SINGLE_TURN_CONTRACT))
+            + (_RELAY_CONTRACT if _relays_report(cap, audience) else _SINGLE_TURN_CONTRACT))
 
 
 # Some write-risk caps carry their OWN interactive rubber-stamp step ("draft it, ask 'Create
@@ -723,7 +730,7 @@ def _output_contract(audience=None, cap=None):
         return _DIRECT_REPLY_FORMAT
     if audience == BRAINSTORM_AUDIENCE:
         return _THINKING_PARTNER_FORMAT
-    if cap is not None and _sets_report_format(cap):
+    if cap is not None and _relays_report(cap, audience):
         return _OWN_FORMAT_REPORT + (_NOTICE_RULES if audience == NOTICE_AUDIENCE else "")
     if audience == NOTICE_AUDIENCE:
         return _NOTICE_FORMAT

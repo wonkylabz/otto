@@ -302,6 +302,7 @@ def _k_retry_reports_without_narrating_itself(out):
 #
 # Runs the REAL attempt: a throwaway project whose agent Claude Code resolves and spawns itself. The
 # agent's own report is the same either way; only what the wrapper does with it is under test.
+# Use `-n 12`: the old prompt still kept the format in 16 of 22 runs, so one pass proves little.
 _SHELF_AGENT = """---
 name: shelf-picker
 description: Picks 3 books to read next from the shelf list in the working directory.
