@@ -11,6 +11,8 @@ changelog that restates it is a second copy of `git log`.
 
 ## [Unreleased]
 
+## [0.19.6] - 2027-01-01
+
 ### Fixed
 
 - **An agent that sets its own report format now gets to keep it.** If an agent's file says how its final report must look, for example a required first line, Otto sometimes rewrote that report as a TLDR. It then failed the run for not following the agent's format, even though the work was right. Otto now checks the agent's file for a section titled `Report`, `Final report`, `Output format` or similar, and passes that report on unchanged. Agents without such a section still get the TLDR, and replies in a live conversation are written as before. Restart the worker to pick it up.
@@ -1001,7 +1003,8 @@ Initial public release.
 - Model gateway with a local (OpenAI-compatible) backend beside the Claude one, MCP over
   stdio, and file-safety guardrails on both.
 
-[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.5...HEAD
+[Unreleased]: https://github.com/wonkylabz/otto/compare/v0.19.6...HEAD
+[0.19.6]: https://github.com/wonkylabz/otto/compare/v0.19.5...v0.19.6
 [0.19.5]: https://github.com/wonkylabz/otto/compare/v0.19.4...v0.19.5
 [0.19.4]: https://github.com/wonkylabz/otto/compare/v0.19.3...v0.19.4
 [0.19.3]: https://github.com/wonkylabz/otto/compare/v0.19.2...v0.19.3
